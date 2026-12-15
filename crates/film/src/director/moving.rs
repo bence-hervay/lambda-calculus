@@ -134,11 +134,16 @@ impl Motions {
         if self.uncarried.is_some_and(|step| step < state) {
             return Err(Unmoving::TooLarge);
         }
-        if let Some(&colour) = initial.first()
-            && initial.iter().all(|&each| each == colour)
-            && self.carries_alike()
-        {
-            return self.carried_alike(reduction, state, (colour, initial));
+        if let Some(colour) = self.alike(initial) {
+            self.carry_alike(reduction, state)?;
+            if state == 0 {
+                return Ok(initial.to_vec());
+            }
+            let positions = self.positions(reduction, state);
+            return Ok(vec![
+                colour;
+                usize::try_from(positions).expect("a state that follows fits")
+            ]);
         }
         let (mut at, mut colours) = match self.carried.take() {
             Some((at, colours)) if at <= state => (at, colours),
@@ -164,18 +169,20 @@ impl Motions {
         Ok(colours)
     }
 
-    /// The colours of `state`'s positions, carried from `initial`, the
-    /// first state's, all `colour`: every position of a later state comes
-    /// from one of the first's, so all are `colour` too, and carrying them
-    /// only has to find, as [`carried`](Self::carried) does, the first step
-    /// with a state on either side too large to follow, by counting the
-    /// positions of the states on the graph.
-    fn carried_alike(
-        &mut self,
-        reduction: &SteppedTerm,
-        state: u64,
-        (colour, initial): (Rgb, &[Rgb]),
-    ) -> Result<Vec<Rgb>, Unmoving> {
+    /// The one colour `initial` is all of, if it is, and colours all
+    /// alike are carried by counting.
+    fn alike(&self, initial: &[Rgb]) -> Option<Rgb> {
+        let &colour = initial.first()?;
+        (initial.iter().all(|&each| each == colour) && self.carries_alike()).then_some(colour)
+    }
+
+    /// Carries colours all alike to `state`: every position of a later
+    /// state comes from one of the first state's, so all wear their one
+    /// colour, and carrying them only has to find, as
+    /// [`carried`](Self::carried) does, the first step with a state on
+    /// either side too large to follow, by counting the positions of the
+    /// states on the graph.
+    fn carry_alike(&mut self, reduction: &SteppedTerm, state: u64) -> Result<(), Unmoving> {
         let mut at = match self.carried_alike.take() {
             Some(at) if at <= state => at,
             _ => 0,
@@ -189,11 +196,7 @@ impl Motions {
             at += 1;
         }
         self.carried_alike = Some(state);
-        if state == 0 {
-            return Ok(initial.to_vec());
-        }
-        let positions = self.positions(reduction, state);
-        Ok(vec![colour; usize::try_from(positions).expect("a state that follows fits")])
+        Ok(())
     }
 
     /// The positions of the tree of `state`.
@@ -248,6 +251,39 @@ impl Motions {
             keep(&mut self.provenances, state, provenance);
         }
         Ok(())
+    }
+
+    /// Whether [`tween`](Self::tween) would show `state` in motion, the
+    /// step from it if `moving`, in `colours`, worked out without making
+    /// the tween: whether the colours carry to it and the trees it takes
+    /// are small enough to be made.
+    ///
+    /// # Errors
+    ///
+    /// Fails, with what failed, if carrying colours that are not all alike
+    /// fails otherwise than on a state too large.
+    pub(super) fn moves(
+        &mut self,
+        reduction: &SteppedTerm,
+        (state, moving): (u64, bool),
+        colours: &StepColours,
+        layouter: &mut Layouter,
+    ) -> Result<bool, String> {
+        if let Some(initial) = &colours.carried {
+            let carried = if self.uncarried.is_some_and(|step| step < state) {
+                Err(Unmoving::TooLarge)
+            } else if self.alike(initial).is_some() {
+                self.carry_alike(reduction, state)
+            } else {
+                self.carried(reduction, state, initial, layouter).map(drop)
+            };
+            match carried {
+                Ok(()) => {}
+                Err(Unmoving::TooLarge) => return Ok(false),
+                Err(Unmoving::Failed(error)) => return Err(error),
+            }
+        }
+        Ok(self.follows(reduction, state) && (!moving || self.follows(reduction, state + 1)))
     }
 
     /// The tween of layer `layer` at `state`: the step from it if

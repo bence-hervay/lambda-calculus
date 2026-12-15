@@ -94,6 +94,19 @@ enum Drawing {
     Screen,
 }
 
+/// How a frame goes through a layer.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Pass {
+    /// Drawn.
+    Draw,
+    /// Gone through without being drawn: its reduction and its camera move
+    /// as if it had been.
+    Skip,
+    /// Only counted: the layer's shot is over by the frame sought, and its
+    /// count of beta-steps is all of it shown again.
+    Count,
+}
+
 /// What the director lends a layer to draw with.
 pub(super) struct Context<'a> {
     pub(super) storyboard: &'a Storyboard,
@@ -395,10 +408,11 @@ impl LayerState {
         layer: &Layer,
         slot: &mut Slot,
         local: Seconds,
-        draw: bool,
+        pass: Pass,
         context: Context<'_>,
     ) -> Result<(), FilmError> {
         let Context { storyboard, layouter, accumulator, canvas, text, landing } = context;
+        let draw = pass == Pass::Draw;
         let film = storyboard.film;
         // A card that replays shows its own time over and over: everything
         // inside its frame but its title is at the time it shows, and
@@ -531,6 +545,30 @@ impl LayerState {
             StepStyle::Move(motion) if watchable || standing => Some(motion),
             StepStyle::Move(_) | StepStyle::Fade => None,
         };
+        // A layer counted counts as its motion would without making it.
+        if pass == Pass::Count {
+            let moves = match (motion, &slot.reduction) {
+                (Some(_), Reduction::Stepped(stepped)) => {
+                    let colours = &self.step_colours;
+                    slot.motions
+                        .moves(stepped, (state, watchable), colours, layouter)
+                        .map_err(|error| FilmError::Motion { layer: layer.name.clone(), error })?
+                }
+                _ => false,
+            };
+            let counted = match motion {
+                Some(motion) if moves => {
+                    let landed =
+                        watchable && f64::from(moment.within) >= Timing::new(motion).landing();
+                    moment.state + u64::from(landed)
+                }
+                _ => moment.counted(),
+            };
+            if appeared {
+                slot.shown = slot.shown.max(slot.base + counted);
+            }
+            return Ok(());
+        }
         let mut moved = None;
         // The box of a card's term once its reduction has finished.
         let mut finished = None;

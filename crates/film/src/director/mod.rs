@@ -19,7 +19,7 @@ use lambda_term::{TermId, TermStore};
 
 use self::counter::counter_tops;
 pub use self::counter::{bits_counted, counted};
-use self::layer::{LayerState, Slot};
+use self::layer::{LayerState, Pass, Slot};
 use crate::colour::SrgbTable;
 use crate::motion::TreeLimit;
 use crate::raster::{Accumulator, Canvas, TextWriter};
@@ -101,6 +101,17 @@ fn reduction(store: TermStore, term: TermId, engine: Engine) -> Result<Reduction
             Reduction::Machine(Box::new(machine))
         }
     })
+}
+
+/// How the director goes through a frame.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Going {
+    /// Drawing it.
+    Draw,
+    /// Not drawing it.
+    Skip,
+    /// Not drawing it, on the way to a frame of shot `shot`.
+    Seek { shot: usize },
 }
 
 /// Makes the frames of a storyboard, one after another.
@@ -268,7 +279,29 @@ impl Director {
     ///
     /// Panics if `frame` is not the next frame.
     pub fn skip(&mut self, frame: FrameIndex) -> Result<(), FilmError> {
-        self.advance(frame, false)
+        self.advance(frame, Going::Skip)
+    }
+
+    /// Goes through every frame before `frame` not gone through yet, as
+    /// [`skip`](Self::skip) does, so that `frame` is drawn next as it would
+    /// be after them, but for less: a layer of a shot that is over by
+    /// `frame` only counts its beta-steps, which is all of it ever shown
+    /// again.
+    ///
+    /// # Errors
+    ///
+    /// Fails if a reduction, a schedule or a picture fails.
+    pub fn seek(&mut self, frame: FrameIndex) -> Result<(), FilmError> {
+        let shot = self.shot(self.storyboard.film.rate.time(frame));
+        while self.next < frame {
+            self.advance(self.next, Going::Seek { shot })?;
+        }
+        Ok(())
+    }
+
+    /// The shot `time` is in.
+    fn shot(&self, time: Seconds) -> usize {
+        self.storyboard.shots.iter().rposition(|shot| shot.start <= time).unwrap_or(0)
     }
 
     /// Draws frame `frame`: its pixels in sRGB, three bytes a pixel, row
@@ -282,17 +315,18 @@ impl Director {
     ///
     /// Panics if `frame` is not the next frame.
     pub fn draw(&mut self, frame: FrameIndex) -> Result<&[u8], FilmError> {
-        self.advance(frame, true)?;
+        self.advance(frame, Going::Draw)?;
         self.canvas.encode(&self.srgb, &mut self.bytes);
         Ok(&self.bytes)
     }
 
-    fn advance(&mut self, frame: FrameIndex, draw: bool) -> Result<(), FilmError> {
+    fn advance(&mut self, frame: FrameIndex, going: Going) -> Result<(), FilmError> {
         assert_eq!(frame, self.next, "frames are made in order");
         self.next = frame.next();
         let film = self.storyboard.film;
         let time = film.rate.time(frame);
-        let shot = self.storyboard.shots.iter().rposition(|shot| shot.start <= time).unwrap_or(0);
+        let shot = self.shot(time);
+        let draw = going == Going::Draw;
         if draw {
             self.canvas.fill(film.background);
         }
@@ -319,7 +353,12 @@ impl Director {
             // A layer not in view is gone through, not drawn.
             let appearance = &layer.appearance;
             let seen = presence(local, appearance.enter, appearance.leave, appearance.fade) > 0.0;
-            state.advance(layer, slot, local, draw && seen, context)?;
+            let pass = match going {
+                Going::Draw if seen => Pass::Draw,
+                Going::Seek { shot: sought } if layer.shot.0 < sought => Pass::Count,
+                Going::Draw | Going::Skip | Going::Seek { .. } => Pass::Skip,
+            };
+            state.advance(layer, slot, local, pass, context)?;
         }
         if draw {
             self.write_counter(time);
@@ -590,6 +629,41 @@ mod tests {
         // carried by counting: were they to start otherwise, every step
         // would be walked again, and drawing a card would slow down.
         assert!(counting.layers.iter().all(|layer| layer.carries_alike() == Some(true)));
+    }
+
+    /// The card above with a counter, and a shot after it whose term goes
+    /// a step at a time.
+    fn two_shots() -> Storyboard {
+        let text = CARD.replace("plain #8a8aa0\n", "plain #8a8aa0\n    counter bottom-right\n")
+            + "shot after 2s\nlayer after/add\n    \
+               source term \"church_add (λf x. f (f x)) (λf x. f x)\"\n    \
+               engine stepper normal-order\n    steps each 0.3s\n    \
+               style move hold 25% tint mix smoother\n    mark variable redex\n    \
+               camera at 0s fit whole keep margin 10%\n    follow 0.4s\n";
+        crate::storyboard::read(&text).unwrap()
+    }
+
+    /// A few frames from `first` on, drawn by `director`.
+    fn drawn(director: &mut Director, first: u32) -> Vec<Vec<u8>> {
+        (first..first + 4)
+            .map(|frame| director.draw(FrameIndex::new(frame)).unwrap().to_vec())
+            .collect()
+    }
+
+    #[test]
+    fn a_seek_draws_what_going_through_every_frame_draws() {
+        let storyboard = two_shots();
+        assert_eq!(Director::new(storyboard.clone()).unwrap().frames(), 240);
+        // In the card's motion, in its rewind, and in the shot after it.
+        for first in [50, 94, 190] {
+            let mut skipping = Director::new(storyboard.clone()).unwrap();
+            for frame in 0..first {
+                skipping.skip(FrameIndex::new(frame)).unwrap();
+            }
+            let mut seeking = Director::new(storyboard.clone()).unwrap();
+            seeking.seek(FrameIndex::new(first)).unwrap();
+            assert!(drawn(&mut seeking, first) == drawn(&mut skipping, first), "frame {first}");
+        }
     }
 
     #[test]
