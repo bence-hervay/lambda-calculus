@@ -141,8 +141,9 @@ impl Director {
         let mut layers: Vec<LayerState> = Vec::new();
         for (index, layer) in storyboard.layers.iter().enumerate() {
             let failed = |error| FilmError::Source { layer: layer.name.clone(), error };
-            // The definitions bound around the term.
-            let mut bindings = 0;
+            // How many arguments the component of the term is applied to,
+            // if it is known.
+            let mut arguments = None;
             let reduction = match &layer.source {
                 SourceSpec::Term { text, engine } => {
                     let library = &standard.as_ref().expect("loaded for a term").library;
@@ -154,9 +155,12 @@ impl Director {
                     let StandardLibrary { library, components } =
                         standard.as_mut().expect("loaded for an exhibit");
                     let exhibit = exhibit(name).expect("the storyboard names exhibits that exist");
-                    let linked = exhibit.linked(components, library);
-                    bindings = linked.bindings;
-                    Some(reduction(library.store().clone(), linked.term, *engine).map_err(failed)?)
+                    let applied = exhibit.linked(components, library);
+                    arguments = Some(applied.arguments);
+                    Some(
+                        reduction(library.store().clone(), applied.term, *engine)
+                            .map_err(failed)?,
+                    )
                 }
                 SourceSpec::Same(_) => None,
                 SourceSpec::Run { run: RunIndex(run), view } => {
@@ -188,7 +192,7 @@ impl Director {
                     } else {
                         TreeLimit::DEFAULT
                     };
-                    slots.push(Slot::new(reduction, bindings, limit));
+                    slots.push(Slot::new(reduction, arguments, limit));
                     slots.len() - 1
                 }
                 (None, SourceSpec::Same(LayerIndex(other))) => layers[*other].slot,

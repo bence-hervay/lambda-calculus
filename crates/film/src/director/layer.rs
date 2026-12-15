@@ -38,8 +38,9 @@ pub(super) struct Slot {
     base_shot: Option<ShotIndex>,
     /// The most beta-steps shown so far.
     pub(super) shown: u64,
-    /// The definitions bound around its term.
-    bindings: u32,
+    /// How many arguments the component of its term is applied to, if it
+    /// is known.
+    arguments: Option<u32>,
     /// Pictures drawn lately: the layer, the state and the picture.
     pictures: Vec<(usize, u64, Picture)>,
     /// What its steps shown in motion need.
@@ -47,13 +48,13 @@ pub(super) struct Slot {
 }
 
 impl Slot {
-    pub(super) fn new(reduction: Reduction, bindings: u32, limit: TreeLimit) -> Self {
+    pub(super) fn new(reduction: Reduction, arguments: Option<u32>, limit: TreeLimit) -> Self {
         Self {
             reduction,
             base: 0,
             base_shot: None,
             shown: 0,
-            bindings,
+            arguments,
             pictures: Vec::new(),
             motions: Motions::new(limit),
         }
@@ -429,7 +430,7 @@ impl LayerState {
             && !card.said.is_empty()
         {
             if let Ok(tree) = slot.motions.tree(stepped, slot.base, layouter) {
-                let parts = said_parts(tree, slot.bindings, &card.said);
+                let parts = said_parts(tree, slot.arguments, &card.said);
                 self.said_boxes = said_boxes(tree, &parts, card.said.len());
                 let plain = layer.tint.unwrap_or(film.plain);
                 self.step_colours.carried = Some(said_colours(&parts, &card.said, plain));

@@ -248,8 +248,8 @@ layer cards/argmax
     title   "choosing the next token" at 67.50s
     example at 68.00s become 69.00s
     say     "argmax" rest hue 330
-    say     "[3, 7, 5]" argument 1 hue 200
-    result  "1" hue 120 at 73.10s
+    say     "[1, 0, 3, 2]" argument 1 hue 200
+    result  "2" hue 120 at 73.10s
     move    at 75.60s to cell 3,4 of 5x4
     appear  at 67.50s fade 0.5s
     fly     at 89.24s over 1.6s to cards/whole sampling ease-in-out

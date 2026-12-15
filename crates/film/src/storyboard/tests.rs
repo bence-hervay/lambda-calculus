@@ -885,3 +885,20 @@ fn a_pace_ends_each_application_in_a_part_of_the_time_of_the_one_before() {
         StoryboardErrorKind::UnknownDirective { .. }
     ));
 }
+
+#[test]
+fn every_storyboard_of_the_crate_reads() {
+    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("storyboards");
+    let mut read_any = false;
+    for entry in std::fs::read_dir(&directory).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|extension| extension == "film") {
+            let text = std::fs::read_to_string(&path).unwrap();
+            if let Err(error) = read(&text) {
+                panic!("{}: {}", path.display(), error.render(&text));
+            }
+            read_any = true;
+        }
+    }
+    assert!(read_any);
+}

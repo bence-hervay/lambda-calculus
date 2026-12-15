@@ -324,33 +324,26 @@ fn words_boxes(card: &Card, (width, height): (f64, f64)) -> Vec<PictureBox> {
 }
 
 /// For each position of `tree`, the term of a component applied to
-/// arguments inside `bindings` definitions bound around it, which of
-/// `said` it is a part of: the one that stands for its argument, or the
-/// one that stands for the rest; none if no words stand for it.
-pub(super) fn said_parts(tree: &Tree, bindings: u32, said: &[Said]) -> Vec<Option<usize>> {
+/// `arguments`, the last outermost, or to every argument along the spine
+/// if their number is not known, which of `said` it is a part of: the one
+/// that stands for its argument, or the one that stands for the rest; none
+/// if no words stand for it.
+pub(super) fn said_parts(tree: &Tree, arguments: Option<u32>, said: &[Said]) -> Vec<Option<usize>> {
     let places = tree.places();
     let rest = said.iter().position(|said| said.stands_for == StandsFor::Rest);
     let mut parts = vec![rest; places.len()];
     let mut at = Position::ROOT;
-    // Inside the definitions bound around it.
-    for _ in 0..bindings {
-        match tree.place(at).shape {
-            Shape::App { .. } if tree.place(at.next()).shape == Shape::Abs => {
-                at = at.next().next();
-            }
-            _ => return parts,
-        }
-    }
-    // The component's arguments, the last outermost.
-    let mut arguments = Vec::new();
-    while let Shape::App { argument } = tree.place(at).shape {
-        arguments.push(argument);
+    let mut found = Vec::new();
+    while let Shape::App { argument } = tree.place(at).shape
+        && arguments.is_none_or(|arguments| found.len() < arguments as usize)
+    {
+        found.push(argument);
         at = at.next();
     }
-    arguments.reverse();
+    found.reverse();
     for (index, words) in said.iter().enumerate() {
         if let StandsFor::Argument(number) = words.stands_for
-            && let Some(&argument) = arguments.get(number as usize - 1)
+            && let Some(&argument) = found.get(number as usize - 1)
         {
             parts[argument.index()..tree.place(argument).end.index()].fill(Some(index));
         }
@@ -455,9 +448,9 @@ mod tests {
     #[test]
     fn the_words_of_an_example_stand_for_the_arguments_and_the_rest() {
         let mut store = TermStore::new();
-        // A component `λa b. a` bound as a definition, applied to two
+        // A component `λa b. a`, bound as a definition, applied to two
         // arguments.
-        let term = parse("(λk. k (λx. x) (λy z. z)) (λa b. a)", &mut store).unwrap();
+        let term = parse("(λk. k) (λa b. a) (λx. x) (λy z. z)", &mut store).unwrap();
         let mut layouter = Layouter::new(Style::Standard);
         let tree = Tree::new(&mut layouter, &store, term, TreeLimit::DEFAULT).unwrap();
         let said = [
@@ -465,16 +458,21 @@ mod tests {
             said("plus", StandsFor::Rest),
             said("y", StandsFor::Argument(2)),
         ];
-        let parts = said_parts(&tree, 1, &said);
-        // The binding application, `λk`, the two applications, `k`, the
-        // first argument `λx. x`, the second `λy z. z`, and the definition.
-        assert_eq!(&parts[..5], [Some(1); 5]);
-        assert_eq!(&parts[5..7], [Some(0); 2]);
-        assert_eq!(&parts[7..10], [Some(2); 3]);
-        assert!(parts[10..].iter().all(|part| *part == Some(1)));
+        let parts = said_parts(&tree, Some(2), &said);
+        // The three applications, `λk`, `k` and the definition, then the
+        // first argument `λx. x` and the second `λy z. z`.
+        assert_eq!(parts.len(), 13);
+        assert_eq!(&parts[..8], [Some(1); 8]);
+        assert_eq!(&parts[8..10], [Some(0); 2]);
+        assert_eq!(&parts[10..], [Some(2); 3]);
         // With no words for the rest, it has none.
-        let parts = said_parts(&tree, 1, &said[..1]);
+        let parts = said_parts(&tree, Some(2), &said[..1]);
         assert_eq!(parts.iter().filter(|part| part.is_some()).count(), 2);
+        // Not knowing how many arguments there are, every one along the
+        // spine is taken for one: the definition is the first.
+        let parts = said_parts(&tree, None, &said);
+        assert_eq!(&parts[5..8], [Some(0); 3]);
+        assert_eq!(&parts[8..10], [Some(2); 2]);
     }
 
     #[test]
