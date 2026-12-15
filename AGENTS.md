@@ -235,6 +235,10 @@ cargo fmt --all
   cache beside the same position recomputed from the whole text, part by
   part and at the sizes of two released models, and is regenerated the
   same way (`cost_table llama-cache`).
+  `components/display/interleaved/costs.md` sets what writing costs on
+  an interleaved display beside a text display, on the page of the
+  stories model's film, and is regenerated the same way
+  (`cost_table display-text`).
   Prose quotes no count that a table holds: it points at the table, or
   states a ratio or a shape, so that a cheaper definition cannot leave it
   stale.

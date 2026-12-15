@@ -120,7 +120,7 @@ impl Bits {
 
 /// A count of the nodes a store is asked for, each request a new node: the
 /// maker asks for each distinct node once.
-struct Distinct(u64);
+pub(super) struct Distinct(pub(super) u64);
 
 impl Nodes for Distinct {
     type Node = u64;
@@ -147,7 +147,7 @@ impl Distinct {
 
 /// Makes the term of `bits` with `nodes`, asking for each distinct node
 /// once.
-fn make<N: Nodes>(bits: &Bits, nodes: &mut N) -> N::Node
+pub(super) fn make<N: Nodes>(bits: &Bits, nodes: &mut N) -> N::Node
 where
     N::Node: Hash + Eq,
 {
@@ -190,30 +190,9 @@ impl<'a, N: Nodes> Maker<'a, N>
 where
     N::Node: Hash + Eq,
 {
-    /// Makes the rods `wanted`: one chain of binders for each index, as
-    /// high as its highest rod, over a variable of that index.
+    /// Makes the rods `wanted` ([`chains`]).
     fn new(nodes: &'a mut N, wanted: &[Rod]) -> Self {
-        let mut chains: BTreeMap<u32, BTreeSet<u32>> = BTreeMap::new();
-        chains.entry(0).or_default();
-        for rod in wanted {
-            chains.entry(rod.index()).or_default().insert(rod.height);
-        }
-        let mut rods = HashMap::new();
-        let mut variable = None;
-        for (&index, heights) in &chains {
-            let mut chain = nodes.var(index);
-            if index == 0 {
-                variable = Some(chain);
-            }
-            let highest = heights.last().copied().unwrap_or(0);
-            for height in 1..=highest {
-                chain = nodes.abs(chain);
-                if heights.contains(&height) {
-                    rods.insert(Rod { height, binder: height - 1 - index }, chain);
-                }
-            }
-        }
-        let variable = variable.expect("the chain of index zero is always made");
+        let (variable, rods) = chains(nodes, wanted);
         Self { nodes, variable, rods, applications: HashMap::new() }
     }
 
@@ -254,4 +233,32 @@ where
         }
         made.pop().expect("the tree")
     }
+}
+
+/// Makes the rods `wanted`: one chain of binders for each index, as high
+/// as its highest rod, over a variable of that index, each node asked for
+/// once. Gives the variable of index zero, the foot of the chain of that
+/// index, which is always made, and every rod wanted.
+pub(super) fn chains<N: Nodes>(nodes: &mut N, wanted: &[Rod]) -> (N::Node, HashMap<Rod, N::Node>) {
+    let mut chains: BTreeMap<u32, BTreeSet<u32>> = BTreeMap::new();
+    chains.entry(0).or_default();
+    for rod in wanted {
+        chains.entry(rod.index()).or_default().insert(rod.height);
+    }
+    let mut rods = HashMap::new();
+    let mut variable = None;
+    for (&index, heights) in &chains {
+        let mut chain = nodes.var(index);
+        if index == 0 {
+            variable = Some(chain);
+        }
+        let highest = heights.last().copied().unwrap_or(0);
+        for height in 1..=highest {
+            chain = nodes.abs(chain);
+            if heights.contains(&height) {
+                rods.insert(Rod { height, binder: height - 1 - index }, chain);
+            }
+        }
+    }
+    (variable.expect("the chain of index zero is always made"), rods)
 }

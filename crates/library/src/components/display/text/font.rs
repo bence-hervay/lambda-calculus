@@ -481,13 +481,28 @@ impl<'a> Table<'a> {
 /// The term of a font, made with `nodes`: the table first, then its pieces
 /// in the order they were made, each after the ones it holds.
 fn build<N: Nodes>(font: &GlyphSet, nodes: &mut N) -> N::Node {
+    let mut writes = None;
+    build_with(font, nodes, |terms, glyph| {
+        let writes = writes.get_or_insert_with(|| Writes::new(terms));
+        program(terms, writes, glyph)
+    })
+}
+
+/// The term of a font, as [`Font`] describes, with every glyph's program
+/// made by `program`: the lookup is the same for every display a font is
+/// written on, and the program says how a glyph is stamped into one. The
+/// replacement's program is made first, the full glyph's last.
+pub(crate) fn build_with<N: Nodes>(
+    font: &GlyphSet,
+    nodes: &mut N,
+    mut program: impl FnMut(&mut Terms<'_, N>, &GlyphBitmap) -> N::Node,
+) -> N::Node {
     let mut table = Table::new(font);
     let first = table.level(Level::First);
     let full = GlyphBitmap::full(font.size);
     let mut terms = Terms::new(nodes);
-    let writes = Writes::new(&mut terms);
     let glyphs: Vec<N::Node> =
-        table.glyphs.iter().map(|glyph| program(&mut terms, &writes, glyph)).collect();
+        table.glyphs.iter().map(|glyph| program(&mut terms, glyph)).collect();
     let replacement = glyphs[0];
     let mut made: Vec<N::Node> = Vec::with_capacity(table.pieces.len());
     let outer = Scope::new(4);
@@ -550,7 +565,7 @@ fn build<N: Nodes>(font: &GlyphSet, nodes: &mut N) -> N::Node {
     ];
     let body = terms.apply(made[first], &arguments);
     let lookup = terms.lambdas(4, body);
-    let full = program(&mut terms, &writes, &full);
+    let full = program(&mut terms, &full);
     let scope = Scope::new(1);
     let selector = terms.var(&scope, 0);
     let body = terms.apply(selector, &[lookup, replacement, full]);

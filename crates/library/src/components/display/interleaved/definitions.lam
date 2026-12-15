@@ -1,0 +1,97 @@
+-- Text on an interleaved display (see interleaved/mod.rs): a page of text,
+-- as on a text display, whose display is a state λs. s TRIE SHOWN, the trie
+-- of the cells, each the list of its columns λs. s BITS FEED, and the
+-- display those columns show. A terminal is λs. s COLUMNS ROWS STARTS ZS
+-- SHIFT BLANK FONT TEMPLATE, made natively (terminal.rs). Writing changes
+-- the bits of a cell's columns and finds their runs again; once the bytes
+-- are written, every column's feed hands its rods to the template, whose
+-- last hole filled leaves the display, λd. BODY, as a value: its holes are
+-- bound to rods and no redex is left under its binder.
+
+-- The rods of a run, the long one and the short one, handed in turn to a
+-- template, then the rest of a feed.
+_display_interleaved_emit = λlong short rest acc k. acc long (λacc. acc short (λacc. rest acc k))
+
+-- The feed of a column of bits: its runs from the top, each the rods of
+-- the row it starts at and the row it ends before, read from the starts
+-- and their ends as the bits are, and the feed of the neutral rods left,
+-- one fewer pair a run.
+_display_interleaved_scan = λstarts zs bits k. fix (λout bits starts zs k.
+  bits (zs zs (λfeed zs. k feed)) (λbit bits. starts starts (λstart starts. bit
+    (start (λlong ends. zs zs (λskipped zs. fix (λrun bits starts ends. ends ends (λshort ends.
+      bits (zs zs (λfeed zs. k (_display_interleaved_emit long short feed)))
+        (λbit bits. starts starts (λstart starts. bit
+          (run bits starts ends)
+          (out bits starts zs (λrest. k (_display_interleaved_emit long short rest)))))))
+      bits starts ends)))
+    (out bits starts zs k)))) bits starts zs k
+
+-- A column with its bits changed by a row's handle and a patch, and its
+-- feed found again.
+_display_interleaved_column = λscan row patch column k. column (λbits feed.
+  row patch bits (λbits. scan bits (λfeed. k (λs. s bits feed))))
+
+-- The columns of a cell with a glyph's patterns applied in turn at the
+-- row, a column whose pattern lights nothing kept as it is.
+_display_interleaved_patch = λscan row. fix (λself patterns columns k.
+  patterns (k columns) (λpattern patterns. columns (k columns) (λcolumn columns.
+    self patterns columns (λcolumns. pattern (k (cons column columns))
+      (λpatch. _display_interleaved_column scan row patch column (λcolumn. k (cons column columns)))))))
+
+-- The state with a glyph's patterns stamped into the cell its column's
+-- lens goes to, at the row: what is shown is left for the render.
+_display_interleaved_stamp = λscan patterns row column state k. state (λtrie shown.
+  column (λcolumns back. _display_interleaved_patch scan row patterns columns back) trie
+    (λtrie. k (λs. s trie shown)))
+
+-- A cell's columns each changed by f, in order.
+_display_interleaved_map = λf. fix (λself columns k.
+  columns (k nil) (λcolumn columns. f column (λcolumn. self columns (λcolumns. k (cons column columns)))))
+
+-- A column moved up by a row of text, and its feed found again.
+_display_interleaved_shifted = λscan shift column k. column (λbits feed.
+  shift bits (λbits. scan bits (λfeed. k (λs. s bits feed))))
+
+-- The state with every column moved up by a row of text: what is shown is
+-- left for the render. The text display's loop hands in its blank display
+-- too, which a shift does without: it blanks the rows it moves in.
+_display_interleaved_scroll = λscan shift lenses blank state k. state (λtrie shown.
+  fix (λself lenses trie. lenses (k (λs. s trie shown)) (λlens lenses.
+    lens (_display_interleaved_map (_display_interleaved_shifted scan shift)) trie (λtrie. self lenses trie)))
+  lenses trie)
+
+-- The template with the rods of every column of a cell's handed in, in
+-- order, handed to k.
+_display_interleaved_feed = fix (λself columns acc k.
+  columns (k acc) (λcolumn columns. column (λbits feed. feed acc (λacc. self columns acc k))))
+
+-- The state showing its columns: the template filled with every column's
+-- rods, the cells in order, each reached by its lens and not built again.
+_display_interleaved_render = λlenses template state k. state (λtrie shown.
+  fix (λself lenses acc. lenses (k (λs. s trie acc)) (λlens lenses.
+    lens (λcolumns back. _display_interleaved_feed columns acc (λacc. self lenses acc)) trie trie))
+  lenses template)
+
+-- The page of a terminal with nothing written: the blank state, the cursor
+-- at the first column of the first row, nothing pending.
+display_interleaved_empty = λterminal. terminal (λcolumns rows starts zs shift blank font template.
+  rows blank (λrow below. λs. s blank columns columns row below nil))
+
+-- The page after the bytes are written, the pending ones first, as on a
+-- text display, and what it shows rendered.
+display_interleaved_append = λterminal page bytes. terminal (λcolumns rows starts zs shift blank font template.
+  font (λlookup replacement full. page (λstate line left row below pending.
+    (λscan. _display_text_loop lookup (_display_interleaved_stamp scan)
+      (_display_interleaved_scroll scan shift columns) blank line state left row below (append pending bytes))
+    (_display_interleaved_scan starts zs)
+    (λstate line left row below pending.
+      _display_interleaved_render columns template state (λstate. λs. s state line left row below pending)))))
+
+-- next, once the page is built: an appended page holds its state as a
+-- value, and its display as one.
+display_interleaved_force = λpage next. page (λstate line left row below pending. state (λtrie shown. next))
+
+-- The display of a terminal with the bytes written from the start.
+display_interleaved_show = λterminal bytes.
+  display_interleaved_append terminal (display_interleaved_empty terminal) bytes
+    (λstate line left row below pending. state (λtrie shown. shown))

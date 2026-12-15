@@ -123,7 +123,7 @@ value).
 | `text` | byte-level BPE tokenizers as terms, checked against Hugging Face's |
 | `model` | transformers as one term: hand-weighted models; Llama and BitNet, each a step over a log of positions, run in a rolling window |
 | `automaton` | Conway's Game of Life, as the fastest and as the smallest term found |
-| `display` | pictures that are terms, seen in their own diagrams: pixels binary or in even shades, written a pixel at a time; text in a bitmap font (unscii-8, or any `.hex` font); the Game of Life |
+| `display` | pictures that are terms, seen in their own diagrams: pixels binary or in even shades, written a pixel at a time; text in a bitmap font (unscii-8, or any `.hex` font); an interleaved display, a normal form whose whole diagram is the picture, each pixel a texture of its own density, which a model writes its text on; the Game of Life |
 
 What everything costs is pinned in tables the tests regenerate:
 [machine costs](crates/library/src/cost/table.md) ·

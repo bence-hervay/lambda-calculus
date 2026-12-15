@@ -77,13 +77,13 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
-mod build;
-mod checks;
-mod font;
+pub(crate) mod build;
+pub(crate) mod checks;
+pub(crate) mod font;
 mod glyph;
 mod hex;
 mod laws;
-mod page;
+pub(crate) mod page;
 mod terminal;
 #[cfg(test)]
 mod tests;

@@ -33,7 +33,7 @@ type Putting = (
 /// glyph for the line feed, `é` of two bytes, `─` of three and `😀` of
 /// four, and no replacement character, so that the outline stands for
 /// every other.
-pub(super) fn font() -> GlyphSet {
+pub(crate) fn font() -> GlyphSet {
     let glyph = |rows: &[&str]| GlyphBitmap::drawn(rows).expect("a glyph");
     let size = GlyphSize::new(2, 3).expect("a size");
     GlyphSet::new(
@@ -65,7 +65,7 @@ pub(super) fn layout_with(columns: u32, rows: u32, leading: Leading) -> Rc<TextL
 }
 
 /// The byte strings the components are checked on.
-pub(super) fn byte_strings() -> Vec<Vec<u8>> {
+pub(crate) fn byte_strings() -> Vec<Vec<u8>> {
     let strings: [&[u8]; 16] = [
         b"",
         b"a",

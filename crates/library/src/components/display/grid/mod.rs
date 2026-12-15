@@ -153,7 +153,7 @@ fn trie_term(store: &mut TermStore, cells: &[TermId]) -> TermId {
 
 /// The cells of a pre-order trie in pre-order, each with its node's level,
 /// or `None` if the term is not of that form.
-fn trie_cells(store: &TermStore, root: TermId) -> Option<Vec<(u32, TermId)>> {
+pub(crate) fn trie_cells(store: &TermStore, root: TermId) -> Option<Vec<(u32, TermId)>> {
     let mut cells = Vec::new();
     let mut pending = vec![(root, 0)];
     while let Some((node, level)) = pending.pop() {
@@ -175,7 +175,7 @@ fn trie_cells(store: &TermStore, root: TermId) -> Option<Vec<(u32, TermId)>> {
 }
 
 /// The cell inside its wrapper of `binders` binders.
-fn unwrap(store: &TermStore, mut cell: TermId, binders: u32) -> Option<TermId> {
+pub(crate) fn unwrap(store: &TermStore, mut cell: TermId, binders: u32) -> Option<TermId> {
     for _ in 0..binders {
         let Node::Abs(body) = store.node(cell) else { return None };
         cell = body;

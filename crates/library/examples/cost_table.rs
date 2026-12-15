@@ -41,6 +41,16 @@
 //!     > crates/library/src/components/control/costs.md
 //! ```
 //!
+//! What writing text costs on an interleaved display and on a text
+//! display, on the page of the stories model's film, which the
+//! documentation of `lambda_library::components::display::interleaved`
+//! includes and which moves with the machine:
+//!
+//! ```sh
+//! cargo run -p lambda-library --example cost_table display-text \
+//!     > crates/library/src/components/display/interleaved/costs.md
+//! ```
+//!
 //! What a step of a Llama-style model costs with the cache of keys and
 //! values, against the same position recomputed from the whole text, at
 //! the sizes of two released models, which the documentation of
@@ -54,6 +64,7 @@
 
 use lambda_library::StandardLibrary;
 use lambda_library::components::control::ProgramCosts;
+use lambda_library::components::display::interleaved::TextCosts;
 use lambda_library::components::model::llama::RecomputeCosts;
 use lambda_library::components::model::transformer::PassCosts;
 use lambda_library::cost::law::ClosedForms;
@@ -91,6 +102,16 @@ fn main() {
         }
         return;
     }
+    if argument.as_deref() == Some("display-text") {
+        match TextCosts::standard() {
+            Ok(costs) => print!("{costs}"),
+            Err(error) => {
+                eprintln!("the appends could not be measured: {error}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     if argument.as_deref() == Some("llama-cache") {
         match RecomputeCosts::standard() {
             Ok(costs) => print!("{costs}"),
@@ -107,8 +128,8 @@ fn main() {
             Ok(columns) => columns,
             Err(error) => {
                 eprintln!(
-                    "{error} (or `closed-forms`, `model-parts`, `control-programs` or \
-                     `llama-cache`)"
+                    "{error} (or `closed-forms`, `model-parts`, `control-programs`, \
+                     `display-text` or `llama-cache`)"
                 );
                 std::process::exit(2);
             }

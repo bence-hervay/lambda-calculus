@@ -36,6 +36,8 @@ crate::component_family! {
         grid: grid::DisplayGrid,
         /// Text written into a display, in a font's glyphs.
         text: text::DisplayText,
+        /// Text written on an interleaved display.
+        interleaved: interleaved::DisplayInterleaved,
         /// The Game of Life shown on a display.
         life: life::DisplayLife,
     }

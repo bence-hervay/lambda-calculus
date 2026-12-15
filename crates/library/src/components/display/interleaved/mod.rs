@@ -45,17 +45,107 @@
 //!
 //! [grid]: super::grid#why-a-ribbon
 
+//! # Text
+//!
+//! An [`InterleavedText`] writes text on the display as a text display
+//! does ([`text`](super::text)), the same cells, font and leading, the same
+//! page: `display_interleaved_append terminal page bytes` writes the bytes
+//! after the pending ones, wraps, breaks lines and scrolls, and its pages
+//! are those of [`PageState::appended`](super::text::PageState::appended).
+//! The page's display is a state: the cells, each the list of its columns
+//! of pixels, each its bits and its *feed*, the rods of its runs and then
+//! neutral ones; and the display those columns show. A glyph changes the
+//! bits of the columns it lights, at its row of text, and finds their runs
+//! again, a few beta-steps a row; a scroll moves every column up by a row
+//! of text and finds its runs again. Once the bytes are written, the
+//! render hands every column's rods in turn to a *template*, the display
+//! with a hole for every rod, and the last hole filled leaves the display
+//! itself as a closure whose holes are bound to rods: a value, which the
+//! page holds between appends, and whose normal form, read back, is the
+//! display of the page's bits, the same term [`Bits::term`] makes. The
+//! laws of the group state how what a glyph, a scroll and a render cost
+//! grows, and [`TextCosts`] measures it on the page of the film, beside
+//! the same appends on a text display, a page forced after each as a loop
+//! forces it, and then the parts of an append taken from them. The render
+//! is paid at every append, whatever it writes, and is most of what a
+//! token costs on a page that does not scroll:
+//!
+#![doc = include_str!("costs.md")]
+//!
+//! After a change to the machine or a definition that moves the table,
+//! regenerate it and say why it moved:
+//!
+//! ```sh
+//! cargo run -p lambda-library --example cost_table display-text \
+//!     > crates/library/src/components/display/interleaved/costs.md
+//! ```
+
 mod average;
 mod bits;
+mod checks;
+mod costs;
+mod laws;
 mod layout;
+mod page;
+mod pieces;
+mod sink;
 pub mod specification;
 mod term;
+mod terminal;
 #[cfg(test)]
 mod tests;
 
+use std::rc::Rc;
+
 pub use self::average::{BlockSide, OFF_BRIGHTNESS, ON_BRIGHTNESS};
 pub use self::bits::{Bits, BitsError, LitRun};
+pub use self::costs::{AppendCost, TextCosts};
 pub use self::layout::{
     Axis, CycleCount, Cycles, Intervals, Layout, LayoutError, NativeSide, Padding, RodHeight,
 };
+pub use self::page::{InterleavedPage, InterleavedPageState};
+pub use self::sink::{InterleavedAppend, InterleavedSink};
 pub use self::term::{Interleaved, Pair, Rod, cycle};
+pub use self::terminal::{InterleavedTerminal, InterleavedText, InterleavedTextError};
+use crate::component_group;
+use crate::components::Naming;
+use crate::reference::native::curried;
+use crate::typed::{Byte, Force, Function, Function2, Function3, List};
+
+component_group! {
+    /// Text written on an interleaved display.
+    pub struct DisplayInterleaved {
+        family: "display",
+        group: "interleaved",
+        names: Naming::Prefixed(&["display_interleaved"]),
+        definitions: include_str!("definitions.lam"),
+        laws: laws::laws,
+    }
+
+    /// `display_interleaved_empty terminal`: the page with nothing
+    /// written.
+    empty = "display_interleaved_empty": Function<InterleavedTerminal, InterleavedPage>
+        => curried(|text: Rc<InterleavedText>| InterleavedPageState::empty(&text)),
+        checked with checks::terminals;
+
+    /// `display_interleaved_append terminal page bytes`: the page with the
+    /// bytes written after the pending ones, and its display rendered.
+    append = "display_interleaved_append":
+        Function3<InterleavedTerminal, InterleavedPage, List<Byte>, InterleavedPage>
+        => curried(|text: Rc<InterleavedText>, page: InterleavedPageState, bytes: Vec<u8>| {
+            page.appended(&text, &bytes).ok()
+        }),
+        checked with checks::appends;
+
+    /// `display_interleaved_force page next`: `next`, once the page is
+    /// built. An appended page holds its state and its display as values.
+    force = "display_interleaved_force": Force<InterleavedPage> => ();
+
+    /// `display_interleaved_show terminal bytes`: the display of the bytes
+    /// written on an empty page.
+    show = "display_interleaved_show": Function2<InterleavedTerminal, List<Byte>, Interleaved>
+        => curried(|text: Rc<InterleavedText>, bytes: Vec<u8>| {
+            InterleavedPageState::empty(&text).appended(&text, &bytes).ok().map(|page| page.bits())
+        }),
+        checked with checks::shows;
+}

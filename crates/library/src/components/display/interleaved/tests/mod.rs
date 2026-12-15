@@ -4,6 +4,7 @@ mod average;
 mod failures;
 mod raster;
 mod terms;
+mod text;
 
 use lambda_term::{NodeLimit, TermId, TermStore};
 

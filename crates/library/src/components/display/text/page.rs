@@ -75,6 +75,20 @@ impl PageState {
         }
     }
 
+    /// The page of `cells` of `cell` with `leading`, showing `canvas`, the
+    /// cursor at `cursor` and `pending` waiting: for a display that keeps
+    /// the same page in another form, which checks that the parts agree.
+    pub(crate) const fn from_parts(
+        cells: Shape,
+        cell: GlyphSize,
+        leading: Leading,
+        canvas: Canvas,
+        cursor: Cursor,
+        pending: Vec<u8>,
+    ) -> Self {
+        Self { cells, cell, leading, canvas, cursor, pending }
+    }
+
     /// The display.
     #[must_use]
     pub const fn canvas(&self) -> &Canvas {
