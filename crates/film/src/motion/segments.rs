@@ -12,11 +12,12 @@
 //! coming down onto the foot of the copy above it and its bottom staying
 //! on the line across it meets, the variable itself apart from what the
 //! applications below it lengthen its line by; the redex's abstraction
-//! line is cut into a T over each occurrence, whose arms shrink to nothing,
-//! or, if its variable does not occur, shrinks along itself and fades; its
-//! application link shrinks into its left end, which keeps hanging on the
-//! line it hangs on, and fades; and an argument that no copy is made of
-//! fades where it is. No segment turns or tilts: each keeps its direction, and moves and
+//! line is cut into a T over each occurrence, whose arms shrink onto the
+//! occurrence's line, leaving the unit over it, or, if its variable does
+//! not occur, shrinks along itself and fades; its application link shrinks
+//! into its left end, which keeps hanging on the line it hangs on, and
+//! fades; and an argument that no copy is made of fades where it is. No
+//! segment turns or tilts: each keeps its direction, and moves and
 //! lengthens or shortens along it.
 
 use std::collections::HashMap;
@@ -273,8 +274,9 @@ pub enum Pairing {
     /// A piece of the redex's abstraction line over one occurrence of its
     /// variable, cut half way between the occurrences' lines: it goes with
     /// the top of its occurrence's line as a T, in its colours, its arms
-    /// shrinking to nothing at the middle of the line, which they reach
-    /// as the copy's foot does. It never fades.
+    /// shrinking onto the line, whose edges they reach as the copy's foot
+    /// does, so that the unit over the line is all that is left, under
+    /// the copy's foot. It never fades.
     Cap {
         /// The copy that takes the place of its occurrence.
         copy: u32,
@@ -548,8 +550,8 @@ pub fn pairs(
 /// The pieces the line `bar` of the redex's abstraction, at `position`, is
 /// cut into, one over each occurrence of its variable: cut half way
 /// between the occurrences' lines, the outer pieces to its ends, each going
-/// with the top of its occurrence's line as a T and shrinking to nothing
-/// at the line's middle, a unit above the copy's foot.
+/// with the top of its occurrence's line as a T and shrinking onto the
+/// line, to the unit over it, a unit above the copy's foot.
 /// `line` is the line of a position before the step and `cut` the copy's
 /// leftmost variable, and its line above and below the copy's foot.
 fn caps(
@@ -587,7 +589,7 @@ fn caps(
             };
             Pair {
                 from: Segment::Across { row, left: from_left, right: from_right },
-                to: Segment::Across { row: foot - 0.5, left: to, right: to },
+                to: Segment::Across { row: foot - 0.5, left: to - 0.5, right: to + 0.5 },
                 pairing: Pairing::Cap { copy },
                 before: position,
                 after: None,

@@ -710,8 +710,8 @@ fn every_segment_of_both_diagrams_is_accounted_for_exactly_once() {
                         let Segment::Down { column, bottom, .. } = copied.to else {
                             panic!("{}", at(pair));
                         };
-                        let cap =
-                            Segment::Across { row: bottom - 0.5, left: column, right: column };
+                        let (left, right) = (column - 0.5, column + 0.5);
+                        let cap = Segment::Across { row: bottom - 0.5, left, right };
                         assert_eq!(pair.to, cap, "{}", at(pair));
                     }
                 }
@@ -805,12 +805,12 @@ fn a_copying_step_carries_a_whole_copy_to_each_occurrence_and_leaves_its_line_in
     assert_eq!(find(2, Pairing::Same).after, Some(Position(0)));
     assert_eq!(find(0, Pairing::Shrinks).to, across(4.5, 1.0, 3.0));
     // `λx` is cut half way between the occurrences, and each piece shrinks
-    // to nothing at the middle of its copy's line, a unit above the copy's
+    // onto its copy's line, to the unit over it, a unit above the copy's
     // foot.
     assert_eq!(from[1], across(0.5, 0.0, 7.0));
     let cap = |copy| find(1, Pairing::Cap { copy });
-    assert_eq!((cap(0).from, cap(0).to), (across(0.5, 0.0, 3.5), across(1.5, 1.5, 1.5)));
-    assert_eq!((cap(1).from, cap(1).to), (across(0.5, 3.5, 7.0), across(1.5, 5.5, 5.5)));
+    assert_eq!((cap(0).from, cap(0).to), (across(0.5, 0.0, 3.5), across(1.5, 1.0, 2.0)));
+    assert_eq!((cap(1).from, cap(1).to), (across(0.5, 3.5, 7.0), across(1.5, 5.0, 6.0)));
     assert_eq!(pairs.len(), after.places().len() + 7);
 }
 
@@ -917,7 +917,7 @@ fn every_change_in_a_step_starts_on_one_frame_and_lands_on_one_frame() {
 }
 
 #[test]
-fn a_binder_is_cut_into_a_t_over_each_occurrence_whose_arms_shrink_to_nothing() {
+fn a_binder_is_cut_into_a_t_over_each_occurrence_whose_arms_shrink_onto_its_line() {
     let mut store = TermStore::new();
     let texts = [
         "(λx. x x) (λy. y)",
@@ -954,22 +954,26 @@ fn a_binder_is_cut_into_a_t_over_each_occurrence_whose_arms_shrink_to_nothing() 
                     let (bar, down) =
                         (cap.from.mixed(cap.to, amount), stem.from.mixed(stem.to, amount));
                     let (bar, down) = (bar.rectangle(), down.rectangle());
-                    let middle = (down.left + down.right) / 2.0;
-                    // A unit high, over the middle of its occurrence's
+                    // A unit high, over the whole width of its occurrence's
                     // line, whose top it holds.
                     assert!((bar.bottom - bar.top - 1.0).abs() < 1e-9, "{at} at {amount}");
-                    assert!(bar.left <= middle + 1e-9 && middle <= bar.right + 1e-9, "{at}");
+                    assert!(bar.left <= down.left + 1e-9 && down.right <= bar.right + 1e-9, "{at}");
                     assert!((bar.bottom - down.top).abs() < 1e-9, "{at} at {amount}");
                     widths.push(bar.right - bar.left);
                 }
-                // Its arms shrink all the way, to nothing as the copy's
-                // foot reaches the occurrence's top.
+                // Its arms shrink all the way onto the line, leaving the
+                // unit over it as the copy's foot reaches the occurrence's
+                // top.
                 assert!(widths.windows(2).all(|two| two[1] <= two[0] + 1e-9), "{at}");
-                assert_eq!(*widths.last().unwrap(), 0.0, "{at}");
+                assert_eq!(*widths.last().unwrap(), 1.0, "{at}");
                 let Segment::Down { bottom: foot, .. } = line.to else {
                     panic!("a root runs down")
                 };
                 assert_eq!(cap.to.rectangle().bottom, foot, "{at}");
+                // That unit is the copy's foot, which covers it.
+                let (end, root) = (cap.to.rectangle(), line.to.rectangle());
+                assert_eq!((end.left, end.right), (root.left, root.right), "{at}");
+                assert!(root.top <= end.top, "{at}");
             }
         }
     }
@@ -993,6 +997,12 @@ fn a_binder_s_pieces_turn_with_their_occurrences() {
         .map(|pair| pair.from.mixed(pair.to, 0.0).ends().0)
         .collect();
     assert_eq!(tops.len(), 3);
+    // Where each piece of the binder starts.
+    let caps: Vec<Segment> = pairs
+        .iter()
+        .filter(|pair| matches!(pair.pairing, Pairing::Cap { .. }))
+        .map(|pair| pair.from)
+        .collect();
     for sample in 1..32 {
         let within = f64::from(sample) / 32.0;
         let mut inks = Vec::new();
@@ -1005,8 +1015,7 @@ fn a_binder_s_pieces_turn_with_their_occurrences() {
         if progress >= 1.0 {
             continue;
         }
-        let pieces: Vec<&Ink> =
-            inks.iter().filter(|ink| !ink.from.is_down() && ink.to.length() == 0.0).collect();
+        let pieces: Vec<&Ink> = inks.iter().filter(|ink| caps.contains(&ink.from)).collect();
         assert_eq!((occurrences.len(), pieces.len()), (3, 3), "at {within}");
         // Every piece is in the colour of the occurrence it is over, as it
         // lights up, as it turns and as it goes.
