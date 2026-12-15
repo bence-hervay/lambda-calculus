@@ -1,7 +1,5 @@
 //! A beta-step as a motion of the lines of its diagram.
 
-use std::collections::HashMap;
-
 use lambda_term::TermId;
 
 use super::provenance::{Arrival, Departure, Provenance};
@@ -275,9 +273,9 @@ impl Moving {
     /// length, its colour or its opacity, or comes or goes.
     fn changing(&self) -> bool {
         let comes_or_goes = match self.pairing {
-            Pairing::Copied { copy } => copy > 0,
-            Pairing::Cap { .. } | Pairing::Shrinks | Pairing::FadesOut => true,
-            Pairing::Same | Pairing::Occurrence | Pairing::Extension => false,
+            Pairing::Copy { copy } => copy > 0,
+            Pairing::Binder { .. } | Pairing::Unused | Pairing::Link | Pairing::Discarded => true,
+            Pairing::Rest | Pairing::Occurrence { .. } => false,
         };
         let colours = [self.lit, self.becomes, self.rests];
         comes_or_goes
@@ -291,12 +289,15 @@ impl Moving {
 /// The step is one morph: every line moves from where the diagram before
 /// draws it to where the diagram after draws it, all at once, keeping its
 /// direction, so that it moves and lengthens or shortens along itself as
-/// it goes ([`pairs`] says what becomes what). The copies of the argument
-/// all start on the argument, where one is drawn until they part; the
-/// redex's line goes with its occurrences as Ts in their colours, its link
-/// shrinks and fades, turning back to its colour at rest, and an argument nothing is made of fades where it
-/// is, every one of them as far as the morph has gone, so that all of them
-/// end together. Its colours come and go in phases: at rest
+/// it goes, by the rule of its role ([`pairs`] says what becomes what).
+/// The copies of the argument all start on the argument, where one is
+/// drawn until they part; each occurrence and the piece of the binder
+/// over it close as a T into the unit square at the top of its copy, in
+/// their colours, turning with the copy; the link shrinks and fades,
+/// turning back to its colour at rest; and an argument nothing is made of
+/// slides away as it fades, every one of them as far as the morph has
+/// gone, so that all of them end together. Its colours come and go in
+/// phases: at rest
 /// as the step starts, the step's parts light up while nothing moves; they
 /// keep their colours as the lines move, turning as they land, the copies
 /// into theirs; and with nothing moving they go back to rest, which is
@@ -332,13 +333,13 @@ enum Layer {
 impl Layer {
     const fn of(pairing: Pairing) -> Self {
         match pairing {
-            Pairing::Same => Self::Rest,
-            Pairing::Occurrence
-            | Pairing::Extension
-            | Pairing::Cap { .. }
-            | Pairing::Shrinks
-            | Pairing::FadesOut => Self::Worked,
-            Pairing::Copied { .. } => Self::Substituted,
+            Pairing::Rest => Self::Rest,
+            Pairing::Occurrence { .. }
+            | Pairing::Binder { .. }
+            | Pairing::Unused
+            | Pairing::Link
+            | Pairing::Discarded => Self::Worked,
+            Pairing::Copy { .. } => Self::Substituted,
         }
     }
 }
@@ -358,12 +359,10 @@ impl Order {
     /// The order of the line of `pair`, `emphasised` or not.
     fn of(pair: &Pair, emphasised: bool) -> Self {
         let copy = match pair.pairing {
-            Pairing::Copied { copy } | Pairing::Cap { copy } => copy,
-            Pairing::Same
-            | Pairing::Occurrence
-            | Pairing::Extension
-            | Pairing::Shrinks
-            | Pairing::FadesOut => 0,
+            Pairing::Copy { copy } | Pairing::Binder { copy } | Pairing::Occurrence { copy } => {
+                copy
+            }
+            Pairing::Rest | Pairing::Unused | Pairing::Link | Pairing::Discarded => 0,
         };
         Self {
             emphasised,
@@ -411,49 +410,30 @@ impl Tween {
         let carried = colours.carried.is_some();
         let emphasised = |colour: Rgb| colours.emphasised.contains(&colour);
         let pairs = pairs((before, &from), (after, &to), provenance);
-        // The line each copy lands on, which the piece of the binder over
-        // its occurrence turns with.
-        let landings: HashMap<u32, Position> = pairs
-            .iter()
-            .filter(|pair| pair.pairing == Pairing::Occurrence)
-            .filter_map(|pair| match departures[pair.before.index()] {
-                Departure::Occurrence { copy } => Some((copy, pair.after?)),
-                Departure::Context | Departure::Body | Departure::Argument | Departure::Redex => {
-                    None
-                }
-            })
-            .collect();
         let mut strokes: Vec<Moving> = pairs
             .iter()
             .map(|&pair| {
                 let part = match (pair.pairing, departures[pair.before.index()]) {
-                    (Pairing::Copied { .. }, _) => Part::Argument,
+                    (Pairing::Copy { .. }, _) => Part::Argument,
                     (_, Departure::Context) => Part::Context,
                     (_, Departure::Body) => Part::Body,
                     (_, Departure::Argument) => Part::Argument,
                     (_, Departure::Redex | Departure::Occurrence { .. }) => Part::Redex,
                 };
-                // Where it is still there after the step, and whether it is
-                // the variable's place, which the copies land in; a piece
-                // of the binder turns as its occurrence does.
-                let landing = match (pair.pairing, pair.after) {
-                    (Pairing::Cap { copy }, _) => landings.get(&copy).map(|&after| (after, true)),
-                    (
-                        Pairing::Same
-                        | Pairing::Copied { .. }
-                        | Pairing::Occurrence
-                        | Pairing::Extension,
-                        Some(after),
-                    ) => Some((
-                        after,
-                        matches!(pair.pairing, Pairing::Copied { .. } | Pairing::Occurrence),
-                    )),
-                    _ => None,
+                // Where it is after the step, and whether that is in a
+                // copy, which lands in the copies' colour: an occurrence
+                // and the piece of the binder over it turn with the line
+                // of the copy they go to.
+                let landing = match pair.pairing {
+                    Pairing::Rest => pair.after.map(|after| (after, false)),
+                    Pairing::Copy { .. } | Pairing::Occurrence { .. } | Pairing::Binder { .. } => {
+                        pair.after.map(|after| (after, true))
+                    }
+                    Pairing::Unused | Pairing::Link | Pairing::Discarded => None,
                 };
-                let lengthening = pair.pairing == Pairing::Extension;
                 // The redex's link turns back to the colour it rests in as
                 // it shrinks.
-                let link = pair.pairing == Pairing::Shrinks && pair.before == provenance.redex();
+                let link = pair.pairing == Pairing::Link;
                 let (was, lit, becomes, rests) = if carried {
                     // Each line rests in the colour of where it comes from,
                     // and an occurrence ends in the colour of the line of
@@ -463,8 +443,7 @@ impl Tween {
                     // goes to, and the copies as they land.
                     let was = arrived[pair.before.index()];
                     let kept = |after: Position| arrived[origins[after.index()].position.index()];
-                    let lit =
-                        if lengthening { was } else { substituted(pair.before).unwrap_or(was) };
+                    let lit = substituted(pair.before).unwrap_or(was);
                     match landing {
                         Some((after, true)) if colours.argument.is_some() => {
                             (was, lit, colours.arrival(origins[after.index()].arrival), kept(after))
@@ -476,21 +455,13 @@ impl Tween {
                 } else {
                     let index = pair.before.index();
                     let was = marked_before[index].unwrap_or(arrived[index]);
-                    let lit = if lengthening {
-                        was
-                    } else {
-                        marked_before[index].unwrap_or_else(|| colours.of(provenance, pair.before))
-                    };
+                    let lit =
+                        marked_before[index].unwrap_or_else(|| colours.of(provenance, pair.before));
                     match landing {
                         Some((after, _)) => {
                             let rests = marked_after[after.index()].unwrap_or(colours.plain);
-                            let becomes = if lengthening {
-                                rests
-                            } else {
-                                marked_after[after.index()].unwrap_or_else(|| {
-                                    colours.arrival(origins[after.index()].arrival)
-                                })
-                            };
+                            let becomes = marked_after[after.index()]
+                                .unwrap_or_else(|| colours.arrival(origins[after.index()].arrival));
                             (was, lit, becomes, rests)
                         }
                         // What goes keeps the colour of what it is in the
@@ -542,7 +513,7 @@ impl Tween {
                 Moving {
                     from: segment,
                     to: segment,
-                    pairing: Pairing::Same,
+                    pairing: Pairing::Rest,
                     part: Part::Context,
                     order: Order {
                         emphasised,
@@ -602,23 +573,18 @@ impl Tween {
             // drawn once there, as the first; a piece of the binder lies
             // under its copy's line once it has landed.
             let hidden = match stroke.pairing {
-                Pairing::Copied { copy } => copy > 0 && progress <= 0.0,
-                Pairing::Cap { .. } => progress >= 1.0,
-                Pairing::Same
-                | Pairing::Occurrence
-                | Pairing::Extension
-                | Pairing::Shrinks
-                | Pairing::FadesOut => false,
+                Pairing::Copy { copy } => copy > 0 && progress <= 0.0,
+                Pairing::Binder { .. } | Pairing::Occurrence { .. } => progress >= 1.0,
+                Pairing::Rest | Pairing::Unused | Pairing::Link | Pairing::Discarded => false,
             };
             // What shrinks fades as it shrinks, and an argument that goes
             // as it goes.
             let opacity = match stroke.pairing {
-                Pairing::Shrinks | Pairing::FadesOut => 1.0 - progress,
-                Pairing::Same
-                | Pairing::Copied { .. }
-                | Pairing::Occurrence
-                | Pairing::Extension
-                | Pairing::Cap { .. } => 1.0,
+                Pairing::Unused | Pairing::Link | Pairing::Discarded => 1.0 - progress,
+                Pairing::Rest
+                | Pairing::Copy { .. }
+                | Pairing::Occurrence { .. }
+                | Pairing::Binder { .. } => 1.0,
             };
             if hidden || opacity <= 0.0 {
                 continue;

@@ -4,25 +4,44 @@
 //! A diagram draws an abstraction as its line, an application as its link,
 //! and a variable as the line that hangs down from its binder, which the
 //! applications below it lengthen in its own column. Taken so, every node
-//! has exactly one segment, straight down or straight across, and a step
-//! is a literal substitution: the segments of the context and the body are
-//! the same segments after it; every occurrence of the bound variable gets
-//! a whole copy of the argument, carried from where the argument is, every
-//! copy alike, and the occurrence's own line stays in its column, its top
-//! coming down onto the foot of the copy above it and its bottom staying
-//! on the line across it meets, the variable itself apart from what the
-//! applications below it lengthen its line by; the redex's abstraction
-//! line is cut into a T over each occurrence, whose arms shrink onto the
-//! occurrence's line, leaving the unit over it, or, if its variable does
-//! not occur, shrinks along itself and fades; its application link shrinks
-//! into its left end, which keeps hanging on the line it hangs on, and
-//! fades; and an argument that no copy is made of fades where it is. No
-//! segment turns or tilts: each keeps its direction, and moves and
-//! lengthens or shortens along it.
+//! has exactly one segment, straight down or straight across.
+//!
+//! A step contracts a redex `(λx. B) A`. Every segment of the diagram
+//! before it has exactly one role, and every role one motion, in which
+//! the segment goes straight from where it starts to where it ends, both
+//! its ends at once, keeping its direction, on the step's one easing:
+//!
+//! 1. **Binder.** The line of `λx` is cut half way between the lines of
+//!    the occurrences of `x`, one piece over each. Each piece keeps its
+//!    height and narrows to the unit square over its occurrence's line,
+//!    and goes with that line's top to the top of the copy that takes
+//!    the occurrence's place, where it is hidden as it lands. If `x` does
+//!    not occur, the line shrinks to its left end as it fades.
+//! 2. **Occurrence.** The whole line of an occurrence of `x`, however far
+//!    the applications below it lengthen it, shrinks to nothing at the
+//!    bottom of that unit square, at the top of the copy.
+//! 3. **Copy.** Every occurrence gets a whole copy of `A`, every copy
+//!    starting on `A` alike. Every segment of `A` goes to its counterpart
+//!    in the copy: where it is and how long it is both go from the one to
+//!    the other, so that a line of `A` bound outside it lengthens or
+//!    shortens to reach its binder from the copy's place, and `A`'s
+//!    leftmost line to reach the line across the copy hangs from.
+//! 4. **Discarded argument.** If `x` does not occur, `A` slides right by
+//!    its own width as it fades.
+//! 5. **Link.** The application's link shrinks to its left end, beside
+//!    the line the function hangs from, wherever that goes, and into the
+//!    line across above it on that line, fading as it shrinks.
+//! 6. **Everything else**, the context and the body, goes from its place
+//!    before the step to its place after it.
+//!
+//! The diagram before the step is the first frame and the diagram after
+//! it the last, pixel for pixel: at rest, the link is drawn over the row
+//! of `A`'s leftmost line it crosses, and every segment after the step is
+//! the end of exactly one motion of rule 3 or 6.
 
 use std::collections::HashMap;
 
-use lambda_diagram::{Orientation, Role};
+use lambda_diagram::Role;
 
 use super::provenance::{Arrival, Departure, Provenance};
 use super::tree::{Position, Shape, Tree};
@@ -241,60 +260,47 @@ pub fn node_segments(tree: &Tree) -> Vec<Segment> {
         .collect()
 }
 
-/// What a segment before a step becomes in it.
+/// The role a segment has in a step, which says how it moves: one for
+/// every segment of the diagram before the step, and the motion of the
+/// rule of that role in the module's list.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Pairing {
-    /// The same node after the step, of the context or of the body.
-    Same,
-    /// A node of the argument, carried by one of its copies from where
-    /// the argument is to the occurrence the copy takes the place of.
-    /// Every copy is carried alike, and the argument's own place is left
-    /// empty. The argument's root, its leftmost line, which reaches down to
-    /// the redex's link, goes whole, the link's row left to the link; it
-    /// only shrinks from below, to the copy's foot, a unit below the
-    /// copy's lowest line across.
-    Copied {
+    /// Everything else, the context and the body (rule 6): the same node
+    /// after the step, from its place before to its place after.
+    Rest,
+    /// A node of the argument carried to its counterpart in one of its
+    /// copies (rule 3): position and length both go from the one to the
+    /// other.
+    Copy {
         /// Which copy, counted from the left.
         copy: u32,
     },
-    /// An occurrence of the bound variable, whose line stays in its
-    /// column, its foot where the body takes it: its top comes down onto
-    /// the foot of the copy that takes the place above it, so that the two
-    /// end as one line, and its bottom stays on the top edge of the line
-    /// across it meets, wherever that line goes. Where the copy's foot is
-    /// on that line, it shrinks to nothing. Where applications below the
-    /// variable lengthen its line, this is the variable's own line, from
-    /// its binder down to the line across it meets, and the rest is an
-    /// [`Extension`](Self::Extension).
-    Occurrence,
-    /// What goes on below the line across an occurrence meets, in its
-    /// column: the line the applications below hang their function or
-    /// argument from. It goes where the occurrence goes, down from the
-    /// foot of the variable's line before the step to the foot of the
-    /// occurrence's after it, but it is not the variable.
-    Extension,
-    /// The redex's application link, which shrinks to nothing at its left
-    /// end, that end on the right edge of the line the function hangs
-    /// from, or further right if it starts there, wherever the line goes,
-    /// so that it never covers the line, into the line across above it on
-    /// that line, on the row where that line goes, fading out as it
-    /// shrinks; or the
-    /// redex's abstraction line if its variable does not occur, which
-    /// shrinks to its left end and fades.
-    Shrinks,
+    /// An occurrence of the redex's variable (rule 2): its whole line, red
+    /// however long the applications below it make it, shrinks to nothing
+    /// at the top of the copy that takes its place.
+    Occurrence {
+        /// The copy that takes its place.
+        copy: u32,
+    },
     /// A piece of the redex's abstraction line over one occurrence of its
-    /// variable, cut half way between the occurrences' lines: it goes with
-    /// the top of its occurrence's line as a T, in its colours, its arms
-    /// shrinking onto the line, whose edges they reach as the copy's foot
-    /// does, so that the unit over the line is all that is left, under
-    /// the copy's foot. It never fades.
-    Cap {
+    /// variable (rule 1): it keeps its height and narrows to the unit
+    /// square at the top of its occurrence's line, going with it to the
+    /// top of the copy.
+    Binder {
         /// The copy that takes the place of its occurrence.
         copy: u32,
     },
-    /// A node of an argument no copy is made of, which slides right by the
-    /// argument's width as it fades, out of the way of the step.
-    FadesOut,
+    /// The redex's abstraction line when its variable does not occur
+    /// (rule 1): there is no piece to keep, and it shrinks to its left end
+    /// as it fades.
+    Unused,
+    /// The redex's application link (rule 5): it shrinks to its left end,
+    /// beside the line the function hangs from, wherever that goes, into
+    /// the line across above it on that line, fading as it shrinks.
+    Link,
+    /// A node of an argument no copy is made of (rule 4): it slides right
+    /// by the argument's width as it fades.
+    Discarded,
 }
 
 /// A segment before a step and what it is after it.
@@ -308,48 +314,9 @@ pub struct Pair {
     pub pairing: Pairing,
     /// The node it belongs to before the step.
     pub before: Position,
-    /// The node it belongs to, or is drawn as part of, after the step.
+    /// The node it is after the step, or, for a line of the redex that
+    /// goes, the line of the copy it goes to.
     pub after: Option<Position>,
-}
-
-/// The leftmost variable of the subterm at `root` of `tree`, whose node
-/// segments are `segments`, and the foot of the subterm's root in that
-/// variable's column: a unit below the subterm's lowest line across, so
-/// that its root is a unit long; for a subterm with no line across, a
-/// variable, a unit above the foot of its own stem, on the top edge of the
-/// line across it meets if it meets one. Never lower than a unit above the
-/// bottom of the variable's line, so that what lengthens it below keeps a
-/// unit at least, nor higher than its top.
-fn root_foot(tree: &Tree, segments: &[Segment], root: Position) -> (Position, f64) {
-    let end = tree.place(root).end;
-    let leftmost = (root.index()..end.index())
-        .find(|&at| matches!(tree.places()[at].shape, Shape::Var(_)))
-        .expect("a term has a variable");
-    let Segment::Down { column, top, bottom } = segments[leftmost] else {
-        panic!("a variable's line runs down");
-    };
-    // The subterm's own strokes are those of its positions, in preorder.
-    let strokes = tree.place(root).strokes.start..tree.place(Position(end.0 - 1)).strokes.end;
-    let strokes = &tree.strokes()[strokes];
-    let lowest = |orientation: Orientation, column: Option<f64>| {
-        strokes
-            .iter()
-            .filter(|stroke| stroke.role.orientation() == orientation)
-            .filter(|stroke| {
-                column.is_none_or(|column| {
-                    (stroke.rectangle.left + stroke.rectangle.right) / 2.0 == column
-                })
-            })
-            .map(|stroke| stroke.rectangle.bottom)
-            .reduce(f64::max)
-    };
-    let foot = match lowest(Orientation::Horizontal, None) {
-        Some(line) => line + 1.0,
-        // A variable's own line reaches into the line across it meets, if
-        // it meets one, as an occurrence's does: its foot is a unit above.
-        None => lowest(Orientation::Vertical, Some(column)).unwrap_or(bottom) - 1.0,
-    };
-    (Position(leftmost as u32), foot.min(bottom - 1.0).max(top))
 }
 
 /// The first variable at or below `root` of `tree`, in preorder: the one
@@ -370,87 +337,48 @@ fn cut_at(segment: Segment, at: f64) -> (Segment, Segment) {
     (Segment::Down { column, top, bottom: at }, Segment::Down { column, top: at, bottom })
 }
 
-/// The foot of the variable at `position` of `tree` itself: the bottom of
-/// its own stroke, above what the applications below it lengthen its line
-/// by.
-fn own_foot(tree: &Tree, position: Position) -> f64 {
-    tree.strokes_of(position)
-        .iter()
-        .find(|stroke| stroke.role == Role::VariableStem)
-        .map(|stroke| stroke.rectangle.bottom)
-        .expect("a variable has its own line")
-}
-
-/// The top edge of the line across that the line down `line` of `tree`
-/// meets first, from its top down: the link of the innermost application
-/// that takes it as function or argument, which a variable's line reaches
-/// through what that application lengthens it by, and which the foot of a
-/// copy may be on. None if it meets none, as the line of a term's root
-/// does not.
-fn meets(tree: &Tree, line: Segment) -> Option<f64> {
-    let Segment::Down { column, top, bottom } = line else {
-        panic!("a variable's line runs down");
-    };
-    tree.strokes()
-        .iter()
-        .filter(|stroke| stroke.role == Role::ApplicationLink)
-        .map(|stroke| stroke.rectangle)
-        .filter(|link| link.left < column && column < link.right)
-        .filter(|link| top <= link.top && link.bottom <= bottom)
-        .map(|link| link.top)
-        .reduce(f64::min)
-}
-
-/// The lengthenings of the variables' lines that the applications of
-/// `tree` draw, column by column, the left edge of the column as the key:
-/// where each starts, and the application it is drawn for.
-fn lengthenings(tree: &Tree) -> HashMap<i64, Vec<(f64, Position)>> {
-    let mut columns: HashMap<i64, Vec<(f64, Position)>> = HashMap::new();
-    for stroke in tree.strokes() {
-        if matches!(stroke.role, Role::FunctionStemExtension | Role::ArgumentStemExtension) {
-            let column = columns.entry(stroke.rectangle.left as i64).or_default();
-            column.push((stroke.rectangle.top, stroke.position));
+/// The top of each copy of the step `provenance` describes, in the diagram
+/// `after`, whose node segments are `to`: the copy's leftmost line, and
+/// the top edge of the row the copy's own place starts on, two rows for
+/// every binder around it, counted from the row of the redex's
+/// abstraction line, `binder_row`, which has `binder_depth` around it.
+/// The copy's leftmost line always crosses that row: an abstraction draws
+/// its line across there, and a variable bound further out passes it on
+/// its way down.
+fn copy_tops(
+    (after, to): (&Tree, &[Segment]),
+    provenance: &Provenance,
+    (binder_row, binder_depth): (f64, u32),
+) -> Vec<(Position, f64, f64)> {
+    let mut tops = vec![(Position::ROOT, 0.0, 0.0); provenance.copies() as usize];
+    for (index, origin) in provenance.origins().iter().enumerate() {
+        if let Arrival::Copy { copy } = origin.arrival
+            && origin.position == provenance.argument()
+        {
+            let root = Position(index as u32);
+            let leftmost = leftmost_variable(after, root);
+            let Segment::Down { column, .. } = to[leftmost.index()] else {
+                panic!("a variable's line runs down");
+            };
+            let depth = f64::from(after.place(root).depth) - f64::from(binder_depth);
+            tops[copy as usize] = (leftmost, column, binder_row + 2.0 * depth);
         }
     }
-    columns
-}
-
-/// Where the line down `line`, the leftmost of the subterm at `root` of
-/// `tree`, starts to be lengthened by applications outside the subterm,
-/// if any do; `lengthenings` are those of `tree`.
-fn lengthened_from(
-    tree: &Tree,
-    lengthenings: &HashMap<i64, Vec<(f64, Position)>>,
-    root: Position,
-    line: Segment,
-) -> Option<f64> {
-    let inside = root.index()..tree.place(root).end.index();
-    let left = line.rectangle().left as i64;
-    lengthenings
-        .get(&left)?
-        .iter()
-        .filter(|(_, position)| !inside.contains(&position.index()))
-        .map(|&(top, _)| top)
-        .reduce(f64::min)
+    tops
 }
 
 /// What the step `provenance` describes makes of every segment, from the
 /// diagram of `before`, whose node segments are `from`, to that of
-/// `after`, whose node segments are `to`.
+/// `after`, whose node segments are `to`, by the rules of the module's
+/// list.
 ///
-/// Every node after the step is the end of exactly one pair that is
-/// [`Same`](Pairing::Same) or [`Copied`](Pairing::Copied), which ends on
-/// its segment, but for the leftmost variable of each copy: that ends at
-/// the copy's foot, a unit below its lowest line across, and the
-/// [`Occurrence`](Pairing::Occurrence) the copy replaced ends on the rest
-/// of its line, below, with its [`Extension`](Pairing::Extension) below
-/// that if it has one. Every segment before the step is the start of
-/// exactly one pair, but for an occurrence with an extension, the two of
-/// which share its line, the variable's above, and for those of an
-/// argument that is copied, each of which starts one pair a copy; the
-/// leftmost line of such an argument starts them from its top down to the
-/// redex's link, whose row is the link's. Every pair keeps its segment's
-/// direction.
+/// Every node before the step has exactly one role. Every node after it
+/// is the end of exactly one pair, a [`Rest`](Pairing::Rest) or a
+/// [`Copy`](Pairing::Copy), which ends on its segment; everything else
+/// ends as nothing, faded or hidden under a copy. Every node before it
+/// starts one pair, but for the argument, which starts one a copy, and
+/// the redex's abstraction line, which starts one a piece. Every pair
+/// keeps its segment's direction.
 ///
 /// # Panics
 ///
@@ -463,35 +391,23 @@ pub fn pairs(
 ) -> Vec<Pair> {
     assert_eq!(from.len(), before.places().len(), "a segment for every node before");
     assert_eq!(to.len(), after.places().len(), "a segment for every node after");
-    // The root of each copy, its leftmost variable and the foot of its
-    // root.
-    let mut feet = vec![(Position::ROOT, Position::ROOT, 0.0); provenance.copies() as usize];
-    for (index, origin) in provenance.origins().iter().enumerate() {
-        if let Arrival::Copy { copy } = origin.arrival
-            && origin.position == provenance.argument()
-        {
-            let root = Position(index as u32);
-            let (leftmost, foot) = root_foot(after, to, root);
-            feet[copy as usize] = (root, leftmost, foot);
-        }
-    }
-    // The line of a copy's leftmost variable down to the copy's foot, and
-    // the rest of it, which the occurrence becomes.
-    let cut = |copy: u32| {
-        let (_, leftmost, foot) = feet[copy as usize];
-        let (upper, lower) = cut_at(to[leftmost.index()], foot);
-        (leftmost, upper, lower)
+    let redex = provenance.redex();
+    let binder = Position(redex.0 + 1);
+    let Segment::Across { row: binder_middle, .. } = from[binder.index()] else {
+        panic!("an abstraction's line runs across");
     };
-    let lengthenings = lengthenings(after);
-    // The argument's root, its leftmost line down to the redex's link, but
-    // for the link's row, which is the link's, is what every copy carries.
-    // An argument no copy is made of fades whole.
-    let (leftmost, _) = root_foot(before, from, provenance.argument());
-    let link = match from[provenance.redex().index()] {
+    let binder_depth = before.place(binder).depth;
+    let tops = copy_tops((after, to), provenance, (binder_middle - 0.5, binder_depth));
+    // The argument's leftmost line leaves the row of the redex's link to
+    // the link, which is drawn over it at rest.
+    let leftmost = leftmost_variable(before, provenance.argument());
+    let link_row = match from[redex.index()] {
         Segment::Across { row, .. } if provenance.copies() > 0 => row - 0.5,
         _ => f64::INFINITY,
     };
-    let (root, _) = cut_at(from[leftmost.index()], link);
+    let (root, _) = cut_at(from[leftmost.index()], link_row);
+    let from_of =
+        |position: Position| if position == leftmost { root } else { from[position.index()] };
     // How far an argument no copy is made of slides: its width.
     let dropped = if provenance.copies() == 0 {
         let argument = provenance.argument();
@@ -503,97 +419,51 @@ pub fn pairs(
     } else {
         0.0
     };
-    let from_of =
-        |position: Position| if position == leftmost { root } else { from[position.index()] };
     let mut pairs = Vec::with_capacity(to.len() + 2 + provenance.copies() as usize);
+    // Rules 3 and 6: every node after the step, from the node it comes
+    // from.
     for (index, origin) in provenance.origins().iter().enumerate() {
-        let position = Position(index as u32);
-        let (pairing, target) = match origin.arrival {
-            Arrival::Context | Arrival::Body => (Pairing::Same, to[index]),
-            Arrival::Copy { copy } => {
-                let (leftmost, upper, _) = cut(copy);
-                (Pairing::Copied { copy }, if leftmost == position { upper } else { to[index] })
-            }
+        let pairing = match origin.arrival {
+            Arrival::Context | Arrival::Body => Pairing::Rest,
+            Arrival::Copy { copy } => Pairing::Copy { copy },
         };
         pairs.push(Pair {
             from: from_of(origin.position),
-            to: target,
+            to: to[index],
             pairing,
             before: origin.position,
-            after: Some(position),
+            after: Some(Position(index as u32)),
         });
     }
+    // Rules 1, 2, 4 and 5: what goes.
     for (index, departure) in provenance.departures().iter().enumerate() {
         let position = Position(index as u32);
         let segment = from_of(position);
         let (target, pairing, after) = match *departure {
             Departure::Context | Departure::Body => continue,
             Departure::Argument if provenance.copies() > 0 => continue,
-            Departure::Argument => (segment.moved_right(dropped), Pairing::FadesOut, None),
+            Departure::Argument => (segment.moved_right(dropped), Pairing::Discarded, None),
             Departure::Occurrence { copy } => {
-                let (leftmost, _, lower) = cut(copy);
-                let Segment::Down { top, bottom, .. } = segment else {
-                    panic!("a variable's line runs down");
-                };
-                // The variable ends on the top edge of the line across it
-                // meets, through what the applications below it lengthen
-                // it by on the way, or, meeting none, a unit above its own
-                // foot; a unit long at least.
-                let own_end = meets(before, segment)
-                    .unwrap_or_else(|| own_foot(before, position) - 1.0)
-                    .max(top + 1.0)
-                    .min(bottom);
-                if own_end < bottom {
-                    // It goes to the copy's line below its foot, ending on
-                    // the top edge of the line across that line meets, or,
-                    // meeting none, a unit above where what lengthens the
-                    // copy's line begins, and the rest of its line below to
-                    // the rest.
-                    let Segment::Down { top: low, bottom: lowest, .. } = lower else {
-                        panic!("a variable's line runs down");
-                    };
-                    let root = feet[copy as usize].0;
-                    let ends = meets(after, lower)
-                        .unwrap_or_else(|| {
-                            lengthened_from(after, &lengthenings, root, lower).unwrap_or(lowest)
-                                - 1.0
-                        })
-                        .max(low)
-                        .min(lowest);
-                    let (own, rest) = cut_at(segment, own_end);
-                    let (own_target, rest_target) = cut_at(lower, ends);
-                    pairs.push(Pair {
-                        from: rest,
-                        to: rest_target,
-                        pairing: Pairing::Extension,
-                        before: position,
-                        after: Some(leftmost),
-                    });
-                    pairs.push(Pair {
-                        from: own,
-                        to: own_target,
-                        pairing: Pairing::Occurrence,
-                        before: position,
-                        after: Some(leftmost),
-                    });
-                    continue;
-                }
-                (lower, Pairing::Occurrence, Some(leftmost))
+                let (line, column, top) = tops[copy as usize];
+                let point = Segment::Down { column, top: top + 1.0, bottom: top + 1.0 };
+                (point, Pairing::Occurrence { copy }, Some(line))
             }
-            Departure::Redex if position != provenance.redex() && provenance.copies() > 0 => {
-                pairs.extend(caps(segment, position, provenance, from_of, cut));
+            Departure::Redex if position == binder && provenance.copies() > 0 => {
+                pairs.extend(pieces(segment, position, provenance, from_of, &tops));
                 continue;
             }
-            Departure::Redex => (segment.shrunk_to_start(), Pairing::Shrinks, None),
+            Departure::Redex if position == binder => {
+                (segment.shrunk_to_start(), Pairing::Unused, None)
+            }
+            Departure::Redex => (segment.shrunk_to_start(), Pairing::Link, None),
         };
         pairs.push(Pair { from: segment, to: target, pairing, before: position, after });
     }
     if let Some((drawn, link)) = attached_link(before, from, provenance, &pairs) {
-        let redex = provenance.redex();
         let pair = pairs
             .iter_mut()
-            .find(|pair| pair.before == redex && pair.pairing == Pairing::Shrinks)
-            .expect("the redex's link shrinks");
+            .find(|pair| pair.pairing == Pairing::Link)
+            .expect("the redex has its link");
         (pair.from, pair.to) = (drawn, link);
     }
     pairs
@@ -601,17 +471,17 @@ pub fn pairs(
 
 /// The pieces the line `bar` of the redex's abstraction, at `position`, is
 /// cut into, one over each occurrence of its variable: cut half way
-/// between the occurrences' lines, the outer pieces to its ends, each going
-/// with the top of its occurrence's line as a T and shrinking onto the
-/// line, to the unit over it, a unit above the copy's foot.
-/// `line` is the line of a position before the step and `cut` the copy's
-/// leftmost variable, and its line above and below the copy's foot.
-fn caps(
+/// between the occurrences' lines, the outer pieces to its ends, each
+/// keeping its height and narrowing to the unit square over its
+/// occurrence's line, which goes to the top of the copy that takes the
+/// occurrence's place, `tops` says where. `line` is the line of a position
+/// before the step.
+fn pieces(
     bar: Segment,
     position: Position,
     provenance: &Provenance,
     line: impl Fn(Position) -> Segment,
-    cut: impl Fn(u32) -> (Position, Segment, Segment),
+    tops: &[(Position, f64, f64)],
 ) -> Vec<Pair> {
     let Segment::Across { row, left, right } = bar else {
         panic!("an abstraction's line runs across")
@@ -635,16 +505,13 @@ fn caps(
             let from_left = if at == 0 { left } else { (occurrences[at - 1].0 + column) / 2.0 };
             let from_right =
                 occurrences.get(at + 1).map_or(right, |&(next, _)| (column + next) / 2.0);
-            let (_, _, lower) = cut(copy);
-            let Segment::Down { column: to, top: foot, .. } = lower else {
-                panic!("a variable's line runs down");
-            };
+            let (landing, to, top) = tops[copy as usize];
             Pair {
                 from: Segment::Across { row, left: from_left, right: from_right },
-                to: Segment::Across { row: foot - 0.5, left: to - 0.5, right: to + 0.5 },
-                pairing: Pairing::Cap { copy },
+                to: Segment::Across { row: top + 0.5, left: to - 0.5, right: to + 0.5 },
+                pairing: Pairing::Binder { copy },
                 before: position,
-                after: None,
+                after: Some(landing),
             }
         })
         .collect()
@@ -669,12 +536,13 @@ fn attached_link(
     // end, and where that line goes.
     let hung = leftmost_variable(before, Position(redex.0 + 1));
     let Segment::Down { column, .. } = from[hung.index()] else { return None };
-    let goes = |position: Position, pairings: &[Pairing]| {
-        pairs.iter().find(|pair| pair.before == position && pairings.contains(&pair.pairing))
+    let goes = |position: Position| {
+        pairs.iter().find(|pair| {
+            pair.before == position
+                && matches!(pair.pairing, Pairing::Rest | Pairing::Occurrence { .. })
+        })
     };
-    let Segment::Down { column: hung_to, .. } =
-        goes(hung, &[Pairing::Same, Pairing::Occurrence])?.to
-    else {
+    let Segment::Down { column: hung_to, .. } = goes(hung)?.to else {
         return None;
     };
     // The lowest line across above the link on that line.
@@ -695,7 +563,7 @@ fn attached_link(
         .iter()
         .filter(|pair| pair.before == above)
         .filter(|pair| {
-            matches!(pair.pairing, Pairing::Same | Pairing::Shrinks | Pairing::Cap { .. })
+            matches!(pair.pairing, Pairing::Rest | Pairing::Unused | Pairing::Binder { .. })
         })
         .find(|pair| match pair.from {
             Segment::Across { left, right, .. } => left <= column && column <= right,
