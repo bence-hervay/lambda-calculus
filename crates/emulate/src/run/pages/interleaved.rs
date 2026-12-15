@@ -26,7 +26,7 @@ use lambda_term::{
 };
 
 use super::super::journal::{Interval, Journal, Sources, Unpacker};
-use super::PageError;
+use super::{PageError, recorded_whole};
 
 /// An interleaved display of `cells` in unscii-8's printable ASCII
 /// characters, with the default terminal's leading, `cycles` a pixel: a
@@ -118,9 +118,9 @@ pub struct InterleavedFrames {
 ///
 /// # Errors
 ///
-/// Fails if a page cannot be made, is not a page, shows another display
-/// than expected, or cannot be drawn or written; the frames before it
-/// stay written.
+/// Fails if the journal failed to record the run, or a page cannot be
+/// made, is not a page, shows another display than expected, or cannot
+/// be drawn or written; the frames before it stay written.
 pub fn write_interleaved_frames(
     unpacker: &mut Unpacker,
     sources: Sources<'_, '_>,
@@ -128,6 +128,7 @@ pub fn write_interleaved_frames(
     expected: impl Fn(usize) -> Bits,
     output: Option<(&Path, BlockSide)>,
 ) -> Result<Option<InterleavedFrames>, PageError> {
+    recorded_whole(sources.journal)?;
     if let Some((directory, _)) = output {
         std::fs::create_dir_all(directory)
             .map_err(|error| PageError::Directory { path: directory.to_path_buf(), error })?;
@@ -281,8 +282,8 @@ pub struct RenderedDisplay {
 ///
 /// # Errors
 ///
-/// Fails if the run's term or a page cannot be made, or a page is not a
-/// page.
+/// Fails if the journal failed to record the run, the run's term or a
+/// page cannot be made, or a page is not a page.
 pub fn rendered_displays(
     unpacker: &mut Unpacker,
     sources: Sources<'_, '_>,
@@ -290,6 +291,7 @@ pub fn rendered_displays(
     store: &mut TermStore,
     limit: NodeLimit,
 ) -> Result<Vec<RenderedDisplay>, PageError> {
+    recorded_whole(sources.journal)?;
     let mut rendered = Vec::new();
     for interval in render_intervals(sources.journal) {
         let entry = interval.entry;

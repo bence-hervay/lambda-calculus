@@ -37,7 +37,7 @@ use lambda_library::{HeldTerm, Library};
 use lambda_term::NodeLimit;
 use lambda_term::{TermDigest, TermId, TermStore, term_digest};
 
-use super::journal::{EntryIndex, Sources, UnpackError, Unpacker};
+use super::journal::{EntryIndex, Journal, RecordError, Sources, UnpackError, Unpacker};
 
 mod interleaved;
 #[cfg(test)]
@@ -52,6 +52,9 @@ pub use self::interleaved::{
 /// Why a page could not be drawn.
 #[derive(Debug)]
 pub enum PageError {
+    /// The journal failed to record the run, so an entry is not rebuilt
+    /// as the run applied it.
+    Journal(RecordError),
     /// The page could not be made from the journal.
     Unpack {
         /// The append whose page it is.
@@ -94,6 +97,7 @@ pub enum PageError {
 impl fmt::Display for PageError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Journal(error) => write!(formatter, "the journal failed to record: {error}"),
             Self::Unpack { entry, error } => write!(formatter, "entry {}: {error}", entry.index()),
             Self::Unfinished { entry } => {
                 write!(formatter, "entry {} has no result", entry.index())
@@ -113,6 +117,13 @@ impl fmt::Display for PageError {
 }
 
 impl std::error::Error for PageError {}
+
+/// Nothing, if `journal` recorded its run whole; its failure otherwise,
+/// as a page made from it would be made from an entry that lacks the
+/// argument it could not keep.
+fn recorded_whole(journal: &Journal) -> Result<(), PageError> {
+    journal.failure().map_or(Ok(()), |failure| Err(PageError::Journal(failure.clone())))
+}
 
 /// A terminal of `cells` in unscii-8's printable ASCII characters, with
 /// the default terminal's leading and pixels: a byte past them shows as
@@ -194,14 +205,15 @@ pub struct PageFrames {
 ///
 /// # Errors
 ///
-/// Fails if a page cannot be made, drawn or written; the frames before it
-/// stay written.
+/// Fails if the journal failed to record the run, or a page cannot be
+/// made, drawn or written; the frames before it stay written.
 pub fn write_page_frames(
     unpacker: &mut Unpacker,
     sources: Sources<'_, '_>,
     layout: &TextLayout,
     directory: &Path,
 ) -> Result<Option<PageFrames>, PageError> {
+    recorded_whole(sources.journal)?;
     std::fs::create_dir_all(directory)
         .map_err(|error| PageError::Directory { path: directory.to_path_buf(), error })?;
     let encoding = GreymapEncoding::of(PictureFormat::Png).expect("PNG holds greys");

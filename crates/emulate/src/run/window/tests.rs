@@ -406,6 +406,13 @@ fn a_shown_run_is_tracked_by_the_application_it_reduces_and_the_page_it_shows() 
 /// text, the same term.
 #[test]
 fn a_run_shown_on_an_interleaved_display_shows_the_native_display_after_every_token() {
+    shown_on_an_interleaved_display(Cells { columns: 4, rows: 2 });
+}
+
+/// The run of [`shown_letters`] on an interleaved display of `cells` of
+/// the letters, one cycle a pixel, checked as the test on 4 × 2 cells
+/// says, after its journal is checked to hold the run whole.
+fn shown_on_an_interleaved_display(cells: Cells) {
     use lambda_library::components::control::generate::HeldShow;
     use lambda_library::components::display::interleaved::{
         Cycles, InterleavedPageState, InterleavedSink, InterleavedText,
@@ -423,7 +430,6 @@ fn a_run_shown_on_an_interleaved_display_shows_the_native_display_after_every_to
         token::hold(HeldName::new("letters"), Rc::clone(&vocabulary), store, DEFAULT_NODE_LIMIT)
             .expect("a small vocabulary");
     let glyphs = Rc::new(GlyphSet::unscii_8().in_range(' '..='z'));
-    let cells = Cells { columns: 4, rows: 2 };
     let text =
         Rc::new(InterleavedText::new(glyphs, cells, Leading(1), Cycles::ONE).expect("cells"));
     let terminal = text.term(store, NodeLimit::UNLIMITED).expect("no limit").term();
@@ -456,6 +462,8 @@ fn a_run_shown_on_an_interleaved_display_shows_the_native_display_after_every_to
         |_| (),
     )
     .expect("runs");
+    // Every argument is in the journal: the empty page too.
+    assert_eq!(run.journal.failure(), None);
     let native = natively(IntegerPass::new(&integer), &run.prompt, OPTIONS, Drawing::Greatest)
         .expect("runs");
     assert_eq!(run.tokens, native.tokens);

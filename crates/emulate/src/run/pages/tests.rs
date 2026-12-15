@@ -66,6 +66,43 @@ fn frames_are_not_written_where_no_directory_can_be_made() {
     assert!(matches!(written, Ok(None)), "{written:?}");
 }
 
+/// A journal that could not keep a value left it out of its entry, which
+/// would be rebuilt as another application: no page is made from it.
+#[test]
+fn no_page_is_made_from_a_journal_that_failed_to_record_its_run() {
+    use lambda_library::components::display::interleaved::{Cycles, InterleavedText};
+    use lambda_library::components::model::llama::ModelForward;
+
+    use crate::run::journal::tests::{run_into, weights};
+
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let weights = weights();
+    let mut journal = Journal::new(BitLimit::bits(64));
+    let native = |_: &lambda_library::evaluation::ComponentIdentity| {
+        lambda_library::evaluation::Stage::Native
+    };
+    run_into(&mut library, &mut ModelForward::new(&weights), native, &mut journal, &[3]);
+    let held = HeldTable::new();
+    let sources = Sources { journal: &journal, library: &library, held: &held };
+    let mut unpacker = Unpacker::new(lambda_reduce::MachineOptions::DEFAULT);
+    let directory =
+        std::env::temp_dir().join(format!("lambda-pages-{}-failed", std::process::id()));
+    let written = write_page_frames(&mut unpacker, sources, &layout(), &directory);
+    let Err(error @ PageError::Journal(_)) = written else { panic!("{written:?}") };
+    assert!(error.to_string().contains("64"), "{error}");
+    assert!(!directory.exists(), "nothing is written");
+    let glyphs = Rc::new(GlyphSet::unscii_8().in_range('a'..='c'));
+    let cells = Cells { columns: 2, rows: 1 };
+    let text = InterleavedText::new(glyphs, cells, Leading(1), Cycles::ONE).expect("cells");
+    let expected = |_| unreachable!("no page is made");
+    let written = write_interleaved_frames(&mut unpacker, sources, &text, expected, None);
+    assert!(matches!(written, Err(PageError::Journal(_))), "{written:?}");
+    let mut store = TermStore::new();
+    let rendered =
+        rendered_displays(&mut unpacker, sources, &text, &mut store, NodeLimit::UNLIMITED);
+    assert!(matches!(rendered, Err(PageError::Journal(_))), "{rendered:?}");
+}
+
 #[test]
 fn a_display_is_found_where_the_diagram_of_a_term_that_holds_it_draws_it() {
     use lambda_diagram::{Column, Row, draw};
