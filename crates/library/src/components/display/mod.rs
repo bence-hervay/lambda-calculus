@@ -7,7 +7,9 @@
 //! a pixel at a time. [`text`] writes characters into a display in a
 //! font's glyphs, a piece of text at a time, as a model writes it, and
 //! [`life`] shows the Game of Life on a display, the writes made by terms
-//! as the generations run.
+//! as the generations run. [`interleaved`] is a display whose own
+//! diagram is its grid: each pixel a square of the diagram, on or off by
+//! the density of its texture.
 //!
 //! | group              | component             | type                                                          |
 //! |--------------------|-----------------------|---------------------------------------------------------------|
@@ -22,6 +24,7 @@
 //! |                    | `display_life_run`    | `Church → Screen → Grid → Display`                            |
 
 pub mod grid;
+pub mod interleaved;
 pub mod life;
 pub mod pixel;
 pub mod text;
