@@ -16,7 +16,7 @@ use lambda_reduce::{
     CollectionPolicy, CompactionPolicy, Fuel, MachineMetrics, MachineOptions, SessionOptions,
     SessionSize,
 };
-use lambda_syntax::blc::BitLimit;
+use lambda_syntax::graph::ByteLimit;
 use lambda_term::NodeLimit;
 
 use super::Both;
@@ -100,8 +100,9 @@ impl fmt::Debug for IntegerChoice<'_> {
 pub struct RunOptions {
     /// The fuel of each reduction.
     pub fuel: Fuel,
-    /// The longest value the journal keeps, in bits.
-    pub value_limit: BitLimit,
+    /// The longest value the journal keeps, in bytes of its shorter
+    /// encoding, as a tree or as its graph.
+    pub value_limit: ByteLimit,
     /// When the run's session takes back what no root still reaches: what
     /// was entered for one application or one step, a row of a constant
     /// entered for each application among them.
@@ -113,12 +114,12 @@ pub struct RunOptions {
 }
 
 impl RunOptions {
-    /// No limit on a reduction but memory, values of up to 2²⁹ bits, the
-    /// session compacted by the machine's default policy, and its heap
-    /// collected whole.
+    /// No limit on a reduction but memory, values written in up to 2²⁶
+    /// bytes, the session compacted by the machine's default policy, and
+    /// its heap collected whole.
     pub const DEFAULT: Self = Self {
         fuel: Fuel::UNLIMITED,
-        value_limit: BitLimit::DEFAULT,
+        value_limit: ByteLimit::DEFAULT,
         compaction: CompactionPolicy::DEFAULT,
         collection: CollectionPolicy::DEFAULT,
     };

@@ -9,7 +9,7 @@ use lambda_library::evaluation::{
 use lambda_library::typed::{List, Signed};
 use lambda_library::{Integer, Library, StandardLibrary};
 use lambda_reduce::{Fuel, ReadBackLimit};
-use lambda_syntax::blc::BitLimit;
+use lambda_syntax::graph::ByteLimit;
 use lambda_term::{Digester, NodeLimit, TermStore};
 
 use super::value::PackedSigned;
@@ -47,7 +47,7 @@ pub(crate) fn run_into(
     journal: &mut Journal,
     tokens: &[u32],
 ) -> Vec<Integer> {
-    let taken = std::mem::replace(journal, Journal::new(BitLimit::DEFAULT));
+    let taken = std::mem::replace(journal, Journal::new(ByteLimit::DEFAULT));
     let mut staged = Staged::with_observer(library, policy, taken, Fuel::UNLIMITED);
     let mut logits = Vec::new();
     for &token in tokens {
@@ -66,7 +66,7 @@ pub(crate) fn journal_of(
     policy: impl Policy,
     tokens: &[u32],
 ) -> Journal {
-    let mut journal = Journal::new(BitLimit::DEFAULT);
+    let mut journal = Journal::new(ByteLimit::DEFAULT);
     run_into(library, &mut ModelForward::new(weights), policy, &mut journal, tokens);
     journal
 }
@@ -264,7 +264,7 @@ fn a_cache_costs_the_journal_one_entry_a_position() {
 fn a_cache_started_again_starts_a_new_history() {
     let StandardLibrary { mut library, .. } = StandardLibrary::new();
     let weights = weights();
-    let mut journal = Journal::new(BitLimit::DEFAULT);
+    let mut journal = Journal::new(ByteLimit::DEFAULT);
     let mut forward = ModelForward::new(&weights);
     run_into(&mut library, &mut forward, native, &mut journal, &[3, 1]);
     let before = journal.len();
@@ -314,7 +314,7 @@ fn an_application_left_unfinished_has_no_result() {
         passings: None,
     };
     let (x, y) = (vec![Integer::from(2)], vec![Integer::from(5)]);
-    let mut journal = Journal::new(BitLimit::DEFAULT);
+    let mut journal = Journal::new(ByteLimit::DEFAULT);
     journal.entered::<Residual>(&outer, &(&x, &y));
     let cells = (TermCell::new(), TermCell::new());
     let shared = (SharedValue::new(&x, &cells.0), SharedValue::new(&y, &cells.1));
@@ -331,14 +331,14 @@ fn an_application_left_unfinished_has_no_result() {
 fn a_value_longer_than_the_journal_keeps_is_its_failure() {
     let StandardLibrary { mut library, .. } = StandardLibrary::new();
     let weights = weights();
-    let mut journal = Journal::new(BitLimit::bits(64));
+    let mut journal = Journal::new(ByteLimit::bytes(8));
     run_into(&mut library, &mut ModelForward::new(&weights), native, &mut journal, &[3]);
     match journal.failure() {
         Some(RecordError::ValueTooLong { component, error }) => {
             assert_eq!(component.name, "model_llama_embed");
-            assert!(error.to_string().contains("64"), "{error}");
+            assert!(error.to_string().contains("8 bytes"), "{error}");
         }
-        other => panic!("a vector of the stream kept in 64 bits: {other:?}"),
+        other => panic!("a vector of the stream kept in 8 bytes: {other:?}"),
     }
 }
 
@@ -615,7 +615,7 @@ fn a_prepared_value_is_journaled_by_its_definition_and_bound_once_a_step() {
     let (value, prepared) = (TermCell::new(), TermCell::new());
     let p = PreparedValue::new(SharedValue::new(&x, &value), &prepared);
     let compare = |_: &ComponentIdentity| Stage::Compare;
-    let journal = Journal::new(BitLimit::DEFAULT);
+    let journal = Journal::new(ByteLimit::DEFAULT);
     let mut staged = Staged::with_observer(&mut library, compare, journal, Fuel::UNLIMITED);
     // Two sums of a step read one preparation; the next step makes it
     // again.
@@ -700,7 +700,7 @@ fn three_rows(lifetime: Lifetime) -> Held<Vec<Vec<Integer>>> {
 fn over_rows(matrix: &Held<Vec<Vec<Integer>>>) -> (Library, Journal) {
     let StandardLibrary { mut library, .. } = StandardLibrary::new();
     let compare = |_: &ComponentIdentity| Stage::Compare;
-    let journal = Journal::new(BitLimit::DEFAULT);
+    let journal = Journal::new(ByteLimit::DEFAULT);
     let mut staged = Staged::with_observer(&mut library, compare, journal, Fuel::UNLIMITED);
     for position in 0..2 {
         staged.observer().set_position(Position(position));
@@ -757,7 +757,7 @@ fn a_row_entered_for_each_application_is_bound_for_each_in_the_runs_term() {
 
 #[test]
 fn a_value_interned_again_right_after_itself_is_encoded_once() {
-    let mut journal = Journal::new(BitLimit::DEFAULT);
+    let mut journal = Journal::new(ByteLimit::DEFAULT);
     let (five, other) = (Integer::from(5), Integer::from(-9));
     let first = journal.intern_value::<Signed>(&five).expect("kept");
     assert_eq!(journal.intern_value::<Signed>(&five).expect("kept"), first);
@@ -771,7 +771,7 @@ fn a_value_interned_again_right_after_itself_is_encoded_once() {
 #[test]
 fn a_list_of_signed_numbers_is_kept_packed_at_its_widest_and_made_its_canonical_term() {
     let numbers: Vec<Integer> = [0, 1, -1, 1000, -1001, 3].map(Integer::from).to_vec();
-    let mut journal = Journal::new(BitLimit::DEFAULT);
+    let mut journal = Journal::new(ByteLimit::DEFAULT);
     let place = journal.intern_value::<List<Signed>>(&numbers).expect("kept");
     // Ten bits and a sign each, and nothing encoded as a term.
     assert_eq!((journal.size().encodings, journal.size().value_bits), (0, 6 * 11));
@@ -802,7 +802,7 @@ fn packed_numbers_come_back_at_every_width_and_wider_ones_are_not_packed() {
 #[test]
 fn a_packed_list_longer_than_the_journal_keeps_is_kept_as_a_term_or_its_failure() {
     let numbers: Vec<Integer> = (0..100).map(Integer::from).collect();
-    let mut journal = Journal::new(BitLimit::bits(64));
+    let mut journal = Journal::new(ByteLimit::bytes(8));
     assert!(journal.intern_value::<List<Signed>>(&numbers).is_err());
 }
 
@@ -810,7 +810,7 @@ fn a_packed_list_longer_than_the_journal_keeps_is_kept_as_a_term_or_its_failure(
 fn a_list_of_floats_is_kept_packed_as_their_bits_and_made_its_canonical_term() {
     use lambda_library::Floating;
     use lambda_library::typed::Float;
-    let mut journal = Journal::new(BitLimit::DEFAULT);
+    let mut journal = Journal::new(ByteLimit::DEFAULT);
     let numbers: Vec<Floating<8, 8>> = [0.0, -1.5, 3.25, 1e-3, -7e4]
         .iter()
         .map(|&x| Floating::<53, 11>::from_f64(x).convert())
@@ -840,7 +840,7 @@ fn a_church_numeral_is_kept_as_its_count_and_made_its_canonical_term() {
     // A row's index into a vocabulary of a hundred thousand, and a list of
     // candidates: kept as 64 bits a count, not as terms of a node a unit.
     use lambda_library::typed::Church;
-    let mut journal = Journal::new(BitLimit::DEFAULT);
+    let mut journal = Journal::new(ByteLimit::DEFAULT);
     let index = 100_000_u64;
     let place = journal.intern_value::<Church>(&index).expect("kept");
     let counts = vec![3, 99_999, 0, 3];
@@ -887,4 +887,44 @@ fn reduced_twice_an_application_costs_less_again_only_if_it_touched_its_session(
     // A constant larger than the limit is refused.
     let refused = unpacker.reduce_twice(sources, NodeLimit::nodes(10));
     assert!(matches!(refused, Err(UnpackError::ChainTooLarge { .. })), "{refused:?}");
+}
+
+#[test]
+fn a_value_is_kept_written_the_shorter_way_as_a_tree_or_as_its_graph() {
+    use lambda_library::typed::Church;
+    use lambda_syntax::{blc, graph};
+    use lambda_term::TermId;
+
+    use super::value::Values;
+    let mut store = TermStore::new();
+    // A numeral shares nothing: as a tree, every node takes a few bits.
+    let numeral = Church::encode(&30, &mut store).term();
+    // The numeral applied to itself, and that to itself, twenty times: a
+    // tree of millions of numerals and a graph of a few dozen nodes.
+    let doubled = (0..20).fold(numeral, |term, _| store.app(term, term));
+    let tree = blc::encoded_length(&store, numeral);
+    let graph = graph::encoded_length(&store, doubled);
+    assert!(tree < 8 * graph::encoded_length(&store, numeral));
+    assert!(8 * graph < blc::encoded_length(&store, doubled));
+
+    let mut values = Values::default();
+    let mut digester = Digester::new();
+    let mut keep = |values: &mut Values, term: TermId, limit: ByteLimit| {
+        values.intern(&store, term, &mut digester, limit).map(|value| values.get(value).clone())
+    };
+    let kept = keep(&mut values, numeral, ByteLimit::bytes(tree.div_ceil(8))).expect("kept");
+    assert_eq!(kept.stored_bits(), tree);
+    let kept = keep(&mut values, doubled, ByteLimit::bytes(graph)).expect("kept");
+    assert_eq!(kept.stored_bits(), 8 * graph);
+    assert_eq!(kept.nodes(), lambda_term::analysis::measure(&store, doubled).distinct_nodes as u64);
+    // Read, each is the term it was.
+    let mut read = TermStore::new();
+    let term = kept.term(&mut read).expect("kept");
+    assert_eq!(lambda_term::term_digest(&read, term), lambda_term::term_digest(&store, doubled));
+    // A limit holds the shorter of the two.
+    let mut values = Values::default();
+    let error = keep(&mut values, doubled, ByteLimit::bytes(graph - 1)).expect_err("too long");
+    assert_eq!(error.length, graph);
+    let error = keep(&mut values, numeral, ByteLimit::bytes(tree.div_ceil(8) - 1));
+    assert_eq!(error.expect_err("too long").length, tree.div_ceil(8));
 }

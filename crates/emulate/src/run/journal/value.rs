@@ -1,5 +1,6 @@
 //! The values of a journal: every argument and result of an application as its
-//! canonical term, written in binary lambda calculus, each kept once; a
+//! canonical term, written in binary lambda calculus or as its graph,
+//! whichever is shorter, each kept once; a
 //! list of signed numbers, such as a step's logits, kept packed instead, at
 //! the width its widest number takes, and a list of floating-point numbers,
 //! such as a row of an embedding, as the bits of each, and a Church
@@ -12,7 +13,8 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use lambda_library::typed::{Church, Float, List, Signed};
 use lambda_library::{Encoding, Floating, Integer};
-use lambda_syntax::blc::{self, BitLimit, Bits, EncodingTooLong};
+use lambda_syntax::blc::{self, Bits};
+use lambda_syntax::graph::{self, ByteLimit, EncodingTooLong};
 use lambda_term::{Digester, TermDigest, TermId, TermStore};
 
 use super::entry::EntryIndex;
@@ -197,25 +199,75 @@ impl Packed {
     }
 }
 
+/// How the term of a value is written.
+#[derive(Clone, PartialEq, Eq, Debug)]
+enum Written {
+    /// In binary lambda calculus, as a tree: the shorter for a term that
+    /// shares little, every node in a few bits.
+    Tree(Bits),
+    /// As its graph ([`graph`]): the shorter for a term that shares much,
+    /// such as a page whose cells repeat a glyph, every distinct node in a
+    /// few bytes.
+    Graph(Vec<u8>),
+}
+
+impl Written {
+    /// The shorter encoding of `term`, if it takes no more than `limit`
+    /// bytes.
+    fn shorter(store: &TermStore, term: TermId, limit: ByteLimit) -> Result<Self, EncodingTooLong> {
+        // Both lengths are measured on the graph; the tree's saturates.
+        let tree = blc::encoded_length(store, term).div_ceil(8);
+        let graph = graph::encoded_length(store, term);
+        let length = tree.min(graph);
+        if length > limit.get() {
+            return Err(EncodingTooLong { length, limit });
+        }
+        Ok(if tree <= graph {
+            Self::Tree(blc::encode(store, term))
+        } else {
+            Self::Graph(graph::encode(store, term))
+        })
+    }
+
+    /// The bits it takes.
+    fn bits(&self) -> u64 {
+        match self {
+            Self::Tree(bits) => bits.len() as u64,
+            Self::Graph(bytes) => 8 * bytes.len() as u64,
+        }
+    }
+
+    /// The term, decoded into `store`.
+    fn term(&self, store: &mut TermStore) -> TermId {
+        const MADE: &str = "the encoding of a closed term the journal made";
+        match self {
+            Self::Tree(bits) => blc::decode(bits, store).expect(MADE),
+            Self::Graph(bytes) => graph::decode(bytes, store).expect(MADE),
+        }
+    }
+}
+
 /// How a value is kept.
 #[derive(Clone, PartialEq, Eq, Debug)]
 enum Form {
-    /// Its canonical term in binary lambda calculus, and the term's digest.
+    /// Its canonical term, written the shorter way, and the term's digest.
     Term {
         /// The digest.
         digest: TermDigest,
         /// The encoding.
-        bits: Bits,
+        written: Written,
+        /// The nodes of the graph.
+        nodes: u64,
     },
     /// A list of numbers, packed; its term is made when it is read.
     Packed(Packed),
     /// A result made again when it is read, by reducing the application
-    /// that gave it: its term's digest, and how long the term is.
+    /// that gave it: its term's digest, and how large the term is.
     Replayed {
         /// The digest.
         digest: TermDigest,
-        /// The bits of the term in binary lambda calculus, not kept.
-        length: u64,
+        /// The nodes of the term's graph, not kept.
+        nodes: u64,
         /// How many applications making it again reduces, its own among
         /// them.
         depth: u32,
@@ -223,7 +275,7 @@ enum Form {
 }
 
 /// A value as its canonical term, from which it is made in any store:
-/// written in binary lambda calculus, or a list of signed numbers packed.
+/// written as a tree or as its graph, or a list of numbers packed.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct StoredValue {
     form: Form,
@@ -231,12 +283,12 @@ pub struct StoredValue {
 }
 
 impl StoredValue {
-    /// The bits it keeps: those of the term in binary lambda calculus, or
-    /// of the packed numbers.
+    /// The bits it keeps: those of the term's encoding, or of the packed
+    /// numbers.
     #[must_use]
     pub fn stored_bits(&self) -> u64 {
         match &self.form {
-            Form::Term { bits, .. } => bits.len() as u64,
+            Form::Term { written, .. } => written.bits(),
             Form::Packed(packed) => packed.bits(),
             Form::Replayed { .. } => 0,
         }
@@ -267,17 +319,14 @@ impl StoredValue {
         }
     }
 
-    /// At most how many nodes the term takes in a store. Of a term kept in
-    /// binary lambda calculus, half its bits, as every node takes two bits
-    /// or more: exact for a term in which nothing is shared and every
-    /// variable is the innermost. Of a packed list, the nodes its term
-    /// takes in a store of its own, which it is made in to count them. Of
-    /// a replayed value, half the bits its term would take.
+    /// At most how many nodes the term takes in a store: the nodes of its
+    /// graph, which a store that holds nothing else takes. Of a packed
+    /// list, those its term takes in a store of its own, which it is made
+    /// in to count them.
     #[must_use]
     pub fn nodes(&self) -> u64 {
         match &self.form {
-            Form::Term { bits, .. } => bits.len() as u64 / 2,
-            Form::Replayed { length, .. } => length / 2,
+            Form::Term { nodes, .. } | Form::Replayed { nodes, .. } => *nodes,
             Form::Packed(packed) => {
                 let mut store = TermStore::new();
                 packed.term(&mut store);
@@ -298,9 +347,7 @@ impl StoredValue {
     /// ([`Unpacker::value_term`](super::Unpacker::value_term) makes either).
     pub fn term(&self, store: &mut TermStore) -> Option<TermId> {
         match &self.form {
-            Form::Term { bits, .. } => Some(
-                blc::decode(bits, store).expect("the encoding of a closed term the journal made"),
-            ),
+            Form::Term { written, .. } => Some(written.term(store)),
             Form::Packed(packed) => Some(packed.term(store)),
             Form::Replayed { .. } => None,
         }
@@ -325,14 +372,15 @@ impl Values {
         store: &TermStore,
         term: TermId,
         digester: &mut Digester,
-        limit: BitLimit,
+        limit: ByteLimit,
     ) -> Result<ValueId, EncodingTooLong> {
         let digest = digester.digest(store, term);
         if let Some(&value) = self.by_digest.get(&digest) {
             return Ok(value);
         }
-        let bits = blc::encode_within(store, term, limit)?;
-        let value = self.push(Form::Term { digest, bits });
+        let written = Written::shorter(store, term, limit)?;
+        let nodes = distinct_nodes(store, term);
+        let value = self.push(Form::Term { digest, written, nodes });
         self.by_digest.insert(digest, value);
         Ok(value)
     }
@@ -351,8 +399,8 @@ impl Values {
         if let Some(&value) = self.by_digest.get(&digest) {
             return value;
         }
-        let length = blc::encoded_length(store, term);
-        let value = self.push(Form::Replayed { digest, length, depth });
+        let nodes = distinct_nodes(store, term);
+        let value = self.push(Form::Replayed { digest, nodes, depth });
         self.by_digest.insert(digest, value);
         value
     }
@@ -402,4 +450,9 @@ impl Values {
     pub(crate) const fn bits(&self) -> u64 {
         self.bits
     }
+}
+
+/// The nodes of the graph of `term`.
+fn distinct_nodes(store: &TermStore, term: TermId) -> u64 {
+    lambda_term::analysis::measure(store, term).distinct_nodes as u64
 }

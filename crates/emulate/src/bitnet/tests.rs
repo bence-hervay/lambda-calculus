@@ -786,7 +786,7 @@ fn the_steps_run_as_its_chain_reduces_to_what_the_layers_whole_term_gives() {
     use lambda_reduce::{
         CompactionPolicy, Fuel, MachineOptions, Normalizer, ReadBackLimit, SessionOptions,
     };
-    use lambda_syntax::blc::BitLimit;
+    use lambda_syntax::graph::ByteLimit;
     use lambda_term::{NodeLimit, TermStore};
 
     use crate::run::journal::{EntryIndex, Journal, Sources, Unpacker};
@@ -805,7 +805,7 @@ fn the_steps_run_as_its_chain_reduces_to_what_the_layers_whole_term_gives() {
             machine: MachineOptions::DEFAULT,
             compaction: CompactionPolicy::DEFAULT,
         };
-        let journal = Journal::new(BitLimit::DEFAULT);
+        let journal = Journal::new(ByteLimit::DEFAULT);
         let mut staged = Staged::with_observer(&mut library, policy, journal, Fuel::UNLIMITED)
             .in_session(session);
         let mut step = Step::new(&weights);

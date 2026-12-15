@@ -409,6 +409,16 @@ fn a_run_shown_on_an_interleaved_display_shows_the_native_display_after_every_to
     shown_on_an_interleaved_display(Cells { columns: 4, rows: 2 });
 }
 
+/// The same on 41 × 7 cells, the page of a film of `SmolLM2`: its empty
+/// page is thirteen thousand nodes in a store and nearly seven hundred
+/// million bits of binary lambda calculus, as the rods of its pixels are
+/// written out once for every pixel, past what a journal could keep of a
+/// tree; the journal keeps the graph.
+#[test]
+fn a_run_shown_on_a_page_too_long_to_keep_as_a_tree_shows_its_display() {
+    shown_on_an_interleaved_display(Cells { columns: 41, rows: 7 });
+}
+
 /// The run of [`shown_letters`] on an interleaved display of `cells` of
 /// the letters, one cycle a pixel, checked as the test on 4 × 2 cells
 /// says, after its journal is checked to hold the run whole.

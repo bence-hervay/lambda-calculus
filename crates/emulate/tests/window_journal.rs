@@ -39,7 +39,8 @@ use lambda_library::number::Natural;
 use lambda_library::typed::{Byte, List};
 use lambda_library::{Integer, Library, StandardLibrary, TokenId};
 use lambda_reduce::{Fuel, MachineOptions, Normalizer, ReadBackLimit};
-use lambda_syntax::blc::{self, BitLimit};
+use lambda_syntax::blc;
+use lambda_syntax::graph::ByteLimit;
 use lambda_term::{Node, NodeLimit, TermStore, term_digest};
 
 /// Two blocks of width eight, two heads with a key-value head each, a
@@ -143,7 +144,7 @@ fn a_run_in_a_window_journals_what_a_step_adds_and_rebuilds_a_step_after_a_roll(
         "generate_window_place" | "generate_window_next" => Stage::Reduce,
         _ => Stage::Native,
     };
-    let journal = Journal::new(BitLimit::DEFAULT);
+    let journal = Journal::new(ByteLimit::DEFAULT);
     let observer = Measured { journal, before: 0, added: Vec::new() };
     let mut staged = Staged::with_observer(&mut library, policy, observer, Fuel::UNLIMITED);
     let arguments = (&model, &table, &seed, &count, &end, &size, &prompt);
@@ -277,7 +278,7 @@ fn a_shown_run_journals_every_append_and_rebuilds_one_after_a_roll() {
         "generate_window_place" | "generate_window_next" => Stage::Reduce,
         _ => Stage::Native,
     };
-    let journal = Journal::new(BitLimit::DEFAULT);
+    let journal = Journal::new(ByteLimit::DEFAULT);
     let mut staged = Staged::with_observer(&mut library, policy, journal, Fuel::UNLIMITED);
     let first = b"bf".to_vec();
     let arguments = (&model, &show, &first, &count, &end, &size, &prompt);
@@ -410,7 +411,7 @@ impl PageSetup {
             "display_text_append" => append,
             _ => Stage::Native,
         };
-        let journal = Journal::with_replay(BitLimit::DEFAULT, replay);
+        let journal = Journal::with_replay(ByteLimit::DEFAULT, replay);
         let observer = Appended { journal, bits: Vec::new() };
         let mut staged =
             Staged::with_observer(&mut self.library, policy, observer, Fuel::UNLIMITED);

@@ -274,7 +274,7 @@ fn every_vector_operation_of_the_pass_reduced_as_its_term_agrees_with_it() {
         "native,float_rms_norm=compare,float_rotate=compare,float32_attention_head=compare,float_vector_add=compare,float32_gated_unit=compare"
             .parse()
             .expect("a policy");
-    let journal = crate::run::journal::Journal::new(lambda_syntax::blc::BitLimit::DEFAULT);
+    let journal = crate::run::journal::Journal::new(lambda_syntax::graph::ByteLimit::DEFAULT);
     let mut staged = Staged::with_observer(&mut library, policy, journal, Fuel::UNLIMITED);
     for token in [3, 1] {
         let token = TokenId::new(token);

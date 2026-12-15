@@ -9,10 +9,11 @@
 //! hierarchy (the entry it was descended from, if any) and at which
 //! position of the run, and lists its arguments ([`Argument`]):
 //!
-//! * a value no earlier entry returned, kept once as its canonical term
-//!   in binary lambda calculus and found by the term's
-//!   [`TermDigest`](lambda_term::TermDigest), however many applications
-//!   pass it;
+//! * a value no earlier entry returned, kept once as its canonical term,
+//!   written in binary lambda calculus or as its graph
+//!   ([`lambda_syntax::graph`]), whichever is shorter, and found by the
+//!   term's [`TermDigest`](lambda_term::TermDigest), however many
+//!   applications pass it;
 //! * the result of an earlier entry, the first that returned the value;
 //! * a constant by its name: a matrix of weights, a table, never copied
 //!   in, and a row of a held matrix by the matrix's name and the row's
@@ -86,7 +87,7 @@ use lambda_library::evaluation::{
 };
 use lambda_library::typed::{Church, Float, List, Signed};
 use lambda_library::{Encoding, Floating, Integer};
-use lambda_syntax::blc::{BitLimit, EncodingTooLong};
+use lambda_syntax::graph::{ByteLimit, EncodingTooLong};
 use lambda_term::{Digester, TermStore};
 
 pub use self::chain::Chain;
@@ -196,7 +197,7 @@ pub struct Journal {
     /// Values encoded as terms: those found remembered or packed not among
     /// them.
     encodings: u64,
-    limit: BitLimit,
+    limit: ByteLimit,
     /// The most applications making a replayed result again reduces.
     replay: ReplayDepth,
     /// The applications of components that show what the run writes, in
@@ -232,17 +233,19 @@ pub struct JournalSize {
 const STORE_NODES: usize = 1 << 22;
 
 impl Journal {
-    /// An empty journal that keeps values of up to `limit` bits, and
-    /// replays results as deep as the [default](ReplayDepth::DEFAULT).
+    /// An empty journal that keeps values written in up to `limit` bytes,
+    /// as trees or as graphs, and replays results as deep as the
+    /// [default](ReplayDepth::DEFAULT).
     #[must_use]
-    pub fn new(limit: BitLimit) -> Self {
+    pub fn new(limit: ByteLimit) -> Self {
         Self::with_replay(limit, ReplayDepth::DEFAULT)
     }
 
-    /// An empty journal that keeps values of up to `limit` bits, and makes
-    /// a replayed result again from at most `replay` applications.
+    /// An empty journal that keeps values written in up to `limit` bytes,
+    /// as trees or as graphs, and makes a replayed result again from at
+    /// most `replay` applications.
     #[must_use]
-    pub fn with_replay(limit: BitLimit, replay: ReplayDepth) -> Self {
+    pub fn with_replay(limit: ByteLimit, replay: ReplayDepth) -> Self {
         Self {
             entries: Vec::new(),
             arguments: Vec::new(),
@@ -490,7 +493,8 @@ impl Journal {
         if let Some(place) = remembered {
             return Ok(place);
         }
-        let numbers = packed::<M>(value).filter(|packed| packed.bits() <= self.limit.get());
+        let most_bits = self.limit.get().saturating_mul(8);
+        let numbers = packed::<M>(value).filter(|packed| packed.bits() <= most_bits);
         let place = match numbers {
             Some(packed) => self.values.intern_packed(packed),
             None => {

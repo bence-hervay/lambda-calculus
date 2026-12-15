@@ -41,7 +41,7 @@ use lambda_library::evaluation::{
 use lambda_library::number::FixedExponential;
 use lambda_library::{Encoding, Floating, StandardLibrary};
 use lambda_reduce::{CollectionPolicy, CompactionPolicy, Fuel, MachineOptions, SessionOptions};
-use lambda_syntax::blc::BitLimit;
+use lambda_syntax::graph::ByteLimit;
 use lambda_term::TermStore;
 
 use crate::format::Format;
@@ -136,7 +136,7 @@ impl Run<'_> {
                 if measuring.get() { rules.stage(identity) } else { Stage::Native }
             }
         };
-        let observers = Both { first: Journal::new(BitLimit::DEFAULT), second: Ledger::new() };
+        let observers = Both { first: Journal::new(ByteLimit::DEFAULT), second: Ledger::new() };
         let session = SessionOptions {
             machine: MachineOptions { collection, ..MachineOptions::DEFAULT },
             compaction: CompactionPolicy::DEFAULT,

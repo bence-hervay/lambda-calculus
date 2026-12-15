@@ -3,7 +3,7 @@
 
 use lambda_library::evaluation::{ArgumentVisitor, Held, HeldTerm, Kept, Origin, SharedValue};
 use lambda_library::{Encoding, TermType};
-use lambda_syntax::blc::EncodingTooLong;
+use lambda_syntax::graph::EncodingTooLong;
 
 use super::entry::{Argument, KeptId, Source};
 use super::value::ValueId;

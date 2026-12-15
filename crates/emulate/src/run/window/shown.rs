@@ -15,7 +15,7 @@ use lambda_library::evaluation::{
 use lambda_library::number::Natural;
 use lambda_library::{Library, TermType};
 use lambda_reduce::Fuel;
-use lambda_syntax::blc::BitLimit;
+use lambda_syntax::graph::ByteLimit;
 
 use super::{Drawing, Journaled, PassedConstants, PassedTable, Progress, WindowOptions};
 use crate::model::TokenId;
@@ -88,7 +88,7 @@ pub fn shown<'a, G: ShownSampledGeneration, K: Sink>(
     policy: impl Policy,
     progress: impl FnMut(Progress),
 ) -> Result<ShownRun<<K::State as TermType>::Value>, StagedError> {
-    let journal = Journal::new(BitLimit::DEFAULT);
+    let journal = Journal::new(ByteLimit::DEFAULT);
     let step = <G::Step as Component>::NAME;
     let picks = [<G::Choice as Component>::NAME, <G::Draw as Component>::NAME];
     let observer = Journaled { journal, step, picks, steps: 0, progress, ledger: None };

@@ -37,7 +37,7 @@ use lambda_library::evaluation::{
 use lambda_library::number::Natural;
 use lambda_library::{Integer, Library};
 use lambda_reduce::{Fuel, MachineOptions};
-use lambda_syntax::blc::BitLimit;
+use lambda_syntax::graph::ByteLimit;
 use lambda_term::TermStore;
 
 use super::journal::{Checked, Cost, EntryIndex, HeldTable, Journal, UnpackError, Unpacker};
@@ -434,7 +434,7 @@ fn journaled<'l, G: SampledGeneration, P>(
     ledger: Option<&'l mut Ledger>,
 ) -> Journaled<'l, P> {
     Journaled {
-        journal: Journal::new(BitLimit::DEFAULT),
+        journal: Journal::new(ByteLimit::DEFAULT),
         step: <G::Step as Component>::NAME,
         picks: [<G::Choice as Component>::NAME, <G::Draw as Component>::NAME],
         steps: 0,

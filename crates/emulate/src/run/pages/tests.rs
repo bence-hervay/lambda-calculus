@@ -4,7 +4,7 @@ use lambda_library::components::display::grid::{Shape as Cells, screen_dimension
 use lambda_library::components::display::pixel::{Binary, PixelSize};
 use lambda_library::components::display::text::{GlyphSet, Leading, Page, PageState};
 use lambda_library::{Encoding, StandardLibrary};
-use lambda_syntax::blc::BitLimit;
+use lambda_syntax::graph::ByteLimit;
 use lambda_term::Index;
 
 use super::*;
@@ -49,7 +49,7 @@ fn a_page_is_drawn_as_its_screen_and_a_term_that_is_no_page_is_refused() {
 #[test]
 fn frames_are_not_written_where_no_directory_can_be_made() {
     let StandardLibrary { library, .. } = StandardLibrary::new();
-    let journal = Journal::new(BitLimit::DEFAULT);
+    let journal = Journal::new(ByteLimit::DEFAULT);
     let held = HeldTable::new();
     let sources = Sources { journal: &journal, library: &library, held: &held };
     let file = std::env::temp_dir().join(format!("lambda-pages-{}", std::process::id()));
@@ -77,7 +77,7 @@ fn no_page_is_made_from_a_journal_that_failed_to_record_its_run() {
 
     let StandardLibrary { mut library, .. } = StandardLibrary::new();
     let weights = weights();
-    let mut journal = Journal::new(BitLimit::bits(64));
+    let mut journal = Journal::new(ByteLimit::bytes(8));
     let native = |_: &lambda_library::evaluation::ComponentIdentity| {
         lambda_library::evaluation::Stage::Native
     };
@@ -89,7 +89,7 @@ fn no_page_is_made_from_a_journal_that_failed_to_record_its_run() {
         std::env::temp_dir().join(format!("lambda-pages-{}-failed", std::process::id()));
     let written = write_page_frames(&mut unpacker, sources, &layout(), &directory);
     let Err(error @ PageError::Journal(_)) = written else { panic!("{written:?}") };
-    assert!(error.to_string().contains("64"), "{error}");
+    assert!(error.to_string().contains("8 bytes"), "{error}");
     assert!(!directory.exists(), "nothing is written");
     let glyphs = Rc::new(GlyphSet::unscii_8().in_range('a'..='c'));
     let cells = Cells { columns: 2, rows: 1 };
