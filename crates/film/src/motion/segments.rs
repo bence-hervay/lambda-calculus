@@ -9,12 +9,14 @@
 //! the same segments after it; every occurrence of the bound variable gets
 //! a whole copy of the argument, carried from where the argument is, every
 //! copy alike, and the occurrence's own line stays in its column, its top
-//! coming down onto the foot of the copy above it, the variable itself
-//! apart from what the applications below it lengthen its line by; the
-//! redex's abstraction line shrinks along itself and fades, and its
+//! coming down onto the foot of the copy above it and its bottom staying
+//! on the line across it meets, the variable itself apart from what the
+//! applications below it lengthen its line by; the redex's abstraction
+//! line is cut into a T over each occurrence, whose arms shrink to nothing,
+//! or, if its variable does not occur, shrinks along itself and fades; its
 //! application link shrinks into its left end, which keeps hanging on the
-//! line it hangs on; and an argument that no copy is made of fades where it
-//! is. No segment turns or tilts: each keeps its direction, and moves and
+//! line it hangs on, and fades; and an argument that no copy is made of
+//! fades where it is. No segment turns or tilts: each keeps its direction, and moves and
 //! lengthens or shortens along it.
 
 use std::collections::HashMap;
@@ -244,12 +246,14 @@ pub enum Pairing {
         copy: u32,
     },
     /// An occurrence of the bound variable, whose line stays in its
-    /// column, its foot where the body takes it: only its top comes down,
-    /// onto the foot of the copy that takes the place above it, so that
-    /// the two end as one line. It keeps a unit of line at least. Where
-    /// applications below the variable lengthen its line, this is the
-    /// variable's own line, from its binder down to its own foot, and the
-    /// rest is an [`Extension`](Self::Extension).
+    /// column, its foot where the body takes it: its top comes down onto
+    /// the foot of the copy that takes the place above it, so that the two
+    /// end as one line, and its bottom stays on the top edge of the line
+    /// across it meets, wherever that line goes. Where the copy's foot is
+    /// on that line, it shrinks to nothing. Where applications below the
+    /// variable lengthen its line, this is the variable's own line, from
+    /// its binder down to the line across it meets, and the rest is an
+    /// [`Extension`](Self::Extension).
     Occurrence,
     /// What the applications below an occurrence lengthen its line by, in
     /// its column: the line their function or argument hangs from, which
@@ -262,15 +266,15 @@ pub enum Pairing {
     /// that end hanging on the line the function hangs from wherever the
     /// line goes, to a unit past that line's right, two rows below where
     /// the line across above it on that line goes, as far below it as the
-    /// next line across, and fades once the lines have moved; or the
+    /// next line across, fading as it shrinks; or the
     /// redex's abstraction line if its variable does not occur, which
     /// shrinks to its left end and fades.
     Shrinks,
     /// A piece of the redex's abstraction line over one occurrence of its
     /// variable, cut half way between the occurrences' lines: it goes with
-    /// the top of its occurrence's line as a T, its arms shrinking onto
-    /// it, and ends a unit wide, a unit above the copy's foot, on the
-    /// copy's root, which covers it. It never fades.
+    /// the top of its occurrence's line as a T, in its colours, its arms
+    /// shrinking to nothing at the middle of the line, which they reach
+    /// as the copy's foot does. It never fades.
     Cap {
         /// The copy that takes the place of its occurrence.
         copy: u32,
@@ -298,7 +302,8 @@ pub struct Pair {
 /// segments are `segments`, and the foot of the subterm's root in that
 /// variable's column: a unit below the subterm's lowest line across, so
 /// that its root is a unit long; for a subterm with no line across, a
-/// variable, the foot of its own stem. Never lower than a unit above the
+/// variable, a unit above the foot of its own stem, on the top edge of the
+/// line across it meets if it meets one. Never lower than a unit above the
 /// bottom of the variable's line, so that what lengthens it below keeps a
 /// unit at least, nor higher than its top.
 fn root_foot(tree: &Tree, segments: &[Segment], root: Position) -> (Position, f64) {
@@ -326,7 +331,9 @@ fn root_foot(tree: &Tree, segments: &[Segment], root: Position) -> (Position, f6
     };
     let foot = match lowest(Orientation::Horizontal, None) {
         Some(line) => line + 1.0,
-        None => lowest(Orientation::Vertical, Some(column)).unwrap_or(bottom),
+        // A variable's own line reaches into the line across it meets, if
+        // it meets one, as an occurrence's does: its foot is a unit above.
+        None => lowest(Orientation::Vertical, Some(column)).unwrap_or(bottom) - 1.0,
     };
     (Position(leftmost as u32), foot.min(bottom - 1.0).max(top))
 }
@@ -483,21 +490,22 @@ pub fn pairs(
                 let Segment::Down { top, bottom, .. } = segment else {
                     panic!("a variable's line runs down");
                 };
-                // The variable itself ends a unit above its own foot, where
-                // the line across it meets begins, a unit long at least.
+                // The variable itself ends a unit above its own foot, on
+                // the top edge of the line across it meets, a unit long at
+                // least.
                 let own_end = (own_foot(before, position) - 1.0).max(top + 1.0).min(bottom);
                 if own_end < bottom {
-                    // It goes to the copy's line below its foot, a unit of
-                    // it at least, ending a unit above where what lengthens
-                    // the copy's line begins, and the rest of its line below
-                    // to the rest.
+                    // It goes to the copy's line below its foot, ending on
+                    // the top edge of the line across that line meets, a
+                    // unit above where what lengthens the copy's line
+                    // begins, and the rest of its line below to the rest.
                     let Segment::Down { top: low, bottom: lowest, .. } = lower else {
                         panic!("a variable's line runs down");
                     };
                     let root = feet[copy as usize].0;
                     let lengthened =
                         lengthened_from(after, &lengthenings, root, lower).unwrap_or(lowest);
-                    let ends = (lengthened - 1.0).max(low + 1.0).min(lowest);
+                    let ends = (lengthened - 1.0).max(low).min(lowest);
                     let (own, rest) = cut_at(segment, own_end);
                     let (own_target, rest_target) = cut_at(lower, ends);
                     pairs.push(Pair {
@@ -540,8 +548,8 @@ pub fn pairs(
 /// The pieces the line `bar` of the redex's abstraction, at `position`, is
 /// cut into, one over each occurrence of its variable: cut half way
 /// between the occurrences' lines, the outer pieces to its ends, each going
-/// with the top of its occurrence's line as a T and shrinking onto it, a
-/// unit wide, to lie on the copy's root a unit above the copy's foot.
+/// with the top of its occurrence's line as a T and shrinking to nothing
+/// at the line's middle, a unit above the copy's foot.
 /// `line` is the line of a position before the step and `cut` the copy's
 /// leftmost variable, and its line above and below the copy's foot.
 fn caps(
@@ -579,7 +587,7 @@ fn caps(
             };
             Pair {
                 from: Segment::Across { row, left: from_left, right: from_right },
-                to: Segment::Across { row: foot - 0.5, left: to - 0.5, right: to + 0.5 },
+                to: Segment::Across { row: foot - 0.5, left: to, right: to },
                 pairing: Pairing::Cap { copy },
                 before: position,
                 after: None,

@@ -14,18 +14,21 @@
 //! goes whole and only shrinks from below, to a unit under the copy's
 //! lowest line across. The occurrence's line stays in its column and its
 //! top comes down onto the copy's foot, so that the two end as one line.
-//! The variable itself is its line down to a unit above the line across
-//! it meets, a unit at least; the rest of its line, which that line and
-//! the applications below lengthen it by, goes with it, but is not the
-//! variable. The line of `λx` is cut half way between the occurrences,
-//! and each piece goes with the top of its occurrence as a T, shrinking
-//! onto it to a unit, which the copy's line covers as it lands; if `x`
-//! does not occur, the line shrinks to its left end. The link of the
-//! application shrinks towards its left end, to a unit past the line the
-//! function hangs from, wherever that goes, and fades as the step goes
-//! back to rest; an argument that no copy is made of fades where it is
-//! ([`pairs`]). Every position, length and fade goes by the one easing of
-//! the step's [`Timing`]. A step's colours come and go in phases:
+//! The variable itself is its line down to the top edge of the line
+//! across it meets, where its bottom stays as that line goes, and it
+//! shrinks to nothing where the copy's foot comes onto that line; the
+//! rest of its line, which that line and the applications below lengthen
+//! it by, goes with it, but is not the variable. The line of `λx` is cut
+//! half way between the occurrences, and each piece goes with the top of
+//! its occurrence as a T, in its colours, its arms shrinking to nothing
+//! as the copy lands; if `x` does not occur, the line shrinks to its left
+//! end and fades. The link of the application shrinks towards its left
+//! end, to a unit past the line the function hangs from, wherever that
+//! goes, and fades as it shrinks; an argument that no copy is made of
+//! fades where it is ([`pairs`]). Every position, length, colour and fade
+//! goes by the one easing of the step's [`Timing`], over the same part of
+//! the step: a step lasts a fixed time, and everything in it starts and
+//! ends together, however far it goes. A step's colours come and go in phases:
 //! at rest as it starts, plain or in the colours the lines carry, its
 //! parts light up while nothing moves, which may tell the binder, the
 //! link, the occurrences and the argument apart ([`StepColours`]); they

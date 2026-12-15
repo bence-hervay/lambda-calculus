@@ -1,5 +1,7 @@
 //! A beta-step as a motion of the lines of its diagram.
 
+use std::collections::HashMap;
+
 use lambda_term::TermId;
 
 use super::provenance::{Arrival, Departure, Provenance};
@@ -171,20 +173,6 @@ impl Timing {
         self.end
     }
 
-    /// How much of the step is left to go back to rest `within` it: all of
-    /// it until the morph ends, then less as the step goes back to rest,
-    /// as the light goes, and none once the step is over.
-    #[must_use]
-    pub fn remaining(&self, within: f64) -> f64 {
-        if within >= 1.0 {
-            0.0
-        } else if within <= self.end {
-            1.0
-        } else {
-            self.easing.apply((1.0 - within) / (1.0 - self.end))
-        }
-    }
-
     /// How far the step's parts are lit `within` it, from 0 to the
     /// strength: lighting up before the morph, lit through it, and going
     /// back to rest after it.
@@ -314,9 +302,10 @@ impl Moving {
 /// direction, so that it moves and lengthens or shortens along itself as
 /// it goes ([`pairs`] says what becomes what). The copies of the argument
 /// all start on the argument, where one is drawn until they part; the
-/// redex's line goes with its occurrences as Ts, its link shrinks and fades
-/// as the step goes back to rest, and an argument nothing is made of fades
-/// where it is. Its colours come and go in phases: at rest
+/// redex's line goes with its occurrences as Ts in their colours, its link
+/// shrinks and fades, and an argument nothing is made of fades where it
+/// is, every one of them as far as the morph has gone, so that all of them
+/// end together. Its colours come and go in phases: at rest
 /// as the step starts, the step's parts light up while nothing moves; they
 /// keep their colours as the lines move, turning as they land, the copies
 /// into theirs; and with nothing moving they go back to rest, which is
@@ -441,6 +430,18 @@ impl Tween {
         let carried = colours.carried.is_some();
         let emphasised = |colour: Rgb| colours.emphasised.contains(&colour);
         let pairs = pairs((before, &from), (after, &to), provenance);
+        // The line each copy lands on, which the piece of the binder over
+        // its occurrence turns with.
+        let landings: HashMap<u32, Position> = pairs
+            .iter()
+            .filter(|pair| pair.pairing == Pairing::Occurrence)
+            .filter_map(|pair| match departures[pair.before.index()] {
+                Departure::Occurrence { copy } => Some((copy, pair.after?)),
+                Departure::Context | Departure::Body | Departure::Argument | Departure::Redex => {
+                    None
+                }
+            })
+            .collect();
         let mut strokes: Vec<Moving> = pairs
             .iter()
             .map(|&pair| {
@@ -452,8 +453,10 @@ impl Tween {
                     (_, Departure::Redex | Departure::Occurrence { .. }) => Part::Redex,
                 };
                 // Where it is still there after the step, and whether it is
-                // the variable's place, which the copies land in.
+                // the variable's place, which the copies land in; a piece
+                // of the binder turns as its occurrence does.
                 let landing = match (pair.pairing, pair.after) {
+                    (Pairing::Cap { copy }, _) => landings.get(&copy).map(|&after| (after, true)),
                     (
                         Pairing::Same
                         | Pairing::Copied { .. }
@@ -621,11 +624,10 @@ impl Tween {
                 | Pairing::Shrinks
                 | Pairing::FadesOut => false,
             };
-            // What shrinks is there while it shrinks and fades as the step
-            // goes back to rest; an argument that goes fades as it goes.
+            // What shrinks fades as it shrinks, and an argument that goes
+            // as it goes.
             let opacity = match stroke.pairing {
-                Pairing::Shrinks => timing.remaining(within),
-                Pairing::FadesOut => 1.0 - progress,
+                Pairing::Shrinks | Pairing::FadesOut => 1.0 - progress,
                 Pairing::Same
                 | Pairing::Copied { .. }
                 | Pairing::Occurrence
