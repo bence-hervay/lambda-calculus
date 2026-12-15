@@ -59,6 +59,35 @@
 //! after another, and that term [at any beta-step](Unpacker::chain_at) of
 //! the run's own strategy.
 //!
+//! The term at a beta-step is reached by reducing the chain from its
+//! start, every application before the step included, and kept going
+//! from there for the frames after it. It cannot be reached by putting the
+//! earlier applications' results in their bindings and reducing only the
+//! application under way, because those results would not stand for the
+//! session the run had. [`Unpacker::reduce_twice`] measures this. It
+//! reduces every application again straight after itself, when it costs
+//! only its own work. Whatever an application saves the second time, it
+//! forced the first time into what the session keeps, and it *touched*
+//! the session ([`ReducedTwice::touched`]). On the film's run of
+//! stories260K (24 tokens), every step of the model touches it, by
+//! thousands of beta-steps at the first and by 4 to 8 at most of the
+//! others, and so do a few of the draws of a token. The appends that
+//! write the page touch nothing, but each passes its page to the next as
+//! a root held in the session
+//! ([`Passing::Returned`](lambda_library::evaluation::Passing::Returned)),
+//! and a held root is not its normal form entered as a term: the same normal
+//! forms, other beta-steps on the way, other terms between. So a chain
+//! filled with results is not the run's term at the same step, not equal
+//! as a [`TermId`](lambda_term::TermId) and not at the same count of
+//! beta-steps. It is off by what the skipped applications forced, which
+//! the step after them forces instead. It may be off, too, where an
+//! application took other instructions the second time with the same
+//! beta-steps, as many did. Such an application forced or read back
+//! something without a beta-step, which the shared form may show. A seek
+//! that is exact would have to bind, in the filled chain, what the
+//! touching applications forced, already forced, and every root a later
+//! application reads as the root it was, not as its result.
+//!
 //! A journal grows with the number of applications and the values they
 //! pass, never with the size of the terms: weights are named, a
 //! component's term is never copied in, and a state made anew at every
