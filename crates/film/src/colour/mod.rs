@@ -1,10 +1,13 @@
-//! Colours: linear light for mixing, sRGB for the file, and hues at full
-//! saturation and value for the marks.
+//! Colours: the values the screen shows, mixed and averaged as they are,
+//! and hues at full saturation and value for the marks.
 
 use std::fmt;
 
-/// A colour in linear light, each channel from 0 to 1. Colours are mixed
-/// and averaged in linear light, and turned into sRGB only for the file.
+/// A colour as the file holds it, each channel from 0 to 1: the sRGB value
+/// of its byte over 255. Colours are mixed and averaged in these values as
+/// they are, so that a pixel shows the plain average of the colours of the
+/// picture's pixels it covers, counted by colour: half covered by white,
+/// it is 128.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub struct Rgb {
     /// Red.
@@ -24,19 +27,16 @@ impl Rgb {
     /// The colour whose sRGB channels are `red`, `green` and `blue`.
     #[must_use]
     pub fn from_srgb8(red: u8, green: u8, blue: u8) -> Self {
-        Self {
-            red: srgb_to_linear(f32::from(red) / 255.0),
-            green: srgb_to_linear(f32::from(green) / 255.0),
-            blue: srgb_to_linear(f32::from(blue) / 255.0),
-        }
+        let value = |byte: u8| f32::from(byte) / 255.0;
+        Self { red: value(red), green: value(green), blue: value(blue) }
     }
 
-    /// The grey that looks `level` of the way from black to white, `level`
-    /// from 0 to 1 in sRGB.
+    /// The grey `level` of the way from black to white, `level` from 0 to
+    /// 1.
     #[must_use]
     pub fn grey(level: f32) -> Self {
-        let linear = srgb_to_linear(level.clamp(0.0, 1.0));
-        Self { red: linear, green: linear, blue: linear }
+        let level = level.clamp(0.0, 1.0);
+        Self { red: level, green: level, blue: level }
     }
 
     /// The colour of `hue` at full saturation and full value.
@@ -53,7 +53,7 @@ impl Rgb {
             4 => (ramp, 0.0, 1.0),
             _ => (1.0, 0.0, ramp),
         };
-        Self { red: srgb_to_linear(red), green: srgb_to_linear(green), blue: srgb_to_linear(blue) }
+        Self { red, green, blue }
     }
 
     /// Every channel times `factor`.
@@ -103,11 +103,11 @@ impl Rgb {
     /// The channels in sRGB, eight bits each.
     #[must_use]
     pub fn to_srgb8(self) -> [u8; 3] {
-        [linear_to_srgb8(self.red), linear_to_srgb8(self.green), linear_to_srgb8(self.blue)]
+        [byte(self.red), byte(self.green), byte(self.blue)]
     }
 }
 
-/// A colour as hue, saturation and value, over sRGB as it is encoded.
+/// A colour as hue, saturation and value.
 #[derive(Clone, Copy, Debug)]
 struct Hsv {
     /// The hue in degrees, none for a grey.
@@ -118,15 +118,8 @@ struct Hsv {
 
 impl Hsv {
     fn of(colour: Rgb) -> Self {
-        let encode = |linear: f32| {
-            let linear = linear.clamp(0.0, 1.0);
-            if linear <= 0.003_130_8 {
-                linear * 12.92
-            } else {
-                1.055 * linear.powf(1.0 / 2.4) - 0.055
-            }
-        };
-        let (red, green, blue) = (encode(colour.red), encode(colour.green), encode(colour.blue));
+        let channel = |value: f32| value.clamp(0.0, 1.0);
+        let (red, green, blue) = (channel(colour.red), channel(colour.green), channel(colour.blue));
         let value = red.max(green).max(blue);
         let chroma = value - red.min(green).min(blue);
         let hue = (chroma > 0.0).then(|| {
@@ -155,11 +148,7 @@ impl Hsv {
             _ => (chroma, 0.0, ramp),
         };
         let floor = self.value - chroma;
-        Rgb {
-            red: srgb_to_linear(red + floor),
-            green: srgb_to_linear(green + floor),
-            blue: srgb_to_linear(blue + floor),
-        }
+        Rgb { red: red + floor, green: green + floor, blue: blue + floor }
     }
 }
 
@@ -188,53 +177,31 @@ impl fmt::Display for Hue {
     }
 }
 
-/// The sRGB transfer curve, from encoded to linear.
+/// The byte of a channel's `value`, from 0 to 1, rounded to the nearest; a
+/// value outside is taken as the nearer end.
 #[must_use]
-pub fn srgb_to_linear(encoded: f32) -> f32 {
-    if encoded <= 0.040_45 { encoded / 12.92 } else { ((encoded + 0.055) / 1.055).powf(2.4) }
-}
-
-/// The sRGB transfer curve, from linear to encoded in eight bits, rounded
-/// to the nearest; a value outside 0 to 1 is taken as the nearer end.
-#[must_use]
-pub fn linear_to_srgb8(linear: f32) -> u8 {
-    let linear = if linear.is_nan() { 0.0 } else { linear.clamp(0.0, 1.0) };
-    let encoded =
-        if linear <= 0.003_130_8 { linear * 12.92 } else { 1.055 * linear.powf(1.0 / 2.4) - 0.055 };
+pub fn byte(value: f32) -> u8 {
+    let value = if value.is_nan() { 0.0 } else { value.clamp(0.0, 1.0) };
     // In 0..=1 after the clamp, so the product is in 0..=255.
-    (encoded * 255.0 + 0.5) as u8
+    (value * 255.0 + 0.5) as u8
 }
 
-/// A table from linear light to sRGB in eight bits, for a whole frame:
-/// 4,096 linear levels, each the encoding of its middle.
-#[derive(Clone, Debug)]
-pub struct SrgbTable {
-    levels: Vec<u8>,
-}
+/// How the channels of a whole frame become bytes: each value over 255,
+/// rounded, as [`byte`] does.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SrgbTable;
 
 impl SrgbTable {
-    const LEVELS: usize = 4096;
-
-    /// The table.
+    /// The encoding.
     #[must_use]
-    pub fn new() -> Self {
-        let levels = (0..Self::LEVELS)
-            .map(|level| linear_to_srgb8((level as f32 + 0.5) / Self::LEVELS as f32))
-            .collect();
-        Self { levels }
+    pub const fn new() -> Self {
+        Self
     }
 
-    /// The sRGB byte of `linear`, to within one level of the curve.
+    /// The byte of `value`.
     #[must_use]
-    pub fn encode(&self, linear: f32) -> u8 {
-        let level = (linear.clamp(0.0, 1.0) * Self::LEVELS as f32) as usize;
-        self.levels[level.min(Self::LEVELS - 1)]
-    }
-}
-
-impl Default for SrgbTable {
-    fn default() -> Self {
-        Self::new()
+    pub fn encode(self, value: f32) -> u8 {
+        byte(value)
     }
 }
 
@@ -286,15 +253,18 @@ mod tests {
     }
 
     #[test]
-    fn the_srgb_curve_goes_there_and_back() {
-        for byte in 0..=255u8 {
-            let linear = srgb_to_linear(f32::from(byte) / 255.0);
-            assert_eq!(linear_to_srgb8(linear), byte);
-        }
+    fn a_byte_goes_there_and_back_and_halves_are_halves() {
         let table = SrgbTable::new();
-        for byte in [0u8, 1, 17, 128, 254, 255] {
-            let linear = srgb_to_linear(f32::from(byte) / 255.0);
-            assert!(table.encode(linear).abs_diff(byte) <= 1, "{byte}");
+        for value in 0..=255u8 {
+            let colour = Rgb::from_srgb8(value, value, value);
+            assert_eq!(colour.to_srgb8(), [value; 3]);
+            assert_eq!(table.encode(colour.red), value);
         }
+        // Half of white is 128, and half of a colour half its value.
+        assert_eq!(Rgb::WHITE.scaled(0.5).to_srgb8(), [128; 3]);
+        assert_eq!(Rgb::from_srgb8(200, 100, 0).mixed(Rgb::BLACK, 0.5).to_srgb8(), [100, 50, 0]);
+        assert_eq!(byte(-1.0), 0);
+        assert_eq!(byte(2.0), 255);
+        assert_eq!(byte(f32::NAN), 0);
     }
 }

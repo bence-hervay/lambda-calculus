@@ -48,6 +48,7 @@
 //! last is the diagram after it, pixel for pixel; a step ends in the
 //! pieces, and the colours, the next one starts in.
 
+mod crossings;
 mod occlusion;
 mod outline;
 mod paint;

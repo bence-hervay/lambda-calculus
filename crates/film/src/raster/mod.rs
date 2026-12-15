@@ -1,5 +1,6 @@
 //! Pixels: rectangles added to a layer with the exact area they cover,
-//! layers laid on the frame, text, and the frame in sRGB.
+//! layers laid on the frame, text, and the frame in sRGB, every pixel the
+//! plain average of the colours it covers.
 //!
 //! Every pixel of a picture is a unit square. A run of lit pixels is a
 //! rectangle; the camera maps it onto the layer, where it may be a
@@ -208,7 +209,7 @@ impl Accumulator {
     }
 }
 
-/// A frame being composed, in linear light.
+/// A frame being composed, in the values of its colours.
 #[derive(Clone, Debug)]
 pub struct Canvas {
     size: FrameSize,
@@ -405,5 +406,27 @@ mod tests {
         assert!((light[0] - value).abs() < 1e-6 && (light[2] - value / 2.0).abs() < 1e-6);
         assert_eq!((light[1], cover), (0.0, 0.5));
         assert_eq!(layer.pixel(2, 0), ([0.0; 3], 0.0));
+    }
+
+    #[test]
+    fn a_pixel_shows_the_plain_average_of_the_colours_it_covers() {
+        // On black: half covered by white; a quarter by red and a quarter
+        // by white; and four pixels of a picture drawn into one, one of
+        // them white.
+        let mut canvas = Canvas::new(FrameSize { width: 3, height: 1 });
+        canvas.fill(Rgb::BLACK);
+        let mut layer = Accumulator::new(3, 1);
+        layer.add_rectangle((0.0, 0.0), (0.5, 1.0), Rgb::WHITE, 1.0);
+        let red = Rgb::from_srgb8(255, 0, 0);
+        layer.add_rectangle((1.0, 0.0), (1.25, 1.0), red, 1.0);
+        layer.add_rectangle((1.25, 0.0), (1.5, 1.0), Rgb::WHITE, 1.0);
+        layer.add_rectangle((2.0, 0.0), (2.5, 0.5), Rgb::WHITE, 1.0);
+        canvas.compose(&layer, (0, 0), 1.0);
+        let mut bytes = Vec::new();
+        canvas.encode(&SrgbTable::new(), &mut bytes);
+        assert_eq!(bytes[..3], [128, 128, 128]);
+        // The mean of 255, 255, 0, 0 and of 0, 255, 0, 0.
+        assert_eq!(bytes[3..6], [128, 64, 64]);
+        assert_eq!(bytes[6..], [64, 64, 64]);
     }
 }

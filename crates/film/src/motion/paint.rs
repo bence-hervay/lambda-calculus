@@ -1,6 +1,8 @@
 //! Lines drawn into an accumulator, each pixel the exact area they cover.
 
+use super::crossings::{Crossing, crossings};
 use super::occlusion::paint_occluded;
+use super::segments::Segment;
 use super::tween::Ink;
 use crate::picture::PictureBox;
 use crate::raster::Accumulator;
@@ -62,8 +64,8 @@ pub const EMPHASISED_THICKNESS: f64 = 2.0;
 ///
 /// Further out, the inks that stay put are added, so that each pixel
 /// gathers the exact area of the picture that they cover, and their
-/// colour, where crossings counted twice are hidden by a pixel's cover,
-/// taken at most whole. The inks that move are then laid over them, one
+/// colour: where two of them cross, the pixel they share counted once, in
+/// the later one's colour. The inks that move are then laid over them, one
 /// after another in the order given, each covering what is under it, and
 /// last the emphasised inks, in the order given.
 ///
@@ -81,11 +83,24 @@ pub fn paint(inks: &[Ink], mapping: Mapping, accumulator: &mut Accumulator) {
         let ((left, top), (right, bottom)) = mapping.corners(rectangle);
         right > 0.0 && bottom > 0.0 && left < width && top < height
     };
-    for ink in inks.iter().filter(|ink| !ink.moving() && !ink.emphasised) {
+    let resting: Vec<&Ink> = inks.iter().filter(|ink| !ink.moving() && !ink.emphasised).collect();
+    for ink in &resting {
         let rectangle = ink.segment().rectangle();
         if in_view(rectangle) {
             let (from, to) = mapping.corners(rectangle);
             accumulator.add_rectangle(from, to, ink.colour, ink.opacity);
+        }
+    }
+    // Where two of them cross, the picture has one pixel, the later
+    // line's: what the earlier added there is taken back, as much as the
+    // later covers it.
+    let segments: Vec<Segment> = resting.iter().map(|ink| ink.segment()).collect();
+    for Crossing { under, over, shared } in crossings(&segments) {
+        let (under, over) = (resting[under], resting[over]);
+        if in_view(shared) {
+            let (from, to) = mapping.corners(shared);
+            let taken = under.opacity.min(1.0) * over.opacity.min(1.0);
+            accumulator.add_rectangle(from, to, under.colour, -taken);
         }
     }
     for ink in inks.iter().filter(|ink| ink.moving() && !ink.emphasised) {

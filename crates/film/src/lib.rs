@@ -24,7 +24,7 @@
 //! |----------------|-------------------------------------------------------------|
 //! | [`storyboard`] | the text a person writes, read and checked                  |
 //! | [`time`]       | seconds, frames, easings                                    |
-//! | [`colour`]     | linear light, sRGB, hues at full saturation                 |
+//! | [`colour`]     | sRGB values mixed as they are, hues at full saturation      |
 //! | [`schedule`]   | how far a reduction has gone at each frame                  |
 //! | [`camera`]     | which part of a picture a layer shows                       |
 //! | [`source`]     | the reductions                                              |
