@@ -120,6 +120,18 @@ impl PictureBox {
         }
     }
 
+    /// The box at `area` from this one's top left: `area` measured from
+    /// its corner, which may reach past it.
+    #[must_use]
+    pub fn part(self, area: Self) -> Self {
+        Self {
+            left: self.left + area.left,
+            top: self.top + area.top,
+            right: self.left + area.right,
+            bottom: self.top + area.bottom,
+        }
+    }
+
     /// The box `amount` of the way, from 0 to 1, from this one to `other`,
     /// each side moving straight.
     #[must_use]

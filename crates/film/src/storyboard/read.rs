@@ -20,6 +20,7 @@ use super::values::{
 };
 use super::words::{Word, lines, words};
 use crate::colour::Rgb;
+use crate::picture::PictureBox;
 use crate::time::{Easing, Seconds};
 
 /// The lines of an entry after its head, each as its words and the empty
@@ -700,6 +701,7 @@ fn read_layer(
                         TargetWords::Mark((mark_name, _)) => CameraTarget::Mark(mark_name),
                         TargetWords::Display => CameraTarget::Display,
                     },
+                    area: key.area,
                     fit: key.fit,
                     margin: key.margin,
                     easing: key.easing,
@@ -1190,6 +1192,7 @@ fn read_layer(
         parts.cameras.push(CameraKey {
             at: Seconds::ZERO,
             target: CameraTarget::Whole,
+            area: None,
             fit: Fit::Keep,
             margin: 0.05,
             easing: tempo.easing,
@@ -1370,6 +1373,39 @@ fn file(word: &Word<'_>) -> PathBuf {
 }
 
 /// Two counts with `separator` between them.
+/// What an area of a camera's target is written as.
+const AREA: &str = "an area such as 10,20,330,200: its left, top, right and bottom";
+
+/// An area of a camera's target, `LEFT,TOP,RIGHT,BOTTOM` in pixels of the
+/// picture from the target's top left, its right past its left and its
+/// bottom below its top.
+fn read_area(word: &Word<'_>) -> Result<PictureBox, StoryboardError> {
+    let text = bare(word, AREA)?;
+    let sides: Vec<f64> = text
+        .split(',')
+        .map(|side| side.parse::<f64>().ok().filter(|side| side.is_finite()))
+        .collect::<Option<_>>()
+        .filter(|sides: &Vec<f64>| sides.len() == 4)
+        .ok_or_else(|| {
+            error(
+                StoryboardErrorKind::Expected { expected: AREA, found: word.text.to_string() },
+                word.span,
+            )
+        })?;
+    let area = PictureBox { left: sides[0], top: sides[1], right: sides[2], bottom: sides[3] };
+    if area.right <= area.left || area.bottom <= area.top {
+        return Err(error(
+            StoryboardErrorKind::OutOfRange {
+                what: "an area",
+                range: "its right past its left and its bottom below its top",
+                found: word.text.to_string(),
+            },
+            word.span,
+        ));
+    }
+    Ok(area)
+}
+
 fn pair(
     word: &Word<'_>,
     separator: char,
@@ -1657,6 +1693,7 @@ fn read_mark(
 struct CameraWords {
     at: Seconds,
     target: TargetWords,
+    area: Option<PictureBox>,
     fit: Fit,
     margin: f64,
     easing: Easing,
@@ -1736,10 +1773,19 @@ fn read_camera(
         }
         _ => return Err(unknown_directive("camera", kind)),
     };
-    let mut camera =
-        CameraWords { at, target, fit: Fit::Keep, margin: 0.05, easing, over: Seconds::ZERO };
+    let mut camera = CameraWords {
+        at,
+        target,
+        area: None,
+        fit: Fit::Keep,
+        margin: 0.05,
+        easing,
+        over: Seconds::ZERO,
+    };
     while let Some(word) = arguments.peek() {
-        if arguments.keyword("keep") {
+        if arguments.keyword("area") {
+            camera.area = Some(read_area(arguments.word(AREA)?)?);
+        } else if arguments.keyword("keep") {
             camera.fit = Fit::Keep;
         } else if arguments.keyword("actual") {
             camera.fit = Fit::Actual;

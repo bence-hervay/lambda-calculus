@@ -604,11 +604,17 @@ impl LayerState {
         };
         let mark_target = mark;
         let mut framed_marks: Vec<(TermId, Rgb)> = Vec::new();
-        // The key before, while this one takes over from it.
-        let taking_over = key_index
-            .checked_sub(1)
-            .map(|before| &layer.cameras[before])
-            .filter(|_| local.get() < key.at.get() + key.over.get());
+        // The keys whose views make this frame's: the last that has
+        // arrived, and each after it, still taking over from the one
+        // before.
+        let moving = |index: usize| {
+            let other: &CameraKey = &layer.cameras[index];
+            local.get() < other.at.get() + other.over.get()
+        };
+        let mut chain = key_index;
+        while chain > 0 && moving(chain) {
+            chain -= 1;
+        }
         // The box of the whole term drawn through a frame.
         let mut whole_box = None;
 
@@ -897,7 +903,7 @@ impl LayerState {
                         // the term holds it whole; found too while a camera
                         // glides from it.
                         let on_display = |key: &CameraKey| key.target == CameraTarget::Display;
-                        let needed = on_display(key) || taking_over.is_some_and(on_display);
+                        let needed = layer.cameras[chain..=key_index].iter().any(on_display);
                         if let (true, Reduction::Run(run)) = (needed, &mut slot.reduction) {
                             let display = run.display().map_err(failed)?;
                             let layout = run.run().layout();
@@ -965,45 +971,62 @@ impl LayerState {
                 width: free.width * (1.0 - 2.0 * margin),
                 height: free.height * (1.0 - 2.0 * margin),
             };
+            let wanted = key.area.map_or(wanted, |area| wanted.part(area));
             centred(wanted, (room, rectangle), LARGEST_PIXEL).0
         } else if layer.follow.get() <= 0.0 {
             // A camera that does not follow shows the fit of its key on
             // every frame; while a key takes over, it glides to it from the
-            // fit of the key before on the same frame, each scale by its
-            // own factor, the smaller of the two targets on a straight path
-            // across the screen.
-            let to = fit(wanted, free, key.fit, key.margin).extended(free, rectangle);
-            let from = taking_over.and_then(|before| {
-                let target = if before.target == key.target {
+            // view of the key before on the same frame, that key's fit or,
+            // if it is still taking over, its own glide, so that a move
+            // that starts before the one before has ended goes on from it
+            // without stopping; each scale by a constant ratio, the smaller
+            // of the two targets on a straight path across the screen.
+            let target_of = |index: usize| -> Option<PictureBox> {
+                let other = &layer.cameras[index];
+                let target = if other.target == key.target {
                     Some(wanted)
                 } else {
-                    match before.target {
+                    match other.target {
                         CameraTarget::Whole => whole_box,
                         CameraTarget::Display => self.display,
                         CameraTarget::Regions(_) | CameraTarget::Mark(_) => None,
                     }
                 }?;
-                let view = fit(target, free, before.fit, before.margin).extended(free, rectangle);
-                Some((target, view))
-            });
-            match from {
-                Some((target, from)) => {
-                    let area =
-                        |area: PictureBox| (area.right - area.left) * (area.bottom - area.top);
-                    // The part of it its view shows: all of it, unless the
-                    // view shows it at its actual size.
-                    let focus = if area(wanted) <= area(target) {
-                        in_view(wanted, to)
-                    } else {
-                        in_view(target, from)
-                    };
-                    let focus =
-                        ((focus.left + focus.right) / 2.0, (focus.top + focus.bottom) / 2.0);
-                    glide(from, to, focus, progress(local, key.at, key.over, key.easing))
-                }
-                None => to,
+                Some(other.area.map_or(target, |area| target.part(area)))
+            };
+            let area = |area: PictureBox| (area.right - area.left) * (area.bottom - area.top);
+            let mut shown: Option<(PictureBox, View)> = None;
+            for index in chain..=key_index {
+                let other = &layer.cameras[index];
+                let Some(target) = target_of(index) else {
+                    shown = None;
+                    continue;
+                };
+                let to = fit(target, free, other.fit, other.margin).extended(free, rectangle);
+                shown = Some(match shown {
+                    Some((before, from)) if moving(index) => {
+                        // The part of it its view shows: all of it, unless
+                        // the view shows it at its actual size.
+                        let focus = if area(target) <= area(before) {
+                            in_view(target, to)
+                        } else {
+                            in_view(before, from)
+                        };
+                        let focus =
+                            ((focus.left + focus.right) / 2.0, (focus.top + focus.bottom) / 2.0);
+                        let amount = progress(local, other.at, other.over, other.easing);
+                        (target, glide(from, to, focus, amount))
+                    }
+                    _ => (target, to),
+                });
             }
+            let wanted = key.area.map_or(wanted, |area| wanted.part(area));
+            shown.map_or_else(
+                || fit(wanted, free, key.fit, key.margin).extended(free, rectangle),
+                |(_, view)| view,
+            )
         } else {
+            let wanted = key.area.map_or(wanted, |area| wanted.part(area));
             let target = fit(wanted, free, key.fit, key.margin).extended(free, rectangle);
             match self.view {
                 None => {
@@ -1709,6 +1732,48 @@ mod tests {
             assert!(near(view.width, last.width, last.width), "{view:?} {last:?}");
             assert!(near(view.height, last.height, last.height), "{view:?} {last:?}");
         }
+    }
+
+    #[test]
+    fn a_camera_move_that_starts_before_the_one_before_ends_goes_on_from_it_without_stopping() {
+        // A term held still, its camera, which does not follow, from the
+        // whole to an area at its top left, then, half way there, on to
+        // one at its right.
+        let storyboard = crate::storyboard::read(
+            "film 384x216 60fps\n    background #000000\n\
+             shot a 3s\nlayer a/term\n    source term \"λf x. f (f (f (f (f (f x)))))\"\n    \
+             engine stepper\n    steps hold\n    style fade\n    follow 0s\n    \
+             camera at 0s fit whole keep margin 0%\n    \
+             camera at 0.5s fit whole area 0,0,8,6 keep margin 0% over 1s\n    \
+             camera at 1s fit whole area 16,0,24,6 keep margin 0% over 1s\n",
+        )
+        .unwrap();
+        let mut director = Director::new(storyboard).unwrap();
+        let views: Vec<View> = (0..180)
+            .map(|frame| {
+                director.draw(FrameIndex::new(frame)).unwrap();
+                director.layers[0].view.unwrap()
+            })
+            .collect();
+        let middle = |view: &View| (view.left + view.width / 2.0, view.top + view.height / 2.0);
+        // Still before the first move and after the second.
+        assert!(views[..30].iter().all(|view| *view == views[0]));
+        assert!(views[121..].iter().all(|view| *view == views[121]));
+        // From frame to frame, never a jump, and between the two moves,
+        // where the first would have stopped, always moving.
+        for (frame, pair) in views.windows(2).enumerate() {
+            let (before, after) = (pair[0], pair[1]);
+            let ratio = (after.width / before.width).ln().abs();
+            let shift = (middle(&after).0 - middle(&before).0).abs();
+            assert!(ratio < 0.2, "frame {frame}: {before:?} {after:?}");
+            assert!(shift < 0.1 * before.width.max(after.width) + 1.0, "frame {frame}");
+            if (60..90).contains(&frame) {
+                assert!(before != after, "frame {frame}: still");
+            }
+        }
+        // It ends on the second area, a view of it at one scale.
+        let last = views[179];
+        assert!((middle(&last).0 - 20.0).abs() < 1e-6 && (middle(&last).1 - 3.0).abs() < 1e-6);
     }
 
     #[test]

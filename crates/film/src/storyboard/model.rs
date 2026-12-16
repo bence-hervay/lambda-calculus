@@ -8,6 +8,7 @@ use lambda_syntax::Span;
 use lambda_term::option::named_option;
 
 use crate::colour::{Hue, Rgb};
+use crate::picture::PictureBox;
 use crate::time::{Easing, FrameRate, Seconds};
 
 /// A whole storyboard.
@@ -768,6 +769,9 @@ pub struct CameraKey {
     pub at: Seconds,
     /// What it looks at.
     pub target: CameraTarget,
+    /// Of the target, only this box, in pixels of the picture from the
+    /// target's top left; it may reach past the target.
+    pub area: Option<PictureBox>,
     /// How the target fills the layer.
     pub fit: Fit,
     /// The part of the layer left empty around the target on each side,

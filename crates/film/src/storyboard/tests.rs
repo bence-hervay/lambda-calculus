@@ -3,6 +3,7 @@ use lambda_syntax::Location;
 
 use super::*;
 use crate::colour::{Hue, Rgb};
+use crate::picture::PictureBox;
 use crate::time::{Easing, Seconds};
 
 const GOOD: &str = "\
@@ -666,6 +667,31 @@ fn a_page_s_display_is_stretched_and_turned_where_a_camera_on_the_run_s_term_fin
     let (kind, at) = with(term, "new hue 120 fade 1s");
     assert!(matches!(kind, StoryboardErrorKind::Unexpected(_)));
     assert_eq!(at, Location::new(8, 5));
+}
+
+#[test]
+fn a_camera_looks_at_an_area_of_its_target_given_by_four_sides() {
+    let layer = "shot a 1s\nlayer a/b\n    source term \"x\"\n";
+    let board =
+        read(&format!("{FILM}{layer}    camera at 0s fit whole area 10,-2.5,330,200 keep\n"))
+            .unwrap();
+    let area = PictureBox { left: 10.0, top: -2.5, right: 330.0, bottom: 200.0 };
+    assert_eq!(board.layers[0].cameras[0].area, Some(area));
+    assert_eq!(board.layers[0].cameras[0].fit, Fit::Keep);
+    assert_eq!(read(&format!("{FILM}{layer}")).unwrap().layers[0].cameras[0].area, None);
+    for written in ["10,20,330", "a,b,c,d", "1,2,3,4,5", "1,2,3,inf"] {
+        let (kind, at) =
+            failure(&format!("{FILM}{layer}    camera at 0s fit whole area {written}\n"));
+        assert!(matches!(kind, StoryboardErrorKind::Expected { .. }), "{written}: {kind:?}");
+        assert_eq!(at, Location::new(5, 33), "{written}");
+    }
+    for written in ["10,20,10,40", "10,20,30,20", "10,20,5,40"] {
+        let (kind, _) =
+            failure(&format!("{FILM}{layer}    camera at 0s fit whole area {written}\n"));
+        assert!(matches!(kind, StoryboardErrorKind::OutOfRange { .. }), "{written}: {kind:?}");
+    }
+    let (kind, _) = failure(&format!("{FILM}{layer}    camera at 0s fit whole area\n"));
+    assert!(matches!(kind, StoryboardErrorKind::Missing(_)), "{kind:?}");
 }
 
 #[test]

@@ -137,3 +137,13 @@ fn a_picture_past_its_limit_is_refused_before_it_is_drawn() {
     assert!(matches!(error, PictureError::TooLarge { .. }));
     assert!(error.to_string().contains("more than the 10"));
 }
+
+#[test]
+fn a_part_of_a_box_is_measured_from_its_corner_and_may_reach_past_it() {
+    let whole = PictureBox { left: 100.0, top: 50.0, right: 300.0, bottom: 90.0 };
+    let area = PictureBox { left: 10.0, top: 30.0, right: 20.0, bottom: 60.0 };
+    assert_eq!(
+        whole.part(area),
+        PictureBox { left: 110.0, top: 80.0, right: 120.0, bottom: 110.0 }
+    );
+}
