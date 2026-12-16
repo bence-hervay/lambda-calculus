@@ -9,10 +9,11 @@ use lambda_syntax::entries::{Entry, entries};
 use super::error::{StoryboardError, StoryboardErrorKind};
 use super::model::{
     Appearance, Average, Beat, BeatPosition, Beats, CameraKey, CameraTarget, Caption,
-    CaptionPosition, Card, CopyTint, Corner, Counter, Engine, Fade, Film, Fit, Flight, Layer,
-    LayerIndex, MarkRule, MarkSpec, Motion, Move, Newest, Outcome, Pace, PageCells, Palette, Place,
-    Replay, RunDrawing, RunIndex, RunRegion, RunSpec, RunView, RunWindow, Said, Shot, ShotCounter,
-    ShotIndex, SourceSpec, StandsFor, StepStyle, StepsSpec, Storyboard, Stretch, Tempo, Tone, Turn,
+    CaptionPosition, Card, Contrast, CopyTint, Corner, Counter, Engine, Fade, Film, Fit, Flight,
+    Layer, LayerIndex, MarkRule, MarkSpec, Motion, Move, Newest, Outcome, Pace, PageCells, Palette,
+    Place, Replay, RunDrawing, RunIndex, RunRegion, RunSpec, RunView, RunWindow, Said, Shot,
+    ShotCounter, ShotIndex, SourceSpec, StandsFor, StepStyle, StepsSpec, Storyboard, Stretch,
+    Tempo, Tone, Turn,
 };
 use super::values::{
     Arguments, bare, colour, count, factor, frame_rate, frame_size, hue, name, named, percent,
@@ -295,6 +296,9 @@ struct LayerParts {
     moves: Vec<Move>,
     average: Option<(Average, Span)>,
     stretch: Option<(Stretch, Span)>,
+    /// When the display rises to full contrast, the span of the directive
+    /// and that of its time.
+    contrast: Option<(Contrast, Span, Span)>,
     turn: Option<(Turn, Span)>,
     newest: Option<(Newest, Span)>,
     /// Where a card's result is said to unfold into a screen, if it is.
@@ -376,6 +380,7 @@ fn read_layer(
         moves: Vec::new(),
         average: None,
         stretch: None,
+        contrast: None,
         turn: None,
         newest: None,
         screen: None,
@@ -939,6 +944,14 @@ fn read_layer(
                 let easing = arguments.optional_name::<Easing>().unwrap_or(tempo.easing);
                 parts.stretch = Some((Stretch { at, over, easing }, directive.span));
             }
+            "contrast" => {
+                if parts.contrast.is_some() {
+                    return Err(error(StoryboardErrorKind::Repeated("contrast"), directive.span));
+                }
+                let ((at, written), over) = read_at_over(&mut arguments, &within, end)?;
+                let easing = arguments.optional_name::<Easing>().unwrap_or(tempo.easing);
+                parts.contrast = Some((Contrast { at, over, easing }, directive.span, written));
+            }
             "turn" => {
                 if parts.turn.is_some() {
                     return Err(error(StoryboardErrorKind::Repeated("turn"), directive.span));
@@ -1120,6 +1133,29 @@ fn read_layer(
             span,
         ));
     }
+    if let Some((contrast, span, written)) = parts.contrast {
+        if !page && parts.average.is_none() {
+            return Err(error(
+                StoryboardErrorKind::Unexpected(
+                    "contrast: a page's display rises to full contrast, or a display once averaged"
+                        .into(),
+                ),
+                span,
+            ));
+        }
+        if let Some((stretch, _)) = parts.stretch
+            && contrast.at < stretch.at.plus(stretch.over)
+        {
+            return Err(error(
+                StoryboardErrorKind::OutOfRange {
+                    what: "when a display rises to full contrast",
+                    range: "once it is stretched to its calibration",
+                    found: contrast.at.to_string(),
+                },
+                written,
+            ));
+        }
+    }
     if let (Some((_, span)), false) = (parts.turn, page) {
         return Err(error(
             StoryboardErrorKind::Unexpected("turn: a page's display turns".into()),
@@ -1255,6 +1291,7 @@ fn read_layer(
         moves: parts.moves,
         average: parts.average.map(|(average, _)| average),
         stretch: parts.stretch.map(|(stretch, _)| stretch),
+        contrast: parts.contrast.map(|(contrast, _, _)| contrast),
         turn: parts.turn.map(|(turn, _)| turn),
         newest: parts.newest.map(|(newest, _)| newest),
         card,

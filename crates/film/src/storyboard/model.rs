@@ -307,6 +307,9 @@ pub struct Layer {
     /// When a display shown in blocks, a page's or a card's, takes on the
     /// contrast of its calibration, if it is first shown without.
     pub stretch: Option<Stretch>,
+    /// When a display shown in blocks, a page's or a card's, rises from
+    /// the contrast of its calibration to full contrast, if it does.
+    pub contrast: Option<Contrast>,
     /// When a page's display turns to a colour, if it does.
     pub turn: Option<Turn>,
     /// How a page shows the text written last, if it marks it.
@@ -340,6 +343,20 @@ pub struct Average {
 /// proportion.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Stretch {
+    /// When it starts, from the start of the shot.
+    pub at: Seconds,
+    /// How long it takes.
+    pub over: Seconds,
+    /// How it speeds up and slows down.
+    pub easing: Easing,
+}
+
+/// A display's diagram in blocks, a page's or a card's, rising from the
+/// contrast of its calibration to full contrast: an unlit pixel's block
+/// black and a lit one's the layer's colour at full, every count between
+/// in proportion, the blocks around the grid with them.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Contrast {
     /// When it starts, from the start of the shot.
     pub at: Seconds,
     /// How long it takes.

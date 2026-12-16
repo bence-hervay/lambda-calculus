@@ -268,14 +268,15 @@ fn block_edge(at: f64, (start, scale): (f64, f64), whole: bool) -> f64 {
 
 /// Lays every block of a display's diagram over what `accumulator` holds,
 /// `cover` of it: the grid's top left at `origin` in the picture that
-/// `mapping` maps, each block cut to the diagram and `stretched` of the
-/// way from the share of it that its lines light to the brightness its
-/// calibration shows it at, in the colour `hue` gives the grid's block of
-/// that place, or `None` for one around the grid.
+/// `mapping` maps, each block cut to the diagram, `stretched` of the way
+/// from the share of it that its lines light to the brightness its
+/// calibration shows it at, and from there `contrasted` of the way to the
+/// brightness full contrast shows it at, in the colour `hue` gives the
+/// grid's block of that place, or `None` for one around the grid.
 fn lay_blocks(
     blocks: &Blocks,
     (mapping, origin): (Mapping, (f64, f64)),
-    (stretched, cover): (f64, f32),
+    (stretched, contrasted, cover): (f64, f64, f32),
     hue: impl Fn(Option<usize>) -> Rgb,
     accumulator: &mut Accumulator,
 ) {
@@ -301,10 +302,20 @@ fn lay_blocks(
             continue;
         }
         let density = level.density();
-        let level = density + (level.calibrated() - density) * stretched;
-        let colour = hue(index).scaled(level as f32);
+        let calibrated = density + (level.calibrated() - density) * stretched;
+        let shown = calibrated + (level.full() - calibrated) * contrasted;
+        let colour = hue(index).scaled(shown as f32);
         accumulator.over_rectangle((left, top), (right, bottom), colour, cover);
     }
+}
+
+/// How far a display in blocks `layer` shows has risen from the contrast
+/// of its calibration to full contrast at `local`, from 0 to 1: none if it
+/// does not.
+fn contrasted(layer: &Layer, local: Seconds) -> f64 {
+    layer
+        .contrast
+        .map_or(0.0, |contrast| progress(local, contrast.at, contrast.over, contrast.easing))
 }
 
 /// The pixels of unscii-8 a line of text is high, at scale one.
@@ -1246,6 +1257,7 @@ impl LayerState {
                 let stretched = layer.stretch.map_or(1.0, |stretch| {
                     progress(local, stretch.at, stretch.over, stretch.easing)
                 });
+                let contrasted = contrasted(layer, local);
                 let turned = layer.turn.map_or(0.0, |turn| {
                     let to = progress(local, turn.at, turn.over, turn.easing);
                     let back =
@@ -1262,7 +1274,8 @@ impl LayerState {
                     };
                     layer.turn.map_or(hue, |turn| hue.blended(turn.colour, turned))
                 };
-                lay_blocks(blocks, (mapping, (0.0, 0.0)), (stretched, 1.0), hue, accumulator);
+                let levels = (stretched, contrasted, 1.0);
+                lay_blocks(blocks, (mapping, (0.0, 0.0)), levels, hue, accumulator);
             }
             Some(Drawing::Pictures { current, next }) => {
                 let colour = |label: Label| match label.mark_number() {
@@ -1302,6 +1315,7 @@ impl LayerState {
             let stretched = layer
                 .stretch
                 .map_or(1.0, |stretch| progress(local, stretch.at, stretch.over, stretch.easing));
+            let contrasted = contrasted(layer, local);
             let tempo = film.tempo;
             let result = layer.card.as_ref().and_then(|card| card.result.as_ref());
             let (hue, turned) = result.map_or((plain, 0.0), |result| {
@@ -1312,7 +1326,8 @@ impl LayerState {
             let hue = |index: Option<usize>| if index.is_some() { hue } else { around };
             let origin = layout.display_origin();
             let origin = (f64::from(origin.column.get()), f64::from(origin.row.get()));
-            lay_blocks(blocks, (mapping, origin), (stretched, averaged), hue, accumulator);
+            let levels = (stretched, contrasted, averaged);
+            lay_blocks(blocks, (mapping, origin), levels, hue, accumulator);
         }
         let opacity = presence(
             real,

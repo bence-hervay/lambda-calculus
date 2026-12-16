@@ -729,6 +729,16 @@ impl BlockLevel {
         (OFF_BRIGHTNESS + steps * (ON_BRIGHTNESS - OFF_BRIGHTNESS)).clamp(0.0, 1.0)
     }
 
+    /// How bright it shows at full contrast, from 0 to 1: an unlit pixel's
+    /// block black, a lit one's at full, every other count in proportion,
+    /// `clip((n − K₀)/(K₁ − K₀), 0, 1)`.
+    #[must_use]
+    pub fn full(self) -> f64 {
+        #[expect(clippy::cast_precision_loss, reason = "a brightness to show")]
+        let (lit, off, on) = (self.lit as f64, self.off as f64, self.on as f64);
+        ((lit - off) / (on - off)).clamp(0.0, 1.0)
+    }
+
     /// Whether it shows a lit pixel: it lights more than halfway from the
     /// count of an unlit pixel's block to a lit one's.
     #[must_use]
@@ -1194,6 +1204,7 @@ mod tests {
                 "{bit}"
             );
             assert_eq!(level.calibrated(), if bit { 0.625 } else { 0.375 });
+            assert_eq!(level.full(), if bit { 1.0 } else { 0.0 });
             assert_eq!(level.is_lit(), bit);
         }
         // Between and beyond them, the brightness goes on in proportion,
@@ -1202,6 +1213,10 @@ mod tests {
         let shown: Vec<f64> =
             [0, 30, 40, 50, 60, 90, 100].map(|lit| level(lit).calibrated()).to_vec();
         assert_eq!(shown, [0.0, 0.25, 0.375, 0.5, 0.625, 1.0, 1.0]);
+        // At full contrast, black up to an unlit pixel's count and white
+        // from a lit one's.
+        let full: Vec<f64> = [0, 30, 40, 50, 60, 90, 100].map(|lit| level(lit).full()).to_vec();
+        assert_eq!(full, [0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0]);
         assert_eq!(blocks.size(), {
             let grid = layout.display_dimensions();
             (f64::from(grid.width.get()), f64::from(grid.height.get()))
@@ -1228,7 +1243,7 @@ mod tests {
         // Above the grid, the line of its binder alone: far fainter than
         // an unlit pixel, so shown black.
         let first = blocks.boxes().next().unwrap().2;
-        assert_eq!(first.calibrated(), 0.0);
+        assert_eq!((first.calibrated(), first.full()), (0.0, 0.0));
     }
 
     #[test]

@@ -707,6 +707,58 @@ fn a_page_s_display_is_stretched_and_turned_where_a_camera_on_the_run_s_term_fin
 }
 
 #[test]
+fn a_display_in_blocks_rises_to_full_contrast_once_it_is_stretched() {
+    let run = "run stories\n    model m.bin\n    tokenizer t.bin\n";
+    let shot = "shot a 4s\n";
+    let page = "layer a/page\n    source page stories\n";
+    let time = |seconds: f64| Seconds::new(seconds).unwrap();
+    let board = read(&format!(
+        "{FILM}{run}{shot}{page}    stretch at 1s over 1s\n    contrast at 2.5s over 1s linear\n"
+    ))
+    .unwrap();
+    assert_eq!(
+        board.layers[0].contrast,
+        Some(Contrast { at: time(2.5), over: time(1.0), easing: Easing::Linear })
+    );
+    // On the film's easing unless it says otherwise; at any time on a
+    // display not stretched; and on a card's display once averaged.
+    let board = read(&format!("{FILM}{run}{shot}{page}    contrast at 0.5s over 1s\n")).unwrap();
+    let easing = board.film.tempo.easing;
+    assert_eq!(board.layers[0].contrast.map(|contrast| contrast.easing), Some(easing));
+    let card = "layer a/card\n    source exhibit display-draw\n";
+    let board = read(&format!(
+        "{FILM}{run}{shot}{card}    average at 1s over 0.5s\n    contrast at 2s over 1s\n"
+    ))
+    .unwrap();
+    assert_eq!(board.layers[0].contrast.map(|contrast| contrast.at), Some(time(2.0)));
+    // Malformed: twice, without its times, past the shot, before the
+    // stretch is done, or of what shows no display in blocks.
+    let with = |layer: &str, line: &str| failure(&format!("{FILM}{run}{shot}{layer}    {line}\n"));
+    assert_eq!(
+        with(page, "contrast at 1s over 1s\n    contrast at 2s over 1s").0,
+        StoryboardErrorKind::Repeated("contrast")
+    );
+    assert_eq!(with(page, "contrast 1s").0, StoryboardErrorKind::Missing("at"));
+    assert_eq!(with(page, "contrast at 1s").0, StoryboardErrorKind::Missing("over"));
+    assert!(matches!(
+        with(page, "contrast at 5s over 1s").0,
+        StoryboardErrorKind::OutOfRange { .. }
+    ));
+    let (kind, at) = with(page, "stretch at 1s over 1s\n    contrast at 1.5s over 1s");
+    assert!(matches!(
+        kind,
+        StoryboardErrorKind::OutOfRange { what: "when a display rises to full contrast", .. }
+    ));
+    assert_eq!(at, Location::new(9, 17));
+    let term = "layer a/term\n    source run stories\n";
+    for layer in [term, card] {
+        let (kind, at) = with(layer, "contrast at 1s over 1s");
+        assert!(matches!(kind, StoryboardErrorKind::Unexpected(_)), "{layer}");
+        assert_eq!(at, Location::new(8, 5));
+    }
+}
+
+#[test]
 fn a_camera_looks_at_an_area_of_its_target_given_by_four_sides() {
     let layer = "shot a 1s\nlayer a/b\n    source term \"x\"\n";
     let board =
