@@ -15,8 +15,9 @@
 //! the term turn white; the term is reduced, the bits of binary lambda
 //! calculus of the term it has reached in the card's top right corner
 //! below its count of beta-steps; it turns to the colour of the result;
-//! and the result's words appear over it, in that colour, moving and
-//! shrinking to the end of the caption, after an `=`, as they fade in.
+//! and the result's words appear over it, in that colour, fading in as
+//! they set off and then whole, over everything on the card, moving and
+//! shrinking to the end of the caption, after an `=`.
 
 use super::Count;
 use super::counter::Columns;
@@ -338,8 +339,9 @@ impl Layout {
     /// The result at `local`: its top left, its scale and how much of it
     /// shows, from 0 to 1. From when it lands, over the tempo's long time
     /// and on its easing, it moves from the middle of `over` to its place
-    /// after the caption's `=`, shrinking from large to the caption's size,
-    /// as it fades in.
+    /// after the caption's `=`, shrinking from large to the caption's size;
+    /// it fades in over the tempo's short time as it sets off, so that it
+    /// goes on its way whole, over everything on the card.
     fn result_shown(
         &self,
         over: PictureBox,
@@ -349,7 +351,8 @@ impl Layout {
     ) -> Option<((f64, f64), f64, f32)> {
         let landed = progress(local, lands, tempo.long, tempo.easing);
         let (place, scale) = self.result_at(over, height, landed)?;
-        Some((place, scale, landed as f32))
+        let shown = progress(local, lands, tempo.short, tempo.easing);
+        Some((place, scale, shown as f32))
     }
 
     /// Where a line `across` characters wide written at `scale` starts
@@ -574,7 +577,8 @@ pub(super) fn write_texts(card: &Card, local: Seconds, lettering: Lettering, wri
     if lettering == Lettering::Over {
         if let (Some(outcome), Some(result)) = (&card.result, &lines.result) {
             // The words move and shrink from over the term to their place
-            // at the end of the caption as they fade in.
+            // at the end of the caption, fading in as they set off, over
+            // everything else on the card.
             let over = finished.unwrap_or_else(|| {
                 let (top, bottom) = (layout.top, height - layout.bottom);
                 PictureBox { left: 0.0, top, right: width, bottom }
@@ -1180,7 +1184,7 @@ mod tests {
     }
 
     #[test]
-    fn a_result_moves_from_over_the_term_to_the_caption_shrinking_as_it_fades_in() {
+    fn a_result_fades_in_as_it_sets_off_and_moves_whole_from_over_the_term_to_the_caption() {
         let card = Card {
             title: Some(("binary addition".into(), Seconds::ZERO)),
             example: Some(beats()),
@@ -1219,9 +1223,14 @@ mod tests {
         assert!((from.0 - 900.0).abs() < 1e-9 && (from.1 - 225.0).abs() < 1e-9);
         assert_eq!(seen, 0.0);
         assert_eq!(shown(-0.5), (place, large, seen));
+        // Seen whole once the tempo's short time has gone, still near the
+        // middle of the term, so that it goes on its way over it.
+        let short = tempo.short.get() / tempo.long.get();
+        assert!(shown(short / 2.0).2 > 0.0 && shown(short / 2.0).2 < 1.0);
+        assert_eq!(shown(short).2, 1.0);
         // Half way through its time: half way there on the straight line,
-        // half seen, and half way to the caption's scale by ratio, on the
-        // tempo's easing, which is half way at half time.
+        // and half way to the caption's scale by ratio, on the tempo's
+        // easing, which is half way at half time.
         let end = layout.in_caption(layout.lines.example.width + 3.0, result.height, size.1, 1.0);
         let to = middle(end, layout.caption);
         let (place, scale, seen) = shown(0.5);
@@ -1229,7 +1238,7 @@ mod tests {
         assert!((half.0 - (from.0 + to.0) / 2.0).abs() < 1e-9);
         assert!((half.1 - (from.1 + to.1) / 2.0).abs() < 1e-9);
         assert!((scale - (large * layout.caption).sqrt()).abs() < 1e-9);
-        assert!((seen - 0.5).abs() < 1e-6);
+        assert_eq!(seen, 1.0);
         // At the end of its time: in its place after the `=`, at the
         // caption's scale, whole; and there after.
         let (place, scale, seen) = shown(1.0);
