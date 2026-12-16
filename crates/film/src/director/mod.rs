@@ -31,8 +31,8 @@ use crate::source::{
     RunTermOptions, SourceError, StepLimit, SteppedTerm, read_term,
 };
 use crate::storyboard::{
-    CopyTint, Counter, Engine, LayerIndex, MarkRule, RunIndex, RunView, ShotIndex, SourceSpec,
-    StepStyle, Storyboard,
+    CopyTint, Counter, Engine, Layer, LayerIndex, MarkRule, RunIndex, RunView, ShotIndex,
+    SourceSpec, StepStyle, Storyboard,
 };
 use crate::time::{FrameIndex, Seconds, progress};
 
@@ -405,12 +405,12 @@ impl Director {
             self.canvas.fill(film.background);
         }
         self.captions.clear();
-        for index in 0..self.layers.len() {
+        let start = self.storyboard.shots[shot].start;
+        for index in drawing_order(&self.storyboard.layers, time.since(start)) {
             let layer = &self.storyboard.layers[index];
             if layer.shot.0 != shot {
                 continue;
             }
-            let start = self.storyboard.shots[shot].start;
             let local = time.since(start);
             // The region a flying layer lands on, from the earlier layer
             // that shows it, drawn first in this frame.
@@ -592,6 +592,20 @@ impl Director {
         }
         lines
     }
+}
+
+/// The order the layers `layers` are drawn in at `local` in their shot:
+/// as the storyboard gives them, but for a card on its way from one place
+/// to another, which is drawn after all the rest, over the card that
+/// follows it: what moves goes over what stands still.
+fn drawing_order(layers: &[Layer], local: Seconds) -> impl Iterator<Item = usize> + '_ {
+    let moving = move |layer: &Layer| {
+        layer.card.is_some()
+            && layer.moves.iter().any(|step| local >= step.at && local < step.at.plus(step.over))
+    };
+    let standing = layers.iter().enumerate().filter(move |(_, layer)| !moving(layer));
+    let moved = layers.iter().enumerate().filter(move |(_, layer)| moving(layer));
+    standing.chain(moved).map(|(index, _)| index)
 }
 
 /// How much of what is beneath the counter its backdrop darkens: black
@@ -1063,6 +1077,55 @@ mod tests {
         assert!(darkened > 0 && kept > 0);
         // No lines, no backdrop.
         assert_eq!(backdrop(&[], &director.text), None);
+    }
+
+    #[test]
+    fn a_card_on_its_way_into_the_grid_is_drawn_whole_over_the_card_that_follows_it() {
+        let first = "film 384x216 30fps\n    background #000000\n    plain #ffffff\n\
+             shot a 4s\nlayer a/first\n    source exhibit not-true\n    engine stepper\n    \
+             beat 0.2s at 0\n    beat 1s at all smooth\n    style fade\n    \
+             place cell 1,1 of 1x2\n    camera at 0s fit whole keep margin 6%\n    \
+             title \"first\" at 0s\n    move at 2s over 1.2s to cell 1,3 of 4x4\n";
+        let second = "layer a/second\n    source exhibit not-true\n    engine stepper\n    \
+             beat 3s at 0\n    style fade\n    place cell 1,1 of 1x2\n    \
+             camera at 0s fit whole keep margin 6%\n    title \"second\" at 2s\n    \
+             appear at 2s fade 0.3s\n";
+        let both = crate::storyboard::read(&format!("{first}{second}")).unwrap();
+        let alone = crate::storyboard::read(first).unwrap();
+        let frame = FrameIndex::new(78);
+        let draw = |storyboard: &Storyboard| {
+            let mut director = Director::new(storyboard.clone()).unwrap();
+            director.seek(frame).unwrap();
+            director.draw(frame).unwrap().to_vec()
+        };
+        let (with, without) = (draw(&both), draw(&alone));
+        // Half way into the grid, over the second card's box.
+        let local = both.film.rate.time(frame);
+        let moving = LayerState::rectangle(&both.layers[0], &both, local);
+        let still = LayerState::rectangle(&both.layers[1], &both, local);
+        assert!(moving.top < still.top + still.height && moving.left < still.left + still.width);
+        let width = both.film.size.width as usize;
+        let inside = |(column, row): (usize, usize)| {
+            let (x, y) = (column as f64, row as f64);
+            x >= moving.left + 3.0
+                && x < moving.left + moving.width - 3.0
+                && y >= moving.top + 3.0
+                && y < moving.top + moving.height - 3.0
+        };
+        let (mut covered, mut beside) = (0, 0);
+        for row in 0..both.film.size.height as usize {
+            for column in 0..width {
+                let at = (row * width + column) * 3;
+                if inside((column, row)) {
+                    assert_eq!(with[at..at + 3], without[at..at + 3], "{column},{row}");
+                    covered += 1;
+                } else if with[at..at + 3] != without[at..at + 3] {
+                    beside += 1;
+                }
+            }
+        }
+        // The second card shows beside it.
+        assert!(covered > 0 && beside > 0, "{covered} {beside}");
     }
 
     #[test]

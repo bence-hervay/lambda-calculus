@@ -437,7 +437,7 @@ impl LayerState {
 
     /// The rectangle of the frame the layer is in at `local`, from the
     /// start of the shot: at its place, or on its way to the next.
-    fn rectangle(layer: &Layer, storyboard: &Storyboard, local: Seconds) -> ScreenRect {
+    pub(super) fn rectangle(layer: &Layer, storyboard: &Storyboard, local: Seconds) -> ScreenRect {
         let mut place = layer.place;
         for step in &layer.moves {
             if local.get() < step.at.get() {
