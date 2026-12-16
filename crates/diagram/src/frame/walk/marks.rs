@@ -1,23 +1,24 @@
 //! Marked subterms: which of them each part of a picture lies inside.
 //!
-//! A pixel of the picture belongs to the mark of the innermost marked
-//! occurrence that holds the subterm drawing it, and to no mark if none
-//! does; a variable's stem is the variable's, up to its binder. The walk
-//! carries the mark of each part down to its parts. A part with no marked
-//! subterm strictly inside it is drawn whole into one mark; one with marks
-//! inside is drawn whole by its [split](super::split), which says what
-//! each of them takes.
+//! A mark is a set of subterms. A pixel of the picture belongs to the mark
+//! of the innermost marked occurrence that holds the subterm drawing it,
+//! and to no mark if none does; a variable's stem is the variable's, up to
+//! its binder. The walk carries the mark of each part down to its parts. A
+//! part with no marked subterm strictly inside it is drawn whole into one
+//! mark; one with marks inside is drawn whole by its [split](super::split),
+//! which says what each of them takes.
 
 use lambda_term::traversal::{Folded, tabulate};
 use lambda_term::{Node, TermId, TermStore, TermTable};
 
-/// The most subterms a frame marks.
+/// The most marks a frame keeps counts for, each a set of subterms.
 pub(crate) const MOST: usize = 8;
 
 /// The marks of one frame, and the marks each subterm of its term holds.
 #[derive(Clone, Debug)]
 pub(super) struct Marks {
-    /// The mark of each marked subterm, from 1, that of the first given.
+    /// The mark of each marked subterm, from 1, that of the first mark
+    /// that has it.
     own: TermTable<u8>,
     /// The marks each subterm holds, itself included, a bit each.
     holds: TermTable<u8>,
@@ -39,10 +40,11 @@ impl Marks {
         self.holds.len() as u64
     }
 
-    /// Marks `marks`, at most [`MOST`], in `term`: one pass over its graph.
-    pub(super) fn prepare(&mut self, store: &TermStore, term: TermId, marks: &[TermId]) {
+    /// Marks the subterms of each of `marks`, at most [`MOST`], in `term`:
+    /// one pass over its graph, however many subterms a mark has.
+    pub(super) fn prepare(&mut self, store: &TermStore, term: TermId, marks: &[&[TermId]]) {
         debug_assert!(marks.len() <= MOST, "at most {MOST} marks");
-        self.any = !marks.is_empty();
+        self.any = marks.iter().any(|mark| !mark.is_empty());
         self.own.attach(store);
         self.own.clear();
         self.holds.attach(store);
@@ -51,7 +53,10 @@ impl Marks {
             return;
         }
         for (number, &mark) in marks.iter().enumerate().rev() {
-            self.own.insert(mark, u8::try_from(number + 1).expect("at most eight marks"));
+            let number = u8::try_from(number + 1).expect("at most eight marks");
+            for &subterm in mark {
+                self.own.insert(subterm, number);
+            }
         }
         let own = &self.own;
         tabulate(store, term, &mut self.holds, |subterm, folded| {

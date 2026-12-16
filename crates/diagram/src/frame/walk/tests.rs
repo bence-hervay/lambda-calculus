@@ -889,6 +889,103 @@ fn a_pixel_belongs_to_the_innermost_mark_around_what_draws_it() {
     }
 }
 
+/// The coverage of `frame` split by `marks`, each a set of subterms, from
+/// a fresh worker.
+fn marked_sets(
+    store: &TermStore,
+    term: TermId,
+    style: Style,
+    frame: Frame,
+    marks: &[&[TermId]],
+) -> MarkedCoverages {
+    let mut layouter = Layouter::new(style);
+    layouter.frame_coverage_marked_sets(store, term, frame, marks, PixelLimit::DEFAULT).unwrap()
+}
+
+/// The lit cells of `coverages` added up, pixel by pixel.
+fn added_up<'a>(coverages: impl IntoIterator<Item = &'a Coverages>, pixels: usize) -> Vec<u128> {
+    coverages.into_iter().fold(vec![0; pixels], |mut sum, coverages| {
+        for (sum, cells) in sum.iter_mut().zip(lit(coverages)) {
+            *sum += cells;
+        }
+        sum
+    })
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 300, ..ProptestConfig::default() })]
+
+    /// Marks of several subterms each cover what their subterms, marked one
+    /// a mark in the same order, cover added up, and leave the rest as
+    /// they do: open and closed subterms, nested and shared ones, the same
+    /// one twice, in both styles and every kind of framing.
+    #[test]
+    fn a_mark_of_several_subterms_covers_what_they_cover_marked_one_by_one(
+        recipe in recipes(),
+        alternative in any::<bool>(),
+        frame in free_frames(),
+        choices in prop::collection::vec(any::<u16>(), 1..8),
+        cuts in prop::collection::vec(any::<bool>(), 8),
+    ) {
+        let style = style_of(alternative);
+        let mut store = TermStore::new();
+        let term = graph(&mut store, &recipe, 1500);
+        let singles = chosen_marks(&store, term, &choices);
+        // The subterms in order, cut into runs where `cuts` says.
+        let mut sets: Vec<&[TermId]> = Vec::new();
+        let mut start = 0;
+        for end in 1..=singles.len() {
+            if end == singles.len() || cuts[end] {
+                sets.push(&singles[start..end]);
+                start = end;
+            }
+        }
+        let one_by_one = marked(&store, term, style, frame, &singles);
+        let grouped = marked_sets(&store, term, style, frame, &sets);
+        prop_assert_eq!(lit(&grouped.rest), lit(&one_by_one.rest));
+        prop_assert_eq!(grouped.marks.len(), sets.len());
+        let pixels = lit(&grouped.rest).len();
+        let mut first = 0;
+        for (set, coverages) in sets.iter().zip(&grouped.marks) {
+            let members = &one_by_one.marks[first..first + set.len()];
+            prop_assert_eq!(lit(coverages), added_up(members, pixels));
+            first += set.len();
+        }
+    }
+}
+
+/// Numerals 1 to 24 side by side, each closed and distinct, marked in
+/// three marks of eight: each mark covers what its numerals cover marked
+/// one a mark, and the frame costs one walk, about what no mark does,
+/// not one for each eight numerals.
+#[test]
+fn many_subterms_in_a_few_marks_cost_one_walk() {
+    let mut store = TermStore::new();
+    let numerals: Vec<TermId> = (1..=24).map(|count| church_numeral(&mut store, count)).collect();
+    let x = store.var(Index::new(0));
+    let row = numerals.iter().fold(x, |row, &numeral| store.app(row, numeral));
+    let term = store.abs(row);
+    let style = Style::Standard;
+    let framing = Framing::stretch(dimensions(96, 24));
+    let frame = Layouter::new(style).frame_for(&store, term, framing).unwrap();
+    let sets: Vec<&[TermId]> = numerals.chunks(8).collect();
+    let grouped = marked_sets(&store, term, style, frame, &sets);
+    let pixels = lit(&grouped.rest).len();
+    for (index, set) in sets.iter().enumerate() {
+        let one_by_one = marked(&store, term, style, frame, set);
+        assert_eq!(lit(&grouped.marks[index]), added_up(&one_by_one.marks, pixels));
+        // What these eight leave is what the other marks and the rest take.
+        let others = grouped.marks.iter().enumerate().filter(|&(other, _)| other != index);
+        let others = others.map(|(_, coverages)| coverages).chain([&grouped.rest]);
+        assert_eq!(added_up(others, pixels), lit(&one_by_one.rest));
+    }
+    let (plain, _) = frame_steps(&store, term, framing);
+    let mut layouter = Layouter::new(style);
+    layouter.frame_coverage_marked_sets(&store, term, frame, &sets, PixelLimit::DEFAULT).unwrap();
+    let marked = layouter.metrics().frame_steps + layouter.metrics().subterms_measured;
+    assert!(marked <= 3 * plain, "{marked} steps marked in three marks, {plain} not");
+}
+
 /// More marks than a frame keeps counts for are refused before anything
 /// is drawn.
 #[test]
@@ -908,4 +1005,13 @@ fn more_than_eight_marks_are_refused() {
             .frame_coverage_marked(&store, term, frame, &marks[..8], PixelLimit::DEFAULT)
             .is_ok()
     );
+    // Eight marks of any number of subterms each are kept; nine are not.
+    let parts = subterms(&store, term);
+    let sets: Vec<&[TermId]> = vec![&parts; 9];
+    let refused =
+        layouter.frame_coverage_marked_sets(&store, term, frame, &sets, PixelLimit::DEFAULT);
+    assert!(matches!(refused.unwrap_err(), crate::Error::Frame(error) if error == expected));
+    let kept =
+        layouter.frame_coverage_marked_sets(&store, term, frame, &sets[..8], PixelLimit::DEFAULT);
+    assert_eq!(kept.unwrap().marks.len(), 8);
 }

@@ -243,6 +243,39 @@ impl Layouter {
         marks: &[TermId],
         limit: PixelLimit,
     ) -> Result<MarkedCoverages, Error> {
+        let sets: Vec<&[TermId]> = marks.iter().map(std::slice::from_ref).collect();
+        self.frame_coverage_marked_sets(store, term, frame, &sets, limit)
+    }
+
+    /// The exact coverage of every pixel of the diagram of `term` drawn
+    /// into `frame`, split by `marks`, each a set of subterms: for each
+    /// mark, the cells covered by what lies inside the occurrences of its
+    /// subterms, and the cells covered by the rest, as
+    /// [`frame_coverage_marked`](Self::frame_coverage_marked) gives them
+    /// for marks of one subterm each. A pixel lies inside the innermost
+    /// marked occurrence that holds what draws it, whichever mark that
+    /// occurrence is of; a subterm of two marks is the first's.
+    ///
+    /// A mark of many subterms costs what a mark of one does, and so do
+    /// all the subterms of a frame's marks: one walk, whose cost the
+    /// subterms held by the parts drawn whole add to, a step for each mark
+    /// a part holds. Parts that are coloured alike, such as the regions of
+    /// a picture of one kind, are best one mark, however many there are.
+    ///
+    /// # Errors
+    ///
+    /// Fails, before anything is drawn, if there are more than eight
+    /// marks, however many subterms each has, and fails as
+    /// [`frame_coverage`](Self::frame_coverage) does, with the counts of
+    /// every mark in the memory asked for.
+    pub fn frame_coverage_marked_sets(
+        &mut self,
+        store: &TermStore,
+        term: TermId,
+        frame: Frame,
+        marks: &[&[TermId]],
+        limit: PixelLimit,
+    ) -> Result<MarkedCoverages, Error> {
         if marks.len() > MOST_MARKS {
             return Err(FrameError::TooManyMarks { marks: marks.len(), most: MOST_MARKS }.into());
         }
@@ -272,7 +305,7 @@ impl Layouter {
     fn accumulate(
         &mut self,
         store: &TermStore,
-        (term, marks): (TermId, &[TermId]),
+        (term, marks): (TermId, &[&[TermId]]),
         frame: Frame,
     ) -> Result<u64, Error> {
         let picture = self.picture_size(store, term);

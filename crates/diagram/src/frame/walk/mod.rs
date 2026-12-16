@@ -207,7 +207,7 @@ impl Walker {
     pub(crate) fn draw(
         &mut self,
         store: &TermStore,
-        (term, marks): (TermId, &[TermId]),
+        (term, marks): (TermId, &[&[TermId]]),
         accumulator: &mut Accumulator<'_>,
         (visited, measured): (&mut u64, &mut u64),
     ) -> u64 {

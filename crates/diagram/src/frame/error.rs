@@ -63,9 +63,9 @@ pub enum FrameError {
         /// The frame it was to be drawn into.
         frame: Frame,
     },
-    /// More subterms were marked than a frame keeps counts for.
+    /// More marks were asked for than a frame keeps counts for.
     TooManyMarks {
-        /// The subterms that were marked.
+        /// The marks that were asked for, each a set of subterms.
         marks: usize,
         /// The most a frame marks.
         most: usize,
@@ -119,7 +119,7 @@ impl fmt::Display for FrameError {
             ),
             Self::TooManyMarks { marks, most } => write!(
                 formatter,
-                "{marks} subterms were marked in a frame, and a frame marks at most {most}"
+                "{marks} marks were asked of a frame, and a frame keeps counts for at most {most}"
             ),
             Self::OutOfMemory { frame, bytes } => write!(
                 formatter,
