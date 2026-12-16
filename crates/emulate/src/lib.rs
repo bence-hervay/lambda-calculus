@@ -27,7 +27,7 @@
 //! | [`safetensors`] | tensors by name from a safetensors file, as views of its bytes       |
 //! | [`float`]      | the forward pass in `f32`, one position at a time                     |
 //! | [`integer`]    | the model defined in integers: what the terms compute                 |
-//! | [`run`]        | a pass as the library's components applied by a policy, journaled to rebuild and reduce any application again |
+//! | [`run`]        | a pass as the library's components applied by a policy, journaled to rebuild and reduce any application again, and saved with its journal for later processes |
 //! | [`sampling`]   | choosing the next token, greedily or at a temperature                 |
 //! | [`validation`] | files of logits from a reference implementation, and comparing them   |
 //! | [`Error`]      | the union of the errors of all stages                                 |
