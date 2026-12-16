@@ -209,6 +209,16 @@ impl Accumulator {
     }
 }
 
+/// A box of whole pixels: its top left pixel and the one past its bottom
+/// right, each as a column and a row.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct PixelBox {
+    /// The column and row of its top left pixel.
+    pub near: (i64, i64),
+    /// The column and row just past its bottom right pixel.
+    pub far: (i64, i64),
+}
+
 /// A frame being composed, in the values of its colours.
 #[derive(Clone, Debug)]
 pub struct Canvas {
@@ -276,33 +286,38 @@ impl Canvas {
         }
     }
 
-    /// Lays `background` under `layer`, whose top left pixel is at
-    /// `(left, top)`, before the layer is laid on the canvas with
-    /// [`compose`](Self::compose), `opacity` of it and `strength` of its
-    /// lines within that: each pixel of its rectangle takes as much of the
-    /// background as leaves what was there `1 − opacity` of the pixel once
-    /// the layer is laid, so that a layer fading in on its background mixes
-    /// with what it covers in proportion, the lines and the background
-    /// between them alike.
+    /// Lays `background` under the pixels of `layer` within `ground`, of
+    /// the layer's own pixels, its top left pixel at `(left, top)`, before
+    /// the layer is laid on the canvas with [`compose`](Self::compose),
+    /// `opacity` of it and `strength` of its lines within that: each of
+    /// those pixels takes as much of the background as leaves what was
+    /// there `1 − opacity` of the pixel once the layer is laid, so that a
+    /// layer fading in on its background mixes with what it covers in
+    /// proportion, the lines and the background between them alike. The
+    /// rest of the layer stands on nothing, and what it does not cover
+    /// shows through.
     pub fn underlay(
         &mut self,
         layer: &Accumulator,
-        (left, top): (i64, i64),
+        ((left, top), ground): ((i64, i64), PixelBox),
         background: Rgb,
         (opacity, strength): (f32, f32),
     ) {
+        let PixelBox { near, far } = ground;
         let opacity = opacity.clamp(0.0, 1.0);
         if opacity <= 0.0 {
             return;
         }
         let width = i64::from(self.size.width);
         let height = i64::from(self.size.height);
-        for row in 0..i64::from(layer.height) {
+        let rows = near.1.max(0)..far.1.min(i64::from(layer.height));
+        let columns = near.0.max(0)..far.0.min(i64::from(layer.width));
+        for row in rows {
             let canvas_row = top + row;
             if canvas_row < 0 || canvas_row >= height {
                 continue;
             }
-            for column in 0..i64::from(layer.width) {
+            for column in columns.clone() {
                 let canvas_column = left + column;
                 if canvas_column < 0 || canvas_column >= width {
                     continue;
@@ -408,7 +423,8 @@ mod tests {
         for (opacity, strength) in [(0.0, 1.0), (0.3, 1.0), (0.5, 1.0), (1.0, 1.0), (0.5, 0.4)] {
             let mut canvas = Canvas::new(size);
             canvas.fill(grey);
-            canvas.underlay(&layer, (0, 0), Rgb::BLACK, (opacity, strength));
+            let whole = PixelBox { near: (0, 0), far: (4, 1) };
+            canvas.underlay(&layer, ((0, 0), whole), Rgb::BLACK, (opacity, strength));
             canvas.compose(&layer, (0, 0), opacity * strength);
             for (column, cover) in [(0, 1.0), (1, 1.0), (2, 0.5), (3, 0.0)] {
                 // The layer on its black background, laid `opacity` of the
@@ -419,6 +435,32 @@ mod tests {
                 assert!((shown - expected).abs() < 1e-5, "{column} at {opacity}: {shown}");
             }
         }
+    }
+
+    #[test]
+    fn a_layer_standing_on_part_of_its_background_lets_the_rest_show_through() {
+        let size = FrameSize { width: 6, height: 3 };
+        let grey = Rgb::grey(0.6);
+        // A layer two pixels in from the canvas's left, a pixel down, its
+        // second and third columns covered by its lines; its background
+        // is laid under its first three columns only, and asked for more
+        // rows than it has.
+        let mut layer = Accumulator::new(4, 2);
+        layer.add_rectangle((1.0, 0.0), (3.0, 2.0), Rgb::grey(0.2), 1.0);
+        let mut canvas = Canvas::new(size);
+        canvas.fill(grey);
+        let ground = PixelBox { near: (0, -1), far: (3, 5) };
+        canvas.underlay(&layer, ((2, 1), ground), Rgb::BLACK, (1.0, 1.0));
+        canvas.compose(&layer, (2, 1), 1.0);
+        let shown: Vec<Vec<f32>> = (0..3)
+            .map(|row| (0..6).map(|column| canvas.pixel(column, row).red).collect())
+            .collect();
+        // Black under its first column, its lines over the next two, and
+        // the grey through its last, as all around it.
+        for row in [1, 2] {
+            assert_eq!(shown[row], [0.6, 0.6, 0.0, 0.2, 0.2, 0.6], "{row}");
+        }
+        assert_eq!(shown[0], [0.6; 6]);
     }
 
     #[test]

@@ -10,10 +10,10 @@ use super::error::{StoryboardError, StoryboardErrorKind};
 use super::model::{
     Appearance, Average, Beat, BeatPosition, Beats, CameraKey, CameraTarget, Caption,
     CaptionPosition, Card, Contrast, CopyTint, Corner, Counter, Engine, Fade, FadeOut, Film, Fit,
-    Flight, Layer, LayerIndex, MarkRule, MarkSpec, Motion, Move, Newest, Outcome, Pace, PageCells,
-    Palette, Place, Replay, RunDrawing, RunIndex, RunRegion, RunSpec, RunView, RunWindow, Said,
-    Shot, ShotCounter, ShotIndex, SourceSpec, StandsFor, StepStyle, StepsSpec, Storyboard, Stretch,
-    Tempo, Tone, Turn,
+    Flight, Ground, Layer, LayerIndex, MarkRule, MarkSpec, Motion, Move, Newest, Outcome, Pace,
+    PageCells, Palette, Place, Replay, RunDrawing, RunIndex, RunRegion, RunSpec, RunView,
+    RunWindow, Said, Shot, ShotCounter, ShotIndex, SourceSpec, StandsFor, StepStyle, StepsSpec,
+    Storyboard, Stretch, Tempo, Tone, Turn,
 };
 use super::values::{
     Arguments, bare, colour, count, factor, frame_rate, frame_size, hue, name, named, percent,
@@ -309,6 +309,7 @@ struct LayerParts {
     fade: Fade,
     tint: Option<Rgb>,
     border: Option<Rgb>,
+    ground: Option<(Ground, Span)>,
     regions: Vec<(RunRegion, Rgb)>,
     tone: Option<(Tone, Span)>,
     whitens: Option<Seconds>,
@@ -393,6 +394,7 @@ fn read_layer(
         fade: Fade { length: Seconds::ZERO, easing: Easing::Smoother },
         tint: None,
         border: None,
+        ground: None,
         regions: Vec::new(),
         tone: None,
         whitens: None,
@@ -639,6 +641,13 @@ fn read_layer(
             "border" => {
                 parts.border =
                     Some(read_colour(arguments.word("a colour or a hue")?, &storyboard.palette)?);
+            }
+            "ground" => {
+                if parts.ground.is_some() {
+                    return Err(error(StoryboardErrorKind::Repeated("ground"), directive.span));
+                }
+                let ground = named::<Ground>(arguments.word("what the layer stands on")?)?;
+                parts.ground = Some((ground, directive.span));
             }
             "region" => {
                 let word = arguments.word("a region of a run")?;
@@ -1184,6 +1193,14 @@ fn read_layer(
             ));
         }
     }
+    if let (Some((Ground::Display, span)), false) = (parts.ground, page) {
+        return Err(error(
+            StoryboardErrorKind::Unexpected(
+                "ground display: a page stands on its display alone".into(),
+            ),
+            span,
+        ));
+    }
     if let (Some((_, span)), false) = (parts.turn, page) {
         return Err(error(
             StoryboardErrorKind::Unexpected("turn: a page's display turns".into()),
@@ -1303,6 +1320,7 @@ fn read_layer(
         beats: parts.beats,
         tint: parts.tint,
         border: parts.border,
+        ground: parts.ground.map_or(Ground::Frame, |(ground, _)| ground),
         regions: parts.regions,
         tone: parts.tone.map_or(Tone::LINEAR, |(tone, _)| tone),
         whitens: parts.whitens,

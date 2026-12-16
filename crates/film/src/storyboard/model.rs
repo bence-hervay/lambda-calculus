@@ -281,6 +281,8 @@ pub struct Layer {
     /// The colour of the thin frame around it, drawn whole, when it does
     /// not fill the screen; the film's plain colour, faint, if none.
     pub border: Option<Rgb>,
+    /// What it stands on, when it stands on the background.
+    pub ground: Ground,
     /// The colours of the regions of a run's term, each where the run's
     /// term draws it.
     pub regions: Vec<(RunRegion, Rgb)>,
@@ -939,6 +941,27 @@ named_option! {
         TopRight => "top-right",
         BottomLeft => "bottom-left",
         BottomRight => "bottom-right",
+    }
+}
+
+/// What a layer stands on when it stands on the background, as it does
+/// when it does not fill the screen or has a border of its own.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub enum Ground {
+    /// Its whole frame, its border around it.
+    #[default]
+    Frame,
+    /// A page's: only the box its display's whole diagram covers, until
+    /// the layer first moves, so that what lies behind it shows around the
+    /// display; over that move the box grows to the whole frame, and the
+    /// border around it fades in.
+    Display,
+}
+
+named_option! {
+    Ground: "ground" {
+        Frame => "frame",
+        Display => "display",
     }
 }
 

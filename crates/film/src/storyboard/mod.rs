@@ -55,6 +55,7 @@
 //! | `style`   | `move [hold PART] [tint mix\|keep] [EASING] [outline changing [HUE\|#rrggbb]]`, one morph from each diagram to the next, its parts lit in the first half of the hold and back at rest in the second, the hold a part of every step however long, a quarter unless given; the copies of the argument land in a mix of its colour and the variable's, or keep its colour; smootherstep by default; `outline changing` frames every line that does more than move as it is, green unless given, with its middle drawn along it where its length changes · `fade`: how a step slow enough to watch is shown; `move` is the default |
 //! | `mark`    | `NAME redex\|binder\|link\|argument\|contractum\|current\|term "TEXT" [hue HUE]`; the hue is the palette's of that name unless given; `binder` and `link` colour a step's binder and its link apart from its occurrences, `current` the arguments of the application a run is reducing |
 //! | `border`  | `HUE` or `#rrggbb`: the colour of the thin frame around a layer that does not fill the screen |
+//! | `ground`  | `frame` · `display`: what a layer stands on when it stands on the background, as it does when it does not fill the screen or has a border: its whole frame, the default; or, for a page's, only the box its display's whole diagram covers until the layer first moves, so that what lies behind shows around the display, the box growing to the whole frame over that move and the border around it fading in |
 //! | `camera`  | `at TIME fit whole\|mark NAME\|regions [NAME,NAME…]\|display [area LEFT,TOP,RIGHT,BOTTOM] [keep\|squeeze [FACTOR]\|actual\|top PART] [margin PART] [EASING] [over TIME]`, the film's easing unless given; `top PART`, that part of the target's height from its top filling the layer's height, its left the margin in; `area`, of the target only the box at those pixels of the picture from its top left, which may reach past it; a key that starts before the one before has arrived glides on from where that one is, without stopping; `display`, in a run's term, the grid of the page's display, where a page layer's whole lies when fitted the same; `actual`, a pixel of the picture a pixel of the layer, along each axis the target's middle on the layer's where it fits within the margin and otherwise its left or top edge the margin in; a card's term is drawn on every frame in the middle of its room, as large as fits at one scale across and down, but stretched across to an eighth of the room's width and down to a quarter of its height where it would fill less, so of its fit only the margin counts |
 //! | `follow`  | `TIME`: how quickly the camera follows a target that moves; a card's camera does not follow, but fits its term on every frame |
 //! | `settle`  | `TIME`, on a run's term: how long its camera takes to settle when the term's size changes at once by more than [`FOLLOWED_AT_ONCE`](crate::camera::FOLLOWED_AT_ONCE) times, which it follows at once, on each axis the largest of the sizes of the frames within that time beyond that factor, each blended towards the frame's own as it is further, so that it shrinks over that time after the term does and grows over it before; none by default, fitting each frame's term as it is |
@@ -91,10 +92,10 @@ pub use self::error::{StoryboardError, StoryboardErrorKind};
 pub use self::model::{
     Appearance, Average, Beat, BeatPosition, Beats, CameraKey, CameraTarget, Caption,
     CaptionPosition, Card, Contrast, CopyTint, Corner, Counter, Engine, Fade, FadeOut, Film, Fit,
-    Flight, FrameSize, Layer, LayerIndex, MarkRule, MarkSpec, Motion, Move, Newest, Outcome, Pace,
-    PageCells, Palette, Place, Replay, RunDrawing, RunIndex, RunRegion, RunSpec, RunView,
-    RunWindow, Said, Shot, ShotCounter, ShotIndex, SourceSpec, StandsFor, StepStyle, StepsSpec,
-    Storyboard, Stretch, Tempo, Tone, Turn,
+    Flight, FrameSize, Ground, Layer, LayerIndex, MarkRule, MarkSpec, Motion, Move, Newest,
+    Outcome, Pace, PageCells, Palette, Place, Replay, RunDrawing, RunIndex, RunRegion, RunSpec,
+    RunView, RunWindow, Said, Shot, ShotCounter, ShotIndex, SourceSpec, StandsFor, StepStyle,
+    StepsSpec, Storyboard, Stretch, Tempo, Tone, Turn,
 };
 pub use self::preview::{PreviewError, PreviewOptions};
 pub use self::read::read;

@@ -707,6 +707,35 @@ fn a_page_s_display_is_stretched_and_turned_where_a_camera_on_the_run_s_term_fin
 }
 
 #[test]
+fn a_page_stands_on_its_display_alone_if_it_says_so_and_on_its_frame_otherwise() {
+    let run = "run stories\n    model m.bin\n    tokenizer t.bin\n";
+    let shot = "shot a 4s\n";
+    let page = "layer a/page\n    source page stories\n    border #ffffff\n";
+    let term = "layer a/term\n    source run stories\n";
+    let board = read(&format!(
+        "{FILM}{run}{shot}{page}    ground display\n{term}    place inset top-left 30%\n    \
+         ground frame\nlayer a/plain\n    source term \"x\"\n"
+    ))
+    .unwrap();
+    let grounds: Vec<Ground> = board.layers.iter().map(|layer| layer.ground).collect();
+    assert_eq!(grounds, [Ground::Display, Ground::Frame, Ground::Frame]);
+    assert_eq!(Ground::ALL.map(Ground::name), ["frame", "display"]);
+    // Malformed: twice, without what, with a word of no ground, with a
+    // word after it, or on its display what shows no display in blocks.
+    let with = |layer: &str, line: &str| failure(&format!("{FILM}{run}{shot}{layer}    {line}\n"));
+    assert_eq!(
+        with(page, "ground display\n    ground frame").0,
+        StoryboardErrorKind::Repeated("ground")
+    );
+    assert_eq!(with(page, "ground").0, StoryboardErrorKind::Missing("what the layer stands on"));
+    assert!(matches!(with(page, "ground blocks").0, StoryboardErrorKind::UnknownName(_)));
+    assert!(matches!(with(page, "ground display now").0, StoryboardErrorKind::Unexpected(_)));
+    let (kind, at) = with(term, "ground display");
+    assert!(matches!(kind, StoryboardErrorKind::Unexpected(_)));
+    assert_eq!(at, Location::new(8, 5));
+}
+
+#[test]
 fn a_display_in_blocks_rises_to_full_contrast_once_it_is_stretched() {
     let run = "run stories\n    model m.bin\n    tokenizer t.bin\n";
     let shot = "shot a 4s\n";

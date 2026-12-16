@@ -22,12 +22,12 @@ use crate::camera::{LARGEST_PIXEL, View, between, centred, fit, follow, glide, s
 use crate::colour::Rgb;
 use crate::motion::{Ink, Mapping, Part, StepColours, Timing, TreeLimit, outline, paint};
 use crate::picture::{Label, Picture, PictureBox};
-use crate::raster::{Accumulator, Canvas, ScreenRect, TextWriter};
+use crate::raster::{Accumulator, Canvas, PixelBox, ScreenRect, TextWriter};
 use crate::schedule::{Key, Moment, Schedule};
 use crate::source::{BlockPlace, Blocks, PageNumber, Reduction, Ribbon, RunTerm, SourceError};
 use crate::storyboard::{
-    CameraKey, CameraTarget, CaptionPosition, CopyTint, Corner, Layer, MarkRule, Motion, Newest,
-    Outcome, Place, RunRegion, ShotIndex, StepStyle, Storyboard,
+    CameraKey, CameraTarget, CaptionPosition, CopyTint, Corner, Ground, Layer, MarkRule, Motion,
+    Newest, Outcome, Place, RunRegion, ShotIndex, StepStyle, Storyboard,
 };
 use crate::time::{Easing, FrameRate, Seconds, progress};
 
@@ -266,6 +266,59 @@ fn block_edge(at: f64, (start, scale): (f64, f64), whole: bool) -> f64 {
     if whole { edge.round() } else { edge }
 }
 
+/// Whether the blocks of `blocks` are a pixel of the layer or larger in
+/// the picture that `mapping` maps, and so laid on whole pixels.
+fn whole_blocks(blocks: &Blocks, mapping: Mapping) -> bool {
+    f64::from(blocks.side) * mapping.across.min(mapping.down) >= 1.0
+}
+
+/// The box on the layer that the whole diagram of a display covers, its
+/// blocks laid by [`lay_blocks`] with the grid's top left at `origin` in
+/// the picture that `mapping` maps: its edges where its outermost blocks'
+/// lie.
+fn diagram_box(blocks: &Blocks, (mapping, origin): (Mapping, (f64, f64))) -> PictureBox {
+    let whole = whole_blocks(blocks, mapping);
+    let (left, top, right, bottom) = blocks.bounds;
+    let across = |at: f64| block_edge(origin.0 + at, (mapping.left, mapping.across), whole);
+    let down = |at: f64| block_edge(origin.1 + at, (mapping.top, mapping.down), whole);
+    PictureBox { left: across(left), top: down(top), right: across(right), bottom: down(bottom) }
+}
+
+/// The pixels of a layer `size` large that it stands on, when it stands
+/// on the background, `moved` of the way through its first move, from the
+/// first to the last, and how strong its border is around them: its whole
+/// frame, the border at full; or, on its display, those of the box the
+/// display's diagram covers, `display`, cut to the frame and growing to it
+/// as the layer moves, the border fading in with it.
+fn ground_pixels(
+    ground: Ground,
+    display: Option<PictureBox>,
+    (width, height): (u32, u32),
+    moved: f64,
+) -> (PixelBox, f64) {
+    let (width, height) = (f64::from(width), f64::from(height));
+    let frame = PictureBox { left: 0.0, top: 0.0, right: width, bottom: height };
+    let (ground, strength) = match (ground, display) {
+        (Ground::Frame, _) | (Ground::Display, None) => (frame, 1.0),
+        (Ground::Display, Some(display)) => {
+            let towards = |from: f64, to: f64, most: f64| {
+                let from = from.clamp(0.0, most);
+                from + (to - from) * moved
+            };
+            let grown = PictureBox {
+                left: towards(display.left, 0.0, width),
+                top: towards(display.top, 0.0, height),
+                right: towards(display.right, width, width),
+                bottom: towards(display.bottom, height, height),
+            };
+            (grown, moved)
+        }
+    };
+    let pixel = |at: f64| at.round() as i64;
+    let near = (pixel(ground.left), pixel(ground.top));
+    (PixelBox { near, far: (pixel(ground.right), pixel(ground.bottom)) }, strength)
+}
+
 /// Lays every block of a display's diagram over what `accumulator` holds,
 /// `cover` of it: the grid's top left at `origin` in the picture that
 /// `mapping` maps, each block cut to the diagram, `stretched` of the way
@@ -285,7 +338,7 @@ fn lay_blocks(
     }
     let (layer_width, layer_height) =
         (f64::from(accumulator.width()), f64::from(accumulator.height()));
-    let whole = f64::from(blocks.side) * mapping.across.min(mapping.down) >= 1.0;
+    let whole = whole_blocks(blocks, mapping);
     for (place, (left, top, right, bottom), level) in blocks.boxes() {
         let (left, right) = (
             block_edge(origin.0 + left, (mapping.left, mapping.across), whole),
@@ -1203,6 +1256,8 @@ impl LayerState {
             }
             _ => Some(drawing),
         };
+        // Where a page's display's diagram lies on the layer.
+        let mut diagram = None;
         match drawing {
             None => {}
             Some(Drawing::Moving) => {
@@ -1276,6 +1331,7 @@ impl LayerState {
                 };
                 let levels = (stretched, contrasted, 1.0);
                 lay_blocks(blocks, (mapping, (0.0, 0.0)), levels, hue, accumulator);
+                diagram = Some(diagram_box(blocks, (mapping, (0.0, 0.0))));
             }
             Some(Drawing::Pictures { current, next }) => {
                 let colour = |label: Label| match label.mark_number() {
@@ -1359,25 +1415,33 @@ impl LayerState {
         accumulator.tint(coded.0, coded.1);
         let corner = (rectangle.left.round() as i64, rectangle.top.round() as i64);
         // A layer that does not fill the screen, or is given a border of
-        // its own, stands on the background, in its frame.
+        // its own, stands on the background, in its frame or, until it
+        // moves, under its display alone.
         if layer.place != Place::Full || layer.border.is_some() {
-            let far = (corner.0 + i64::from(width), corner.1 + i64::from(height));
-            canvas.underlay(accumulator, corner, film.background, (opacity, shown * inside));
+            let moved = layer
+                .moves
+                .first()
+                .map_or(0.0, |first| progress(real, first.at, first.over, film.tempo.easing));
+            let (ground, bordered) = ground_pixels(layer.ground, diagram, (width, height), moved);
+            let strength = shown * inside;
+            canvas.underlay(accumulator, (corner, ground), film.background, (opacity, strength));
             // A thin frame around it, its four sides apart so that what is
             // behind shows through a layer that is fading in.
+            let near = (corner.0 + ground.near.0, corner.1 + ground.near.1);
+            let far = (corner.0 + ground.far.0, corner.1 + ground.far.1);
             let border = 2;
-            let (left, top) = (corner.0 - border, corner.1 - border);
+            let (left, top) = (near.0 - border, near.1 - border);
             let (right, bottom) = (far.0 + border, far.1 + border);
             for (from, to) in [
-                ((left, top), (right, corner.1)),
+                ((left, top), (right, near.1)),
                 ((left, far.1), (right, bottom)),
-                ((left, corner.1), (corner.0, far.1)),
-                ((far.0, corner.1), (right, far.1)),
+                ((left, near.1), (near.0, far.1)),
+                ((far.0, near.1), (right, far.1)),
             ] {
                 let (frame, strength) =
                     layer.border.map_or((film.plain, 0.6), |border| (border, 1.0));
                 let frame = frame.blended(coded.0, coded.1);
-                canvas.blend_rectangle(from, to, frame, strength * opacity);
+                canvas.blend_rectangle(from, to, frame, strength * bordered as f32 * opacity);
             }
         }
         // A card's term is drawn over its texts, but for the result, which
@@ -2083,6 +2147,75 @@ mod tests {
                     assert!((edge - exact).abs() <= 0.5, "{view:?}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_page_on_its_display_stands_on_it_alone_until_it_moves_and_then_on_its_frame() {
+        let size = (200, 100);
+        // The display's diagram reaches past the layer's left and below
+        // it, and lies on pixels already, or does not.
+        let display = Some(area(-40.0, 20.0, 150.0, 130.0));
+        let pixels = |ground, display, moved| ground_pixels(ground, display, size, moved);
+        let frame = PixelBox { near: (0, 0), far: (200, 100) };
+        let within = |near, far| PixelBox { near, far };
+        // In its frame, the border at full, whatever it shows and however
+        // far it has moved; and so on its display when it shows none.
+        for moved in [0.0, 0.5, 1.0] {
+            assert_eq!(pixels(Ground::Frame, display, moved), (frame, 1.0));
+            assert_eq!(pixels(Ground::Display, None, moved), (frame, 1.0));
+        }
+        // On its display: the box cut to the frame and no border before
+        // the move, growing to the frame over it, the border with it, on
+        // whole pixels.
+        assert_eq!(pixels(Ground::Display, display, 0.0), (within((0, 20), (150, 100)), 0.0));
+        assert_eq!(pixels(Ground::Display, display, 0.5), (within((0, 10), (175, 100)), 0.5));
+        assert_eq!(pixels(Ground::Display, display, 1.0), (frame, 1.0));
+        let between = Some(area(10.4, 10.6, 120.2, 60.5));
+        assert_eq!(pixels(Ground::Display, between, 0.0), (within((10, 11), (120, 61)), 0.0));
+    }
+
+    #[test]
+    fn a_display_s_diagram_box_is_where_its_outermost_blocks_lie() {
+        use crate::source::BlockLevel;
+        use lambda_library::components::display::grid::Shape;
+        // A grid of three blocks by two, ten pixels a side, under a row of
+        // blocks cut to the two pixels of its binder's line and over one
+        // cut to seven, and a column right of it cut to five.
+        let level = BlockLevel { lit: 50, area: 100, off: 40, on: 60 };
+        let blocks = Blocks {
+            shape: Shape { columns: 3, rows: 2 },
+            side: 10,
+            levels: vec![level; 6],
+            whole: Shape { columns: 4, rows: 4 },
+            above: 1,
+            diagram: vec![level; 16],
+            bounds: (0.0, -2.0, 35.0, 27.0),
+        };
+        for (mapping, origin) in [
+            (Mapping { left: -3.3, top: -6.0, across: 1.7, down: 1.7 }, (0.0, 0.0)),
+            (Mapping { left: 2.0, top: 1.0, across: 0.75, down: 0.75 }, (4.5, 3.25)),
+        ] {
+            let mut accumulator = Accumulator::new(100, 80);
+            let levels = (1.0, 0.0, 1.0);
+            lay_blocks(&blocks, (mapping, origin), levels, |_| Rgb::WHITE, &mut accumulator);
+            let covered: Vec<(u32, u32)> = (0..80)
+                .flat_map(|row| (0..100).map(move |column| (column, row)))
+                .filter(|&(column, row)| accumulator.pixel(column, row).1 > 0.0)
+                .collect();
+            let least = |pick: fn(&(u32, u32)) -> u32| covered.iter().map(pick).min().unwrap();
+            let most = |pick: fn(&(u32, u32)) -> u32| covered.iter().map(pick).max().unwrap();
+            let laid = PictureBox {
+                left: f64::from(least(|pixel| pixel.0)),
+                top: f64::from(least(|pixel| pixel.1)),
+                right: f64::from(most(|pixel| pixel.0) + 1),
+                bottom: f64::from(most(|pixel| pixel.1) + 1),
+            };
+            assert_eq!(diagram_box(&blocks, (mapping, origin)), laid, "{mapping:?}");
+            // Every pixel within it covered whole.
+            assert!(covered.iter().all(|&(column, row)| accumulator.pixel(column, row).1 >= 1.0));
+            let inside = (laid.right - laid.left) * (laid.bottom - laid.top);
+            assert_eq!(covered.len() as f64, inside);
         }
     }
 
