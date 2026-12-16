@@ -13,8 +13,8 @@
 //! move together onto the base that joins them, the applications and the
 //! lines down to them, white, which fades in where it stays; the words and
 //! the term turn white; the term is reduced, the bits of binary lambda
-//! calculus of the term it has reached in the card's top right corner and
-//! its count of beta-steps below them; it turns to the colour of the result;
+//! calculus of the term it has reached in the card's top right corner
+//! below its count of beta-steps; it turns to the colour of the result;
 //! and the result's words appear over it, in that colour, moving and
 //! shrinking to the end of the caption, after an `=`, as they fade in.
 
@@ -42,9 +42,9 @@ pub(super) struct Counts {
 }
 
 impl Counts {
-    /// The counts as written, from the top: the bits, and the steps.
+    /// The counts as written, from the top: the steps, and the bits.
     fn written(self) -> [Count; 2] {
-        [Count::bits(self.bits), Count::steps(self.steps)]
+        [Count::steps(self.steps), Count::bits(self.bits)]
     }
 
     /// How many characters the wider of them is.
@@ -189,7 +189,7 @@ const CAPTION_ROWS: f64 = 15.0;
 /// How many of its lines high a card is, at the least, for the title.
 const TITLE_ROWS: f64 = 11.0;
 
-/// How far the count of bits stands above the count of steps, in lines of
+/// How far the count of steps stands above the count of bits, in lines of
 /// their height.
 const COUNT_LEADING: f64 = 0.5;
 
@@ -617,8 +617,8 @@ pub(super) fn write_texts(card: &Card, local: Seconds, lettering: Lettering, wri
     }
     if let Some(now) = counts {
         // The counts stand in the card's top right corner once everything
-        // has turned white, their right ends still as they grow: the bits
-        // of the term the steps reach, and the steps below them, each its
+        // has turned white, their right ends still as they grow: the steps,
+        // and below them the bits of the term the steps reach, each its
         // number in white and its words in grey.
         let shown = fade(beats.whitens) * inside * lines.counting as f32;
         for (line, count) in now.written().iter().enumerate().filter(|_| lines.counts.is_some()) {
@@ -1296,18 +1296,19 @@ mod tests {
                     let counts_left = room - across as f64 * unit;
                     assert!(longest + unit <= counts_left + 1e-6, "{named}");
                     assert!(shrunk == 1.0 || longest + unit >= counts_left - 0.1 * unit, "{named}");
-                    // The bits, then the steps, half a line below them, their
-                    // right ends and the top of the bits as far from the
-                    // card's edges as the title from the top.
-                    let [bits, counted] = Counts { steps: 4_926, bits: 3_700_000 }.written();
-                    let (bits_left, bits_top) = layout.count_at(&bits, 0);
-                    let (left, top) = layout.count_at(&counted, 1);
+                    // The steps, then the bits, half a line below them,
+                    // their right ends and the top of the steps as far from
+                    // the card's edges as the title from the top.
+                    let [counted, bits] = Counts { steps: 4_926, bits: 3_700_000 }.written();
+                    assert_eq!(counted, Count::steps(4_926), "{named}");
+                    let (left, top) = layout.count_at(&counted, 0);
+                    let (bits_left, bits_top) = layout.count_at(&bits, 1);
                     let right = |left: f64, count: &Count| left + count.length() as f64 * unit;
                     assert!((right(left, &counted) - room).abs() < 1e-9, "{named}");
                     assert!((right(bits_left, &bits) - room).abs() < 1e-9, "{named}");
-                    assert!((bits_top - margin).abs() < 1e-9, "{named}");
-                    assert!((top - bits_top - 1.5 * unit).abs() < 1e-9, "{named}");
-                    let bottom = top + unit;
+                    assert!((top - margin).abs() < 1e-9, "{named}");
+                    assert!((bits_top - top - 1.5 * unit).abs() < 1e-9, "{named}");
+                    let bottom = bits_top + unit;
                     // The term's room below them, as far as below the
                     // title.
                     let gap = GLYPH * layout.title * TITLE_MARGIN;

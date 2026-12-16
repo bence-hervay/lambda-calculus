@@ -58,7 +58,7 @@ impl Count {
 
 /// The tops of the two lines of the film's counter, each `height` pixels
 /// high, in `corner` of a frame `frame_height` pixels high, `margin` from
-/// its edge: the count of bits above the count of steps, half a line
+/// its edge: the count of steps above the count of bits, half a line
 /// apart, the pair against the top edge in a top corner and against the
 /// bottom edge in a bottom one. The count of steps first, then the bits.
 pub(super) fn counter_tops(
@@ -69,10 +69,10 @@ pub(super) fn counter_tops(
 ) -> (i64, i64) {
     let apart = height + height / 2;
     let steps = match corner {
-        Corner::TopLeft | Corner::TopRight => margin + apart,
-        Corner::BottomLeft | Corner::BottomRight => frame_height - margin - height,
+        Corner::TopLeft | Corner::TopRight => margin,
+        Corner::BottomLeft | Corner::BottomRight => frame_height - margin - height - apart,
     };
-    (steps, steps - apart)
+    (steps, steps + apart)
 }
 
 /// The length in bits of the binary lambda calculus of terms of one store,
@@ -138,13 +138,13 @@ mod tests {
     }
 
     #[test]
-    fn the_count_of_bits_stands_above_the_count_of_steps_inside_the_frame() {
+    fn the_count_of_steps_stands_above_the_count_of_bits_inside_the_frame() {
         // On a frame 1080 high, lines 16 high, 36 from the edge: the steps
-        // first, then the bits, above them, in every corner.
-        assert_eq!(counter_tops(Corner::BottomRight, 1080, 16, 36), (1028, 1004));
-        assert_eq!(counter_tops(Corner::BottomLeft, 1080, 16, 36), (1028, 1004));
-        assert_eq!(counter_tops(Corner::TopLeft, 1080, 16, 36), (60, 36));
-        assert_eq!(counter_tops(Corner::TopRight, 1080, 16, 36), (60, 36));
+        // first, then the bits, below them, in every corner.
+        assert_eq!(counter_tops(Corner::BottomRight, 1080, 16, 36), (1004, 1028));
+        assert_eq!(counter_tops(Corner::BottomLeft, 1080, 16, 36), (1004, 1028));
+        assert_eq!(counter_tops(Corner::TopLeft, 1080, 16, 36), (36, 60));
+        assert_eq!(counter_tops(Corner::TopRight, 1080, 16, 36), (36, 60));
     }
 
     #[test]

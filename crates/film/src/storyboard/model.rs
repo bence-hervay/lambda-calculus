@@ -85,7 +85,7 @@ pub struct Film {
 }
 
 /// Where a film writes the count of every beta-step shown so far, and
-/// above it the bits of the run's term shown, and how large.
+/// below it the bits of the run's term shown, and how large.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Counter {
     /// The corner of the frame it stands in.

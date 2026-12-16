@@ -5,10 +5,10 @@
 -- own and over the words; the words gathered into the caption as the terms
 -- move together, each term's root stretching down to the link of the
 -- application that joins it, the links white and fading in where they
--- stay; all of it turned white; the reduction, the bits in BLC of the term
--- it has reached in the card's top right corner and its count of
--- beta-reductions below them, each number in white and its words in grey,
--- as far from the card's top and right edges as the title from the top, as
+-- stay; all of it turned white; the reduction, its count of beta-reductions
+-- in the card's top right corner and below it the bits in BLC of the term
+-- it has reached, each number in white and its words in grey, as far from
+-- the card's top and right edges as the title from the top, as
 -- large as the caption, the title clear of them and the term's room below
 -- them; the result turned green, and its words moving and shrinking from
 -- over it to the end of the caption as they fade in, the example sliding
@@ -50,7 +50,7 @@
 -- counts fade out as it moves into the grid, where only its title is
 -- written, as large as the longest title fits a cell. Once the run is
 -- shown, the film's counter fades in at the top right: the run's count of
--- beta-reductions, and above it the bits in BLC of its term as it is
+-- beta-reductions, and below it the bits in BLC of its term as it is
 -- shown.
 film 1920x1080 60fps
     background #000000
