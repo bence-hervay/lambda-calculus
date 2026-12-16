@@ -1090,7 +1090,7 @@ fn a_close_up_holds_three_quarters_of_a_second_and_a_card_reduces_in_one_smooths
         assert!((part - 1.0 / 6.0).abs() < 1e-4, "{}", layer.name);
         cards += 1;
     }
-    assert_eq!(cards, 9);
+    assert_eq!(cards, 8);
 }
 
 #[test]

@@ -1178,7 +1178,7 @@ mod tests {
     #[test]
     fn the_counts_stand_in_the_card_s_corner_as_large_as_their_room_clear_of_caption_and_term() {
         // The film's cards, large and in the grid: a cell of one row of
-        // two, and of the grid of five by four, on a frame 1920 × 1080.
+        // two, and of the grid of four by four, on a frame 1920 × 1080.
         let storyboard = stories();
         let mut cards = 0;
         for card in storyboard.layers.iter().filter_map(|layer| layer.card.as_ref()) {
@@ -1186,7 +1186,7 @@ mod tests {
                 continue;
             }
             cards += 1;
-            for size in [(1848.0, 474.0), (350.0, 225.0)] {
+            for size in [(1848.0, 452.0), (444.0, 214.0)] {
                 // The most steps of any card, softmax's, with the most bits
                 // of any, matrix's, and more of both.
                 for (steps, bits) in [(4_926, 3_700_000), (99_999, 99_999_999)] {
@@ -1252,7 +1252,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(cards, 9);
+        assert_eq!(cards, 8);
     }
 
     #[test]
@@ -1270,7 +1270,7 @@ mod tests {
                 result: card.result.clone(),
                 ..Card::default()
             };
-            for size in [(1848.0, 474.0), (350.0, 225.0)] {
+            for size in [(1848.0, 452.0), (444.0, 214.0)] {
                 for most in [None, Some(Counts { steps: 4_926, bits: 3_700_000 })] {
                     let laid = |card: &Card| format!("{:?}", Layout::new(card, size, most));
                     assert_eq!(laid(card), laid(&words), "{:?} at {size:?}", card.title);
@@ -1278,7 +1278,7 @@ mod tests {
             }
             cards += 1;
         }
-        assert_eq!(cards, 9);
+        assert_eq!(cards, 8);
     }
 
     #[test]
@@ -1310,7 +1310,7 @@ mod tests {
             }
             cards += 1;
         }
-        assert_eq!(cards, 9);
+        assert_eq!(cards, 8);
     }
 
     /// The pixels `inks` cover, each a unit square by its top left.
@@ -1461,7 +1461,7 @@ mod tests {
             assert!(links.len() >= said.count(), "{name}");
             cards += 1;
         }
-        assert_eq!(cards, 9);
+        assert_eq!(cards, 8);
     }
 
     #[test]
@@ -1473,7 +1473,7 @@ mod tests {
                 continue;
             }
             cards += 1;
-            for size in [(1848.0, 474.0), (350.0, 225.0)] {
+            for size in [(1848.0, 452.0), (444.0, 214.0)] {
                 let most = Counts { steps: 4_926, bits: 3_700_000 };
                 let layout = Layout::new(card, size, Some(most));
                 let margin = layout.title_top();
@@ -1495,7 +1495,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(cards, 9);
+        assert_eq!(cards, 8);
     }
 
     #[test]

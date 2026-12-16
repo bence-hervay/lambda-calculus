@@ -2086,7 +2086,7 @@ fn bare(before: &Tree, provenance: &Provenance) -> bool {
 /// card, the steps, and an FNV-1a digest of every ink of every frame, and
 /// of the light and cover of every pixel of every frame of a picture of a
 /// few thousand pixels, painted one picture pixel to one pixel.
-const PAINTED_AS_BEFORE: [(&str, usize, u64); 9] = [
+const PAINTED_AS_BEFORE: [(&str, usize, u64); 8] = [
     ("cards/not", 3, 0xd800_5b9b_4f24_d2f1),
     ("cards/church-add", 3, 0x893c_f843_621e_6040),
     ("cards/binary-add", 41, 0x7b48_6072_0e7a_143b),
@@ -2094,7 +2094,6 @@ const PAINTED_AS_BEFORE: [(&str, usize, u64); 9] = [
     ("cards/matrix", 2, 0xb05d_51b8_b5c4_1d8d),
     ("cards/softmax", 0, 0xcbf2_9ce4_8422_2325),
     ("cards/cache", 156, 0xaa6e_b9a1_4aba_b00c),
-    ("cards/argmax", 182, 0x4d5d_c7f3_9a55_6710),
     ("cards/display", 279, 0x6df6_6c0f_efb4_f96a),
 ];
 
