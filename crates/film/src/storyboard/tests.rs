@@ -1242,6 +1242,7 @@ fn every_easing_a_storyboard_does_not_name_is_its_film_s() {
                 StepsSpec::Each(_) | StepsSpec::PerFrame(_) | StepsSpec::Hold => {}
             }
             easings.extend(layer.fly.map(|flight| flight.easing));
+            easings.extend(layer.average.map(|average| average.easing));
             easings.extend(layer.stretch.map(|stretch| stretch.easing));
             easings.extend(layer.turn.map(|turn| turn.easing));
         }
