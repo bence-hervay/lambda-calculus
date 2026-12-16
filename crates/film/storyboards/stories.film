@@ -14,46 +14,48 @@
 -- title clear of them and the term's room below them; the result turned
 -- green, and its words, fading in as they set off and then whole over
 -- everything on the card, moving and shrinking from over it to the end of
--- the caption, the example sliding over so that the whole
--- caption ends in the middle, a display's picture as square tiles edge to
--- edge, its lit pixels in the result's colour and the rest faint. A card's
--- term is drawn on every frame in the middle of its room, as large as fits
--- at one scale across and down, but stretched across to an eighth of the
--- room's width and down to a quarter of its height where it would fill
--- less; still from when its last step lands; and over every text but the
--- result in flight. In a step, the link fades as it goes with the copy
--- that lands on the leftmost occurrence, on that copy's foot and on the
--- line the function hangs from; an argument no copy is made of slides
--- right by its width as it fades, the link with it. Every reduction is one
--- smootherstep from its white start to its white end, slow at either end
--- and quickest in the middle, a few seconds longer for thousands of steps
--- than for a few; every step in it holds a sixth of its time around one
--- smootherstep morph. Every other motion is a smootherstep. Each card then
--- sits small in the grid below and replays all of it over and over, fading
--- out and in again, while the next is introduced. The term of the whole
--- run comes up behind them, seen close at one scale across and down, and
--- the camera goes out from there to the whole term filling the screen as
--- the cards fly onto the regions where their kind of work is done, each as
--- it comes into view; once the last has landed its colours turn white. The
--- run goes to its first token on one smootherstep, every application bound
--- one after another and reduced by the machine; the token is written into
--- the page's display in the term, and the camera goes in towards the
--- display's bottom left corner, where its lines show it is a diagram, and
--- on without stopping to its first line of text, its grid of lines at
--- about their actual size. The lines give way slowly to their average over
--- blocks of a cycle's side, the display's whole diagram, then the blocks
--- slowly take on the display's contrast, an unlit pixel at three eighths
--- and a lit one at five eighths, so that its text shows, the display moves
--- to its inset, rising to black and white as it goes, and the rest of the
--- text goes quickly onto it, held for reading before the page first
--- scrolls; from "One day" on, the whole frame fades to black. The display
--- card's term, once it has become its display, goes the same way, the part
--- below its pixels included, before its picture is taken out as square
--- tiles. While the cards are shown each counts its own reduction, the
--- large card in its corner, and the film shows no counter of its own; a
--- card's counts fade out as it moves into the grid, where only its title
--- is written, as large as the longest title fits a cell. Once the run is
--- shown, the film's counter fades in at the top right: the run's count of
+-- the caption, the example sliding over so that the whole caption ends in
+-- the middle, a display's picture as square tiles edge to edge, its lit
+-- pixels in the result's colour and the rest faint. A card's term is drawn
+-- on every frame in the middle of its room, as large as fits at one scale
+-- across and down, but stretched across to an eighth of the room's width
+-- and down to a quarter of its height where it would fill less; still from
+-- when its last step lands; and over every text but the result in flight.
+-- In a step, the link fades as it goes with the copy that lands on the
+-- leftmost occurrence, on that copy's foot and on the line the function
+-- hangs from; an argument no copy is made of slides right by its width as
+-- it fades, the link with it. Every reduction is one smootherstep from its
+-- white start to its white end, slow at either end and quickest in the
+-- middle, a few seconds longer for thousands of steps than for a few;
+-- every step in it holds a sixth of its time around one smootherstep
+-- morph. Every other motion is a smootherstep. Each card then sits small
+-- in the grid below and replays all of it over and over, fading out and in
+-- again, while the next is introduced. The term of the whole run comes up
+-- behind them, seen close at one scale across and down, and the camera
+-- goes out from there to the whole term filling the screen as the cards
+-- fly onto the regions where their kind of work is done, each as it comes
+-- into view; once the last has landed its colours turn white. The run goes
+-- to its first token on one smootherstep, every application bound one
+-- after another and reduced by the machine; the token is written into the
+-- page's display in the term, and the camera goes in towards the display's
+-- bottom left corner, where its lines show it is a diagram, out from there
+-- until the display's top is in view too, and in again without stopping to
+-- its first line of text, its grid of lines at about their actual size.
+-- The lines give way slowly to their average over blocks of a cycle's
+-- side, the display's whole diagram, then the blocks slowly take on the
+-- display's contrast, an unlit pixel at three eighths and a lit one at
+-- five eighths, so that its text shows, the display moves to its inset,
+-- rising to black and white as it goes, and the rest of the text goes
+-- quickly onto it, held for reading before the page first scrolls; from
+-- "One day" on, the whole frame fades to black. The display card's term,
+-- once it has become its display, goes the same way, but only its pixels
+-- and the band beneath them, the line above them and the strip to their
+-- right going black, before its picture is taken out as square tiles.
+-- While the cards are shown each counts its own reduction, the large card
+-- in its corner, and the film shows no counter of its own; a card's counts
+-- fade out as it moves into the grid, where only its title is written, as
+-- large as the longest title fits a cell. Once the run is shown, the
+-- film's counter fades in at the top right: the run's count of
 -- beta-reductions, and below it the bits in BLC of its term as it is
 -- shown, on black laid half over what is beneath them.
 film 1920x1080 60fps
@@ -299,73 +301,75 @@ layer cards/softmax
     fly     at 210.65s over 1.6s to cards/whole attention
 
 
-shot whole 46.8s
-    fade out at 43.51s
+shot whole 43.9s
+    fade out at 40.61s
 
 -- Beats are times of the shot; a layer that appears later starts at the
 -- beat of its appearance. The run's term fills the screen on every frame,
 -- stretched across and down, white on black, so that its shape stays
--- steady as its height rises and falls many times a second; where its
--- size changes at once by more than sixteen times, the camera follows
--- sixteen times of it at once and settles on the rest over 0.9 s, after
--- it shrinks and before it grows, never cutting it. It runs to its first
--- token
--- on one smootherstep, slow at the start and as the token is written, and
--- holds there while the camera goes in, at one scale across and down,
--- towards the bottom left corner of the grid of the page's display in the
--- term, a little over three pixels of the screen a pixel of the term,
--- the staircases below its first columns of pixels, the band and the
--- black beneath them and the last column of the term to its left, where
--- its lines show it is a diagram, and on from there without stopping to
--- the first line of its
--- text, until that fills the screen's height from the grid's left edge, a
--- pixel of the display 110 pixels of the screen. The page's layer lies on
--- that grid, pixel for pixel: it shows the display's whole diagram, its
--- grid and what is around it, averaged over blocks of a cycle's side,
--- here a pixel's, counted on the term's graph; each step from there is a
--- smootherstep. The lines give way slowly to the blocks, each as bright as
--- the share of it they light, nearly the same for every pixel, and the
--- term around them fades; the blocks slowly take on the display's fixed
--- calibration, an unlit pixel's block at three eighths and a lit one's at
--- five eighths, so that the text shows; and straight on it moves to its
--- inset at the bottom left, four pixels of the screen a pixel of the
--- display, rising as it goes to full contrast, an unlit pixel black and a
--- lit one white, as the camera on the run goes back to the whole term. The
--- run then writes the rest of its text, each token in green fading to
--- white, and holds once its first two lines are full, before the page
--- scrolls, so that they can be read; and from the token that starts "One
--- day" the whole frame fades to black, the run writing on to "Timmy's mom
--- saw" as it goes, black on the film's last frame as on its first.
+-- steady as its height rises and falls many times a second; where its size
+-- changes at once by more than sixteen times, the camera follows sixteen
+-- times of it at once and settles on the rest over 0.9 s, after it shrinks
+-- and before it grows, never cutting it. It runs to its first token on one
+-- smootherstep, slow at the start and as the token is written, and holds
+-- there while the camera goes in, at one scale across and down, towards
+-- the bottom left corner of the grid of the page's display in the term, a
+-- little over three pixels of the screen a pixel of the term, the
+-- staircases below its first columns of pixels, the band and the black
+-- beneath them and the last column of the term to its left, where its
+-- lines show it is a diagram; from there out, the bottom of the grid still
+-- in view and its left edge where it was, until the grid's top is in view
+-- too, the beginnings of both its lines of text; and in again without
+-- stopping to the first line, until that fills the screen's height from
+-- the grid's left edge, a pixel of the display 110 pixels of the screen.
+-- The page's layer lies on that grid, pixel for pixel: it shows the
+-- display's whole diagram, its grid and what is around it, averaged over
+-- blocks of a cycle's side, here a pixel's, counted on the term's graph;
+-- each step from there is a smootherstep. The lines give way slowly to the
+-- blocks, each as bright as the share of it they light, nearly the same
+-- for every pixel, and the term around them fades; the blocks slowly take
+-- on the display's fixed calibration, an unlit pixel's block at three
+-- eighths and a lit one's at five eighths, so that the text shows; and
+-- straight on it moves to its inset at the bottom left, four pixels of the
+-- screen a pixel of the display, rising as it goes to full contrast, an
+-- unlit pixel black and a lit one white, as the camera on the run goes
+-- back to the whole term. The run then writes the rest of its text, each
+-- token in green fading to white, and holds once its first two lines are
+-- full, before the page scrolls, so that they can be read; and from the
+-- token that starts "One day" the whole frame fades to black, the run
+-- writing on to "Timmy's mom saw" as it goes, black on the film's last
+-- frame as on its first.
 layer whole/run
     source  run stories
     beat    0s    at 0
-    beat    19.4s at end display_interleaved_append 2
-    beat    32.4s at end display_interleaved_append 2
-    beat    38.2s at end display_interleaved_append 18
-    beat    39.7s at end display_interleaved_append 18
-    beat    46.0s at all
+    beat    15.0s at end display_interleaved_append 2
+    beat    29.5s at end display_interleaved_append 2
+    beat    35.3s at end display_interleaved_append 18
+    beat    36.8s at end display_interleaved_append 18
+    beat    43.1s at all
     tint    #ffffff
     camera  at 0s fit whole squeeze margin 0%
-    camera  at 19.6s fit display area -90,1232,486,1556 keep margin 0% over 4s
-    camera  at 22.6s fit display top 50% margin 4.1667% over 3.8s
-    camera  at 31.2s fit whole squeeze margin 0% over 1.2s
+    camera  at 15.2s fit display area -90,1232,486,1556 keep margin 0% over 4s
+    camera  at 18.2s fit display area -90,-60,2783,1556 keep margin 0% over 3s
+    camera  at 20.2s fit display top 50% margin 4.1667% over 3.3s
+    camera  at 28.3s fit whole squeeze margin 0% over 1.2s
     follow  0s
     settle  0.9s
 
 layer whole/page
     source  page stories
     beat    0s    at 0
-    beat    19.4s at end display_interleaved_append 2
-    beat    32.4s at end display_interleaved_append 2
-    beat    38.2s at end display_interleaved_append 18
-    beat    39.7s at end display_interleaved_append 18
-    beat    46.0s at all
+    beat    15.0s at end display_interleaved_append 2
+    beat    29.5s at end display_interleaved_append 2
+    beat    35.3s at end display_interleaved_append 18
+    beat    36.8s at end display_interleaved_append 18
+    beat    43.1s at all
     tint    #ffffff
     border  #ffffff
     new     hue result fade 1.5s
     camera  at 0s fit whole top 50% margin 4.1667%
-    camera  at 31.2s fit whole keep margin 2.5326% over 1.2s
-    appear  at 26.8s fade 1.6s
-    stretch at 28.6s over 2.4s
-    contrast at 31.2s over 1.2s
-    move    at 31.2s over 1.2s to inset bottom-left 72% by 10%
+    camera  at 28.3s fit whole keep margin 2.5326% over 1.2s
+    appear  at 23.9s fade 1.6s
+    stretch at 25.7s over 2.4s
+    contrast at 28.3s over 1.2s
+    move    at 28.3s over 1.2s to inset bottom-left 72% by 10%
