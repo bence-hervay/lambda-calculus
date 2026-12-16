@@ -268,7 +268,9 @@ shot whole 34s
 
 -- Beats are times of the shot; a layer that appears later starts at the
 -- beat of its appearance. The run's term fills the screen on every frame,
--- stretched across and down, white on black. It runs to its first token
+-- stretched across and down, white on black; where its size changes at
+-- once, the camera settles on it over 0.9 s, after it shrinks and before
+-- it grows, never cutting it. It runs to its first token
 -- on one smootherstep, slow at the start and as the token is written, and
 -- holds there while the camera glides into the grid of the page's display
 -- in the term, until the first line of its text fills the screen's
@@ -295,6 +297,7 @@ layer whole/run
     camera  at 19.6s fit display top 50% margin 4.1667% over 1.6s
     camera  at 26.2s fit whole squeeze margin 0% over 1.2s
     follow  0s
+    settle  0.9s
 
 layer whole/page
     source  page stories

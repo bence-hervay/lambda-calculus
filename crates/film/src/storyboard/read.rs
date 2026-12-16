@@ -280,6 +280,7 @@ struct LayerParts {
     marks: Vec<MarkSpec>,
     cameras: Vec<CameraKey>,
     follow: Seconds,
+    settle: Option<(Seconds, Span)>,
     place: Place,
     appearance: Appearance,
     captions: Vec<Caption>,
@@ -359,6 +360,7 @@ fn read_layer(
         marks: Vec::new(),
         cameras: Vec::new(),
         follow: Seconds::new(0.3).expect("a time"),
+        settle: None,
         place: Place::Full,
         appearance: Appearance { enter: Seconds::ZERO, leave: None, fade: Seconds::ZERO },
         captions: Vec::new(),
@@ -705,6 +707,10 @@ fn read_layer(
                 });
             }
             "follow" => parts.follow = seconds(arguments.word("a time")?)?,
+            "settle" => {
+                let word = arguments.word("a time")?;
+                parts.settle = Some((seconds(word)?, word.span));
+            }
             "place" => parts.place = read_place(&mut arguments)?,
             "move" => {
                 if !arguments.keyword("at") {
@@ -1063,6 +1069,16 @@ fn read_layer(
             entry.head().span(),
         ));
     }
+    if let (Some((_, span)), false) =
+        (parts.settle, matches!(source, SourceSpec::Run { view: RunView::Term, .. }))
+    {
+        return Err(error(
+            StoryboardErrorKind::Unexpected(
+                "settle: a camera settles on a run's term, which can be read at any step".into(),
+            ),
+            span,
+        ));
+    }
     let page = matches!(source, SourceSpec::Run { view: RunView::Page, .. });
     if let (Some((_, span)), false) = (parts.stretch, page) {
         return Err(error(
@@ -1196,6 +1212,7 @@ fn read_layer(
         marks: parts.marks,
         cameras: parts.cameras,
         follow: parts.follow,
+        settle: parts.settle.map_or(Seconds::ZERO, |(settle, _)| settle),
         place: parts.place,
         appearance: parts.appearance,
         captions: parts.captions,

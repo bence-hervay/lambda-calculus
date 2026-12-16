@@ -1,5 +1,7 @@
 //! One layer at one frame: its reduction, its camera, its picture.
 
+use std::collections::HashMap;
+
 use lambda_diagram::{Layouter, LocateOptions};
 use lambda_library::Encoding;
 use lambda_library::components::display::grid::Display;
@@ -15,13 +17,13 @@ use super::framed::{Colouring, draw_framed};
 use super::moving::{Motions, Unmoving};
 use super::unfolding::unfold;
 use super::{FilmError, PICTURE_LIMIT, presence};
-use crate::camera::{LARGEST_PIXEL, View, between, centred, fit, follow, glide};
+use crate::camera::{LARGEST_PIXEL, View, between, centred, fit, follow, glide, settled};
 use crate::colour::Rgb;
 use crate::motion::{Ink, Mapping, Part, StepColours, Timing, TreeLimit, outline, paint};
 use crate::picture::{Label, Picture, PictureBox};
 use crate::raster::{Accumulator, Canvas, ScreenRect, TextWriter};
 use crate::schedule::{Key, Moment, Schedule};
-use crate::source::{PageNumber, Reduction, Ribbon, SourceError};
+use crate::source::{PageNumber, Reduction, Ribbon, RunTerm, SourceError};
 use crate::storyboard::{
     CameraKey, CameraTarget, CaptionPosition, CopyTint, Corner, Layer, MarkRule, Motion, Newest,
     Outcome, Place, RunRegion, ShotIndex, StepStyle, Storyboard,
@@ -52,6 +54,13 @@ pub(super) struct Slot {
     pub(super) motions: Motions,
     /// The bits of binary lambda calculus of the states it has counted.
     bits: BitLengths,
+    /// A second reader of its run's term, which a camera that settles reads
+    /// the frames around each with, ahead of it, so that each reader goes
+    /// forward as the frames do.
+    pub(super) sampler: Option<Box<RunTerm>>,
+    /// The sizes of the pictures of states, by their beta-steps, as a
+    /// camera that settles has found them.
+    sizes: HashMap<u64, (f64, f64)>,
 }
 
 impl Slot {
@@ -70,7 +79,27 @@ impl Slot {
             pictures: Vec::new(),
             motions: Motions::new(limit),
             bits: BitLengths::default(),
+            sampler: None,
+            sizes: HashMap::new(),
         }
+    }
+
+    /// The size of the picture of the state `state` beta-steps in, read
+    /// with the sampler, or found before.
+    fn sampled_size(
+        &mut self,
+        state: u64,
+        layouter: &mut Layouter,
+    ) -> Result<(f64, f64), SourceError> {
+        if let Some(&size) = self.sizes.get(&state) {
+            return Ok(size);
+        }
+        let sampler = self.sampler.as_mut().expect("made for a camera that settles");
+        sampler.reach(state)?;
+        let extent = layouter.extent(sampler.store(), sampler.current());
+        let size = (extent.width as f64, extent.height as f64);
+        self.sizes.insert(state, size);
+        Ok(size)
     }
 
     /// The bits of binary lambda calculus of the term of `state`, a state
@@ -247,6 +276,21 @@ pub(super) fn most_bits(slot: &mut Slot) -> Result<u64, SourceError> {
         most = most.max(slot.bits_of(state));
     }
     Ok(most)
+}
+
+/// How far apart, in a layer's time, the frames a camera that settles
+/// reads the sizes of are.
+const SETTLE_STRIDE: Seconds = Seconds::milliseconds(100);
+
+/// The frames whose sizes a camera that settles over `window` frames
+/// reads for frame `frame`: every `stride`-th frame of the layer within
+/// the window but the frame itself, in order, so that the frames around
+/// one frame are mostly those around the one before.
+fn samples_around(frame: u32, window: u32, stride: u32) -> impl Iterator<Item = u32> {
+    let first = frame.saturating_sub(window).div_ceil(stride) * stride;
+    (first..=frame.saturating_add(window))
+        .step_by(stride as usize)
+        .filter(move |&sample| sample != frame)
 }
 
 /// The parts of a motion a camera that follows a mark of `rule` looks at.
@@ -746,12 +790,28 @@ impl LayerState {
                         let shown = state + u64::from(moment.towards_next >= 0.5);
                         let term = slot.reduction.state(shown);
                         let extent = layouter.extent(slot.reduction.store(), term);
-                        let whole = PictureBox {
-                            left: 0.0,
-                            top: 0.0,
-                            right: extent.width as f64,
-                            bottom: extent.height as f64,
+                        let own = (extent.width as f64, extent.height as f64);
+                        // A camera that settles fits, on each axis, the
+                        // largest of the sizes of the frames around, read
+                        // every tenth of a second of the layer's time,
+                        // each blended towards this frame's as it is
+                        // further away.
+                        let (right, bottom) = if slot.sampler.is_some() {
+                            let window = film.rate.frames_in(layer.settle);
+                            let stride = film.rate.frames_in(SETTLE_STRIDE).max(1);
+                            slot.sizes.insert(shown, own);
+                            let schedule = self.schedule.as_ref().expect("made above");
+                            let mut around = Vec::new();
+                            for sample in samples_around(frame, window, stride) {
+                                let at = slot.base + schedule.at(sample).counted();
+                                let size = slot.sampled_size(at, layouter).map_err(failed)?;
+                                around.push((sample.abs_diff(frame), size));
+                            }
+                            settled(own, &around, window)
+                        } else {
+                            own
                         };
+                        let whole = PictureBox { left: 0.0, top: 0.0, right, bottom };
                         // A run marks the arguments of the application it
                         // reduces, and a camera on them looks at them all.
                         framed_marks.clear();
@@ -1648,6 +1708,22 @@ mod tests {
             assert!(near(view.top, last.top, last.height), "{view:?} {last:?}");
             assert!(near(view.width, last.width, last.width), "{view:?} {last:?}");
             assert!(near(view.height, last.height, last.height), "{view:?} {last:?}");
+        }
+    }
+
+    #[test]
+    fn a_settling_camera_reads_every_stride_th_frame_within_its_window() {
+        let around =
+            |frame, window, stride| -> Vec<u32> { samples_around(frame, window, stride).collect() };
+        assert_eq!(around(20, 9, 6), [12, 18, 24]);
+        assert_eq!(around(18, 6, 6), [12, 24]);
+        assert_eq!(around(3, 9, 6), [0, 6, 12]);
+        assert_eq!(around(4, 2, 1), [2, 3, 5, 6]);
+        assert!(around(4, 0, 1).is_empty());
+        // The next frame reads at most one frame the last did not.
+        for frame in 0..200 {
+            let (now, next) = (around(frame, 54, 6), around(frame + 1, 54, 6));
+            assert!(next.iter().filter(|sample| !now.contains(sample)).count() <= 1);
         }
     }
 

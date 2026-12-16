@@ -15,6 +15,7 @@
 use crate::picture::PictureBox;
 use crate::raster::ScreenRect;
 use crate::storyboard::Fit;
+use crate::time::Easing;
 
 /// The part of a picture a layer shows, in pixels of the picture.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -245,6 +246,29 @@ pub fn centred(
         height: screen.height / down,
     };
     (view, (across, down))
+}
+
+/// The size a camera fits on a frame of a picture whose size can change
+/// at once from one frame to the next, so that its view never jumps: on
+/// each axis, the largest, over the frames `around` it, each given by how
+/// many frames away it is and its size, of that frame's size blended
+/// towards `own`, the frame's own, by a constant ratio, by a smootherstep
+/// of how far away it is, wholly at `window` frames and beyond. Never less
+/// than `own`, so that nothing of the picture is cut off: after the size
+/// shrinks at once, the camera settles on it over the window; before it
+/// grows at once, the camera starts to widen a window ahead.
+#[must_use]
+pub fn settled(own: (f64, f64), around: &[(u32, (f64, f64))], window: u32) -> (f64, f64) {
+    if window == 0 {
+        return own;
+    }
+    let blended = |own: f64, other: f64, distance: u32| {
+        let near = 1.0 - Easing::Smoother.apply(f64::from(distance) / f64::from(window));
+        own.max(1.0) * (other.max(1.0) / own.max(1.0)).powf(near)
+    };
+    around.iter().fold(own, |(width, height), &(distance, (across, down))| {
+        (width.max(blended(own.0, across, distance)), height.max(blended(own.1, down, distance)))
+    })
 }
 
 #[cfg(test)]
@@ -494,5 +518,77 @@ mod tests {
         // middle is out of the view, but it holds the view's.
         let wider = View { left: 0.0, top: 0.0, width: 30.0, height: 10.0 };
         assert_ne!(follow(current, wider, 0.01, 0.5), wider);
+    }
+
+    /// The settled sizes of the frames `frames` of a picture whose size at
+    /// frame `frame` is `size(frame)`, known at every `stride`-th frame and
+    /// at the frame itself, settled over `window` frames.
+    fn settling(
+        size: impl Fn(i64) -> (f64, f64),
+        frames: std::ops::RangeInclusive<i64>,
+        (window, stride): (u32, i64),
+    ) -> Vec<(f64, f64)> {
+        frames
+            .map(|frame| {
+                let reach = i64::from(window);
+                let around: Vec<(u32, (f64, f64))> = (frame - reach..=frame + reach)
+                    .filter(|other| *other != frame && other.rem_euclid(stride) == 0)
+                    .map(|other| (u32::try_from((other - frame).abs()).unwrap(), size(other)))
+                    .collect();
+                settled(size(frame), &around, window)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_settled_size_shrinks_over_its_window_after_the_picture_does_and_never_cuts_it() {
+        // 16 times as wide and 4 times as high until frame 0.
+        let size = |frame: i64| if frame < 0 { (1600.0, 400.0) } else { (100.0, 100.0) };
+        for stride in [1, 3, 7] {
+            let window = 60;
+            let sizes = settling(size, -120..=120, (window, stride));
+            // As the picture is, before it shrinks and a window after.
+            assert!(sizes[..120].iter().all(|&shown| shown == (1600.0, 400.0)), "{stride}");
+            assert!(sizes[180..].iter().all(|&shown| shown == (100.0, 100.0)), "{stride}");
+            for (frame, pair) in (-119..=120).zip(sizes.windows(2)) {
+                let (before, after) = (pair[0], pair[1]);
+                // Never less than the picture, and never growing.
+                let own = size(frame);
+                assert!(after.0 >= own.0 && after.1 >= own.1, "{stride}: {frame}");
+                assert!(after.0 <= before.0 && after.1 <= before.1, "{stride}: {frame}");
+                // From frame to frame by no more than the steepest part of
+                // a smootherstep over the window allows, by a ratio.
+                for (ratio, step) in [(16.0_f64, before.0 / after.0), (4.0, before.1 / after.1)] {
+                    let steepest = 1.875 / f64::from(window) * ratio.ln();
+                    assert!(step.ln() <= steepest + 1e-9, "{stride}: {frame}: {step}");
+                }
+            }
+            // On the way, as the last frame known before it shrank says:
+            // by a constant ratio, a smootherstep of the way there.
+            for frame in [10_i32, 30, 50] {
+                let distance = f64::from(frame) + stride as f64;
+                let near = 1.0 - Easing::Smoother.apply(distance / f64::from(window));
+                let shown = sizes[usize::try_from(frame + 120).unwrap()];
+                let wanted = (100.0 * 16.0_f64.powf(near), 100.0 * 4.0_f64.powf(near));
+                assert!((shown.0 - wanted.0).abs() < 1e-6, "{stride}: {frame}: {shown:?}");
+                assert!((shown.1 - wanted.1).abs() < 1e-6, "{stride}: {frame}: {shown:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_settled_size_widens_over_its_window_before_the_picture_grows() {
+        let size = |frame: i64| if frame < 0 { (100.0, 100.0) } else { (100.0, 900.0) };
+        let window = 45;
+        let sizes = settling(size, -90..=90, (window, 1));
+        assert!(sizes[..45].iter().all(|&shown| shown == (100.0, 100.0)));
+        assert!(sizes[90..].iter().all(|&shown| shown == (100.0, 900.0)));
+        for pair in sizes.windows(2) {
+            assert!(pair[1].1 >= pair[0].1 && pair[1].0 == 100.0);
+            let steepest = 1.875 / f64::from(window) * 9.0_f64.ln();
+            assert!((pair[1].1 / pair[0].1).ln() <= steepest + 1e-9);
+        }
+        // With no window, the picture's own size on every frame.
+        assert_eq!(settled((10.0, 20.0), &[(1, (500.0, 500.0))], 0), (10.0, 20.0));
     }
 }

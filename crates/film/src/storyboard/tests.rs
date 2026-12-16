@@ -669,6 +669,27 @@ fn a_page_s_display_is_stretched_and_turned_where_a_camera_on_the_run_s_term_fin
 }
 
 #[test]
+fn a_camera_settles_on_a_run_s_term_only() {
+    let run = "run stories\n    model m.bin\n    tokenizer t.bin\n";
+    let layer = "shot a 1s\nlayer a/b\n    source run stories\n";
+    let settled = read(&format!("{FILM}{run}{layer}    settle 0.9s\n")).unwrap();
+    assert_eq!(settled.layers[0].settle, Seconds::new(0.9).unwrap());
+    assert_eq!(read(&format!("{FILM}{run}{layer}")).unwrap().layers[0].settle, Seconds::ZERO);
+    // Not on a term an engine reduces, nor on a run's page.
+    for source in ["term \"(λx. x) (λy. y)\"", "page stories"] {
+        let text = format!("{FILM}{run}shot a 1s\nlayer a/b\n    source {source}\n    settle 1s\n");
+        let (kind, at) = failure(&text);
+        assert!(matches!(kind, StoryboardErrorKind::Unexpected(_)), "{source}");
+        assert_eq!(at, Location::new(8, 12), "{source}");
+    }
+    // A time it must be.
+    let (kind, _) = failure(&format!("{FILM}{run}{layer}    settle soon\n"));
+    assert!(!matches!(kind, StoryboardErrorKind::Unexpected(_)), "{kind:?}");
+    let (kind, _) = failure(&format!("{FILM}{run}{layer}    settle\n"));
+    assert!(!matches!(kind, StoryboardErrorKind::Unexpected(_)), "{kind:?}");
+}
+
+#[test]
 fn a_run_s_term_takes_colours_for_its_regions_and_a_tone() {
     let run = "run stories\n    model m.bin\n    tokenizer t.bin\n";
     let layer = "shot a 1s\nlayer a/b\n    source run stories\n";

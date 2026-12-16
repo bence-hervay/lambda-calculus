@@ -44,6 +44,12 @@ pub const PICTURE_LIMIT: PixelLimit = PixelLimit::pixels(1 << 25);
 /// in motion, its colours carried.
 const CARD_TREE_LIMIT: TreeLimit = TreeLimit::positions(1 << 22);
 
+/// How the reader that samples a run's term around each frame reads it: a
+/// frame's term as large as the frame's reader allows, in a store let go
+/// at a quarter of its size, as it only measures the terms it reads.
+const SAMPLER_OPTIONS: RunTermOptions =
+    RunTermOptions { store: RunTermOptions::DEFAULT.store / 4, ..RunTermOptions::DEFAULT };
+
 /// Why a frame could not be made.
 #[derive(Debug)]
 pub enum FilmError {
@@ -164,6 +170,8 @@ impl Director {
             let mut arguments = None;
             // The display its term reduces to, if it unfolds into its screen.
             let mut screen = None;
+            // A second reader of its run's term, if its camera settles.
+            let mut sampler_made = None;
             let reduction = match &layer.source {
                 SourceSpec::Term { text, engine } => {
                     let library = &standard.as_ref().expect("loaded for a term").library;
@@ -194,6 +202,13 @@ impl Director {
                             recorded
                         }
                     };
+                    // A camera that settles on the run's term reads it at
+                    // the frames around each, ahead of the frame, with a
+                    // reader of its own, so that each reads forward.
+                    if layer.settle > Seconds::ZERO {
+                        let sampler = RunTerm::new(Rc::clone(&recorded), SAMPLER_OPTIONS);
+                        sampler_made = Some(Box::new(sampler.map_err(failed)?));
+                    }
                     Some(match view {
                         RunView::Term => Reduction::Run(Box::new(
                             RunTerm::new(recorded, RunTermOptions::DEFAULT).map_err(failed)?,
@@ -213,7 +228,9 @@ impl Director {
                     } else {
                         TreeLimit::DEFAULT
                     };
-                    slots.push(Slot::new(reduction, (arguments, screen), limit));
+                    let mut slot = Slot::new(reduction, (arguments, screen), limit);
+                    slot.sampler = sampler_made.take();
+                    slots.push(slot);
                     slots.len() - 1
                 }
                 (None, SourceSpec::Same(LayerIndex(other))) => layers[*other].slot,

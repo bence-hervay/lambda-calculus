@@ -263,6 +263,9 @@ pub struct Layer {
     pub cameras: Vec<CameraKey>,
     /// How quickly the camera follows a target that moves.
     pub follow: Seconds,
+    /// How long a camera on a run's term takes to settle when the term's
+    /// size changes at once; no time, to fit each frame's term as it is.
+    pub settle: Seconds,
     /// Where on the screen the layer is.
     pub place: Place,
     /// When it comes and goes.
