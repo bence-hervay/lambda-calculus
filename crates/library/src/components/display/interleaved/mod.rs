@@ -158,14 +158,6 @@ component_group! {
     /// built. An appended page holds its state and its display as values.
     force = "display_interleaved_force": Force<InterleavedPage> => ();
 
-    /// `display_interleaved_draw canvas positions`: the display of the
-    /// canvas with the pixel at every position lit, each a column and a
-    /// row counted from the top left.
-    draw = "display_interleaved_draw":
-        Function2<InterleavedCanvas, List<typed::Pair<Unary, Unary>>, Interleaved>
-        => curried(|layout: Layout, positions: Vec<(u64, u64)>| layout.drawn(&positions).ok()),
-        checked with checks::draws;
-
     /// `display_interleaved_show terminal bytes`: the display of the bytes
     /// written on an empty page.
     show = "display_interleaved_show": Function2<InterleavedTerminal, List<Byte>, Interleaved>
@@ -173,4 +165,12 @@ component_group! {
             InterleavedPageState::empty(&text).appended(&text, &bytes).ok().map(|page| page.bits())
         }),
         checked with checks::shows;
+
+    /// `display_interleaved_draw canvas positions`: the display of the
+    /// canvas with the pixel at every position lit, each a column and a
+    /// row counted from the top left.
+    draw = "display_interleaved_draw":
+        Function2<InterleavedCanvas, List<typed::Pair<Unary, Unary>>, Interleaved>
+        => curried(|layout: Layout, positions: Vec<(u64, u64)>| layout.drawn(&positions).ok()),
+        checked with checks::draws;
 }

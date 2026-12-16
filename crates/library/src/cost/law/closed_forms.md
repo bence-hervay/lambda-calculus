@@ -348,6 +348,9 @@ On the machine with closed subterms shared, and garbage collected from 1048576 o
 | `display_interleaved_append (an empty page of one cell n pixels wide, a glyph)` | ones(k) | 1 to 7 | 107k + 197 | - | - | 0 |
 | `display_interleaved_append (an empty page of one cell 2n pixels high, a glyph)` | ones(k) | 1 to 7 | 56k + 273 | - | - | 0 |
 | `display_interleaved_append (a page of one cell n × 2n with a glyph, a line feed)` | ones(k) | 1 to 7 | 42k² + 52k + 185 | - | - | 0 |
+| `display_interleaved_draw (a canvas n pixels wide and one high, its last pixel)` | ones(k) | 1 to 7 | 36k + 109 | - | - | 0 |
+| `display_interleaved_draw (a canvas one pixel wide and 2n high, its last pixel)` | ones(k) | 1 to 7 | 68k + 108 | - | - | 0 |
+| `display_interleaved_draw (a canvas n × 2n, every pixel)` | ones(k) | 1 to 7 | 107k³ + 119k² + 27k + 29 | - | - | 0 |
 | `display_life_show (a dead board, side n)` | ones(k) | 1 to 12 | 18k² + 28k + 32 | - | - | 0 |
 | `display_life_run 1 (a dead board, side 2k)` | ones(k) | 1 to 8 | 238k² + 288k + 97 | - | - | 0 |
 | `display_life_run k (a dead board, side 8)` | ones(k) | 1 to 8 | 3625k + 1432 | 7350k + 3090 | 126k + 100 | 0 |
