@@ -31,8 +31,8 @@
 -- sits small in the grid below and replays all of it over and over, fading
 -- out and in again, while the next is introduced. The cards then fly onto
 -- the regions of the term of the whole run where their kind of work is
--- done, the term filling the screen, and its colours turn white. The run
--- goes to its
+-- done, the term filling the screen, and once the last has landed its
+-- colours turn white. The run goes to its
 -- first token on one smootherstep, every application bound one after another
 -- and reduced by the machine; the camera glides into the page's display in
 -- the term, to its grid of lines at their actual size, as the token is
@@ -70,10 +70,11 @@ run stories
     page       41x2
     draw       0.8 seed 7
 
-shot cards 214.8s
+shot cards 215.4s
 
 -- The term of the whole run comes up beneath the cards as they gather,
--- filling the screen, its regions coloured.
+-- filling the screen, its regions coloured until the last card has flown
+-- onto its region; then it turns white.
 layer cards/whole
     source  run stories
     beat    0s    at 0
@@ -88,6 +89,7 @@ layer cards/whole
     region  tables hue 30
     region  tokens hue 80
     region  page hue 320
+    whiten  at 214.10s
     camera  at 0s fit whole squeeze margin 0%
     follow  0s
     appear  at 210.10s fade 1.2s
@@ -269,8 +271,7 @@ shot whole 34s
 
 -- Beats are times of the shot; a layer that appears later starts at the
 -- beat of its appearance. The run's term fills the screen on every frame,
--- stretched across and down, white on black once its regions, named
--- while they are coloured, have turned white. It runs to its first token
+-- stretched across and down, white on black. It runs to its first token
 -- on one smootherstep, slow at the start and as the token is written, and
 -- holds there while the camera glides into the grid of the page's display
 -- in the term, until the first line of its text fills the screen's
@@ -293,25 +294,10 @@ layer whole/run
     beat    27.4s at end display_interleaved_append 2
     beat    33s   at all
     tint    #ffffff
-    region  embedding hue 130
-    region  attention hue 230
-    region  mlp hue 160
-    region  classifier hue 185
-    region  step hue 260
-    region  sampling hue 290
-    region  loop hue 52
-    region  tables hue 30
-    region  tokens hue 80
-    region  page hue 320
-    whiten  at 3.6s
     camera  at 0s fit whole squeeze margin 0%
     camera  at 19.6s fit display top 50% margin 4.1667% over 1.6s
     camera  at 26.2s fit whole squeeze margin 0% over 1.2s
     follow  0s
-    caption 0.3s..3.6s "embedding" on embedding
-    caption 0.3s..3.6s "attention" on attention
-    caption 0.3s..3.6s "MLP" on mlp
-    caption 0.3s..3.6s "classifier" on classifier
 
 layer whole/page
     source  page stories
