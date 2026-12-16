@@ -141,6 +141,18 @@ impl Accumulator {
         }
     }
 
+    /// Takes `amount`, from 0 to 1, of everything gathered away: every
+    /// pixel keeps the rest of its light and of its cover.
+    pub fn fade(&mut self, amount: f32) {
+        let keep = 1.0 - amount.clamp(0.0, 1.0);
+        for (light, cover) in self.light.iter_mut().zip(&mut self.cover) {
+            for channel in light.iter_mut() {
+                *channel *= keep;
+            }
+            *cover *= keep;
+        }
+    }
+
     /// Turns every pixel `amount` of the way, from 0 to 1, to `colour` at
     /// the brightness it has: its brightest channel kept, the others as
     /// `colour` has them. What it covers is left as it is.
@@ -368,6 +380,21 @@ mod tests {
 
     fn total_cover(accumulator: &Accumulator) -> f32 {
         accumulator.cover.iter().sum()
+    }
+
+    #[test]
+    fn a_fade_takes_away_its_part_of_every_pixel_s_light_and_cover() {
+        let mut accumulator = Accumulator::new(4, 2);
+        accumulator.add_rectangle((0.0, 0.0), (3.0, 2.0), Rgb::WHITE, 0.8);
+        accumulator.fade(0.25);
+        let (light, cover) = accumulator.pixel(1, 1);
+        assert!(
+            (cover - 0.6).abs() < 1e-6 && light.iter().all(|&channel| (channel - 0.6).abs() < 1e-6)
+        );
+        assert_eq!(accumulator.pixel(3, 0), ([0.0; 3], 0.0));
+        // Wholly, and no more than wholly.
+        accumulator.fade(2.0);
+        assert_eq!(total_cover(&accumulator), 0.0);
     }
 
     #[test]

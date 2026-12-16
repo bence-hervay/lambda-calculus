@@ -779,7 +779,7 @@ mod tests {
             let below = green((origin.0 + 0.5 * cycle, origin.1 + rows * cycles * cycle + 4.0));
             // The brightest pixel of the frame above the grid, over its
             // columns, and of the diagram right of it, a pixel of the
-            // frame clear of their edges.
+            // frame clear of the grid, up to a little past the diagram.
             let (grid_right, edge) = (origin.0 + columns * cycles * cycle, 1.0 / across);
             let (diagram_right, diagram_bottom) =
                 (f64::from(dimensions.0), f64::from(dimensions.1));
@@ -789,17 +789,18 @@ mod tests {
                     let x = view.left + column as f64 / across;
                     let y = view.top + row as f64 / down;
                     let value = bytes[(row * width + column) * 3 + 1];
+                    let past = 4.0 * edge;
                     if x > origin.0 + edge
                         && x < grid_right - edge
-                        && y > edge
+                        && y > -past
                         && y < origin.1 - edge
                     {
                         above = above.max(value);
                     }
                     if x > grid_right + edge
-                        && x < diagram_right - edge
-                        && y > edge
-                        && y < diagram_bottom - edge
+                        && x < diagram_right + past
+                        && y > -past
+                        && y < diagram_bottom + past
                     {
                         right = right.max(value);
                     }

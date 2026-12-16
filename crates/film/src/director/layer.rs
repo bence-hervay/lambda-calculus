@@ -1302,11 +1302,12 @@ impl LayerState {
                 }
             }
         }
-        // The display a card's term has become is laid over by its blocks,
-        // each as bright as the share of it its lines light, and then
-        // stretched to the display's calibration, but for those above its
-        // grid and right of it, which are black, so that only its pixels
-        // and the band beneath them show; as it turns to the colour of its
+        // The display a card's term has become gives way to its blocks,
+        // its lines fading as they come in, each as bright as the share of
+        // it its lines light, and then stretched to the display's
+        // calibration, but for those above its grid and right of it, which
+        // are black, so that only its pixels and the band beneath them
+        // show, and no line beside them; as it turns to the colour of its
         // result, the band fades to black too, leaving the grid's blocks
         // alone, its pixels as square tiles.
         if let (Some(blocks), Some(average), Some(layout), Some(steps)) =
@@ -1333,6 +1334,7 @@ impl LayerState {
             let origin = layout.display_origin();
             let origin = (f64::from(origin.column.get()), f64::from(origin.row.get()));
             let levels = (stretched, contrasted, averaged);
+            accumulator.fade(averaged);
             lay_blocks(blocks, (mapping, origin), levels, hue, accumulator);
         }
         let opacity = presence(
