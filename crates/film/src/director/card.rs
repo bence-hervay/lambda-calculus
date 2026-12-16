@@ -1377,7 +1377,7 @@ mod tests {
             };
             let applied = exhibit(name).unwrap().linked(&components, &mut library);
             let reduced = super::super::reduction(library.store().clone(), applied.term, *engine);
-            let mut slot = Slot::new(reduced.unwrap(), (None, None), TreeLimit::DEFAULT);
+            let mut slot = Slot::new(reduced.unwrap(), (None, None, None), TreeLimit::DEFAULT);
             let steps = slot.reduction.total().unwrap();
             slot.reduction.reach(steps).unwrap();
             let bits = (0..=steps).map(|state| slot.bits_of(state)).max().unwrap();
@@ -1455,7 +1455,7 @@ mod tests {
             };
             let applied = exhibit(name).unwrap().linked(&components, &mut library);
             let reduced = super::super::reduction(library.store().clone(), applied.term, *engine);
-            let mut slot = Slot::new(reduced.unwrap(), (None, None), TreeLimit::DEFAULT);
+            let mut slot = Slot::new(reduced.unwrap(), (None, None, None), TreeLimit::DEFAULT);
             let total = slot.reduction.total().unwrap();
             slot.reduction.reach(total).unwrap();
             for state in [0, total] {

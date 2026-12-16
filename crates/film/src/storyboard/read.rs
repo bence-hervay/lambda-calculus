@@ -8,11 +8,11 @@ use lambda_syntax::entries::{Entry, entries};
 
 use super::error::{StoryboardError, StoryboardErrorKind};
 use super::model::{
-    Appearance, Beat, BeatPosition, Beats, CameraKey, CameraTarget, Caption, CaptionPosition, Card,
-    CopyTint, Corner, Counter, Engine, Fade, Film, Fit, Flight, Layer, LayerIndex, MarkRule,
-    MarkSpec, Motion, Move, Newest, Outcome, Pace, PageCells, Palette, Place, Replay, RunDrawing,
-    RunIndex, RunRegion, RunSpec, RunView, RunWindow, Said, Shot, ShotCounter, ShotIndex,
-    SourceSpec, StandsFor, StepStyle, StepsSpec, Storyboard, Stretch, Tempo, Tone, Turn,
+    Appearance, Average, Beat, BeatPosition, Beats, CameraKey, CameraTarget, Caption,
+    CaptionPosition, Card, CopyTint, Corner, Counter, Engine, Fade, Film, Fit, Flight, Layer,
+    LayerIndex, MarkRule, MarkSpec, Motion, Move, Newest, Outcome, Pace, PageCells, Palette, Place,
+    Replay, RunDrawing, RunIndex, RunRegion, RunSpec, RunView, RunWindow, Said, Shot, ShotCounter,
+    ShotIndex, SourceSpec, StandsFor, StepStyle, StepsSpec, Storyboard, Stretch, Tempo, Tone, Turn,
 };
 use super::values::{
     Arguments, bare, colour, count, factor, frame_rate, frame_size, hue, name, named, percent,
@@ -293,6 +293,7 @@ struct LayerParts {
     captions: Vec<Caption>,
     fly: Option<(Flight, Span)>,
     moves: Vec<Move>,
+    average: Option<(Average, Span)>,
     stretch: Option<(Stretch, Span)>,
     turn: Option<(Turn, Span)>,
     newest: Option<(Newest, Span)>,
@@ -373,6 +374,7 @@ fn read_layer(
         captions: Vec::new(),
         fly: None,
         moves: Vec::new(),
+        average: None,
         stretch: None,
         turn: None,
         newest: None,
@@ -921,6 +923,14 @@ fn read_layer(
                 let word = arguments.word("a time")?;
                 parts.whitens = Some(within(word, seconds(word)?)?);
             }
+            "average" => {
+                if parts.average.is_some() {
+                    return Err(error(StoryboardErrorKind::Repeated("average"), directive.span));
+                }
+                let ((at, _), over) = read_at_over(&mut arguments, &within, end)?;
+                let easing = arguments.optional_name::<Easing>().unwrap_or(tempo.easing);
+                parts.average = Some((Average { at, over, easing }, directive.span));
+            }
             "stretch" => {
                 if parts.stretch.is_some() {
                     return Err(error(StoryboardErrorKind::Repeated("stretch"), directive.span));
@@ -1088,9 +1098,25 @@ fn read_layer(
         ));
     }
     let page = matches!(source, SourceSpec::Run { view: RunView::Page, .. });
-    if let (Some((_, span)), false) = (parts.stretch, page) {
+    let drawn_on = match &source {
+        SourceSpec::Exhibit { name, .. } => crate::source::exhibit::exhibit(name)
+            .and_then(crate::source::exhibit::Exhibit::interleaved)
+            .is_some(),
+        SourceSpec::Term { .. } | SourceSpec::Same(_) | SourceSpec::Run { .. } => false,
+    };
+    if let (Some((_, span)), false) = (parts.average, drawn_on) {
         return Err(error(
-            StoryboardErrorKind::Unexpected("stretch: a page's display is stretched".into()),
+            StoryboardErrorKind::Unexpected(
+                "average: an exhibit's term that becomes an interleaved display is averaged".into(),
+            ),
+            span,
+        ));
+    }
+    if let (Some((_, span)), false) = (parts.stretch, page || parts.average.is_some()) {
+        return Err(error(
+            StoryboardErrorKind::Unexpected(
+                "stretch: a page's display is stretched, or a display once averaged".into(),
+            ),
             span,
         ));
     }
@@ -1227,6 +1253,7 @@ fn read_layer(
         captions: parts.captions,
         fly: parts.fly.map(|(flight, _)| flight),
         moves: parts.moves,
+        average: parts.average.map(|(average, _)| average),
         stretch: parts.stretch.map(|(stretch, _)| stretch),
         turn: parts.turn.map(|(turn, _)| turn),
         newest: parts.newest.map(|(newest, _)| newest),

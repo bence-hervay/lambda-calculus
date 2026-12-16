@@ -31,6 +31,9 @@ pub struct Exhibit {
     /// The display its term reduces to, if a film unfolds it into its
     /// screen.
     screen: Option<Ribbon>,
+    /// The interleaved display its term reduces to, if it draws on one:
+    /// its pixels across and down and its cycles a pixel.
+    interleaved: Option<(Shape, u32)>,
     build: fn(&Components, &mut TermStore) -> TermId,
 }
 
@@ -40,6 +43,16 @@ impl Exhibit {
     #[must_use]
     pub const fn screen(&self) -> Option<Ribbon> {
         self.screen
+    }
+
+    /// The layout of the interleaved display its term reduces to, if it
+    /// draws on one, which a film averages over blocks and shows at its
+    /// calibration.
+    #[must_use]
+    pub fn interleaved(&self) -> Option<Layout> {
+        let (shape, cycles) = self.interleaved?;
+        let cycles = Cycles::new(cycles).expect("a cycle at least");
+        Some(Layout::new(shape, cycles).expect("a pixel at least"))
     }
 
     /// Its term as written, unlinked, built in `store`, which holds the
@@ -197,6 +210,7 @@ pub const EXHIBITS: &[Exhibit] = &[
         description: "not true: a truth value",
         arguments: 1,
         screen: None,
+        interleaved: None,
         build: |components, store| {
             components.logic.boolean.not().apply_to(true, store).term().term()
         },
@@ -206,6 +220,7 @@ pub const EXHIBITS: &[Exhibit] = &[
         description: "3 + 5 in Church numerals",
         arguments: 2,
         screen: None,
+        interleaved: None,
         build: |components, store| {
             let add = components.natural.church.add().apply_to(3, store);
             add.apply_to(5, store).term().term()
@@ -216,6 +231,7 @@ pub const EXHIBITS: &[Exhibit] = &[
         description: "2 × 3 in Church numerals",
         arguments: 2,
         screen: None,
+        interleaved: None,
         build: |components, store| {
             let multiply = components.natural.church.multiply().apply_to(2, store);
             multiply.apply_to(3, store).term().term()
@@ -226,6 +242,7 @@ pub const EXHIBITS: &[Exhibit] = &[
         description: "12 + 8 in binary",
         arguments: 2,
         screen: None,
+        interleaved: None,
         build: |components, store| {
             let add = components.natural.binary.add().apply_to(12u64, store);
             add.apply_to(8u64, store).term().term()
@@ -236,6 +253,7 @@ pub const EXHIBITS: &[Exhibit] = &[
         description: "2048 + 2056 in binary",
         arguments: 2,
         screen: None,
+        interleaved: None,
         build: |components, store| {
             let add = components.natural.binary.add().apply_to(2048u64, store);
             add.apply_to(2056u64, store).term().term()
@@ -246,6 +264,7 @@ pub const EXHIBITS: &[Exhibit] = &[
         description: "10 + 3 × −2, the step of every product",
         arguments: 3,
         screen: None,
+        interleaved: None,
         build: |components, store| {
             let step = components.model.llama.multiply_add().apply_to(Integer::from(3), store);
             let step = step.apply_to(Integer::from(-2), store);
@@ -257,6 +276,7 @@ pub const EXHIBITS: &[Exhibit] = &[
         description: "1.5 + 2.25 in binary32",
         arguments: 3,
         screen: None,
+        interleaved: None,
         build: |components, store| {
             let add = components.float.arithmetic.add::<24, 8>().apply_to((), store);
             let add = add.apply_to(single(1.5), store);
@@ -268,6 +288,7 @@ pub const EXHIBITS: &[Exhibit] = &[
         description: "1.5 + 2.25 in floats of eight bits",
         arguments: 3,
         screen: None,
+        interleaved: None,
         build: |components, store| {
             let add = components.float.arithmetic.add::<4, 4>().apply_to((), store);
             // 1.5 is 1.100 × 2⁰ and 2.25 is 1.001 × 2¹: a sign bit, the
@@ -282,6 +303,7 @@ pub const EXHIBITS: &[Exhibit] = &[
         description: "[[1, 2], [3, 4]] times [1, 1]",
         arguments: 2,
         screen: None,
+        interleaved: None,
         build: |components, store| {
             let apply = components.data.matrix.integer_apply::<2, 2>();
             let apply = apply.apply_to([integers([1, 2]), integers([3, 4])], store);
@@ -293,6 +315,7 @@ pub const EXHIBITS: &[Exhibit] = &[
         description: "softmax of (0, ln 3) in binary32, a quarter and three",
         arguments: 1,
         screen: None,
+        interleaved: None,
         build: |components, store| {
             let softmax = components.float.network.softmax::<2>();
             softmax.apply_to([single(0.0), single(3f32.ln())], store).term().term()
@@ -303,6 +326,7 @@ pub const EXHIBITS: &[Exhibit] = &[
         description: "softmax of (0, ln 3) in floats of eight bits, a quarter and three",
         arguments: 1,
         screen: None,
+        interleaved: None,
         build: |components, store| {
             // ln 3 rounds to 1.125 in eight bits, whose exponential rounds
             // to 3: the weights are a quarter and three exactly.
@@ -315,6 +339,7 @@ pub const EXHIBITS: &[Exhibit] = &[
         description: "a matrix times a vector",
         arguments: 2,
         screen: None,
+        interleaved: None,
         build: |components, store| {
             let apply = components.data.matrix.integer_apply::<2, 2>();
             let apply = apply.apply_to([integers([1, 2]), integers([3, 4])], store);
@@ -326,6 +351,7 @@ pub const EXHIBITS: &[Exhibit] = &[
         description: "softmax of (1, 2) in binary32",
         arguments: 1,
         screen: None,
+        interleaved: None,
         build: |components, store| {
             let softmax = components.float.network.softmax::<2>();
             softmax.apply_to([single(1.0), single(2.0)], store).term().term()
@@ -336,6 +362,7 @@ pub const EXHIBITS: &[Exhibit] = &[
         description: "RMSNorm of (3, 4)",
         arguments: 4,
         screen: None,
+        interleaved: None,
         build: |components, store| {
             let norm = components.float.network.rms_norm::<24, 8, 2>().apply_to((), store);
             let norm = norm.apply_to(single(1e-5), store);
@@ -348,6 +375,7 @@ pub const EXHIBITS: &[Exhibit] = &[
         description: "one head of attention over two positions",
         arguments: 4,
         screen: None,
+        interleaved: None,
         build: |components, store| {
             let head = components.float.network.attention_head::<2, 2>();
             let head = head.apply_to(single(0.5), store);
@@ -364,6 +392,7 @@ pub const EXHIBITS: &[Exhibit] = &[
         description: "a key and a value pushed onto a cache",
         arguments: 3,
         screen: None,
+        interleaved: None,
         build: |components, store| {
             let mut cache = lambda_library::KeyValues::<2>::new();
             cache.push(integers([1, 2]), integers([3, 4]));
@@ -377,6 +406,7 @@ pub const EXHIBITS: &[Exhibit] = &[
         description: "the token of the greatest of four scores, the third",
         arguments: 1,
         screen: None,
+        interleaved: None,
         build: |components, store| {
             let choose = components.model.llama.choose();
             choose.apply_to(integers([1, 0, 3, 2]).to_vec(), store).term().term()
@@ -387,6 +417,7 @@ pub const EXHIBITS: &[Exhibit] = &[
         description: "a pixel lit on a display of two by two",
         arguments: 4,
         screen: None,
+        interleaved: None,
         build: |components, store| {
             let binary = Binary::new(PixelSize::new(2).expect("a pixel size"));
             let canvas =
@@ -402,6 +433,7 @@ pub const EXHIBITS: &[Exhibit] = &[
         description: "a λ drawn on a display of five by five, a pixel at a time",
         arguments: 2,
         screen: Some(five_by_five(2)),
+        interleaved: None,
         build: |components, store| drawn(&LAMBDA, 2, components, store),
     },
     Exhibit {
@@ -409,6 +441,7 @@ pub const EXHIBITS: &[Exhibit] = &[
         description: "a ring drawn on a display of five by five, four segments of three pixels",
         arguments: 2,
         screen: Some(five_by_five(2)),
+        interleaved: None,
         build: |components, store| drawn(&RING, 2, components, store),
     },
     Exhibit {
@@ -416,6 +449,7 @@ pub const EXHIBITS: &[Exhibit] = &[
         description: "a ring drawn on a display of five by five, its pixels two levels deep",
         arguments: 2,
         screen: Some(five_by_five(4)),
+        interleaved: None,
         build: |components, store| drawn(&RING, 4, components, store),
     },
     Exhibit {
@@ -423,6 +457,7 @@ pub const EXHIBITS: &[Exhibit] = &[
         description: "\"draw (0,0) and (1,1)\" on a blank interleaved display of two by two",
         arguments: 2,
         screen: None,
+        interleaved: Some(DRAWING.0),
         build: |components, store| drawn_interleaved(DRAWING.0, &DRAWING.1, components, store),
     },
     Exhibit {
@@ -430,6 +465,7 @@ pub const EXHIBITS: &[Exhibit] = &[
         description: "\"hi\" written on a display",
         arguments: 3,
         screen: None,
+        interleaved: None,
         build: |components, store| {
             let glyphs = Rc::new(GlyphSet::unscii_8().only(|character| "hi".contains(character)));
             let layout = TextLayout::new(

@@ -301,8 +301,11 @@ pub struct Layer {
     pub fly: Option<Flight>,
     /// Where it moves to, and when, in order.
     pub moves: Vec<Move>,
-    /// When a page's display takes on the contrast of its calibration,
-    /// if it is first shown without.
+    /// When the interleaved display a card's term has become gives way
+    /// to its blocks, if it does.
+    pub average: Option<Average>,
+    /// When a display shown in blocks, a page's or a card's, takes on the
+    /// contrast of its calibration, if it is first shown without.
     pub stretch: Option<Stretch>,
     /// When a page's display turns to a colour, if it does.
     pub turn: Option<Turn>,
@@ -314,12 +317,27 @@ pub struct Layer {
     pub span: Span,
 }
 
-/// A page's display shown first as the share of each block of its
-/// diagram that its lines light, which is nearly the same for a lit pixel
-/// as for an unlit one, and then with the contrast of the display's fixed
-/// calibration, an unlit pixel's block three eighths of the way from black
-/// to the layer's colour and a lit one's five eighths, so that its text
-/// shows.
+/// The diagram of the interleaved display a card's term has become,
+/// whole, laid over by its blocks of a cycle's side, each as bright as the
+/// share of it its lines light: the lines averaged, before the blocks take
+/// on the display's contrast.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Average {
+    /// When it starts, from the start of the shot.
+    pub at: Seconds,
+    /// How long it takes.
+    pub over: Seconds,
+    /// How it speeds up and slows down.
+    pub easing: Easing,
+}
+
+/// A display's diagram in blocks, a page's or a card's, shown first as
+/// the share of each block that its lines light, which is nearly the same
+/// for a lit pixel as for an unlit one, and then with the contrast of the
+/// display's fixed calibration, an unlit pixel's block three eighths of the
+/// way from black to the layer's colour and a lit one's five eighths, never
+/// black or white, so that its pixels show; the blocks around the grid in
+/// proportion.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Stretch {
     /// When it starts, from the start of the shot.

@@ -39,6 +39,7 @@ use lambda_library::components::control::sample::{LengthLimit, SamplingTable, Ta
 use lambda_library::components::display::grid::Shape;
 use lambda_library::components::display::interleaved::{
     Cycles, InterleavedPage, InterleavedPageState, InterleavedSink, InterleavedText, Layout,
+    OFF_BRIGHTNESS, ON_BRIGHTNESS,
 };
 use lambda_library::components::model::llama::components::{HeldSamplingTable, Sample};
 use lambda_library::components::model::llama::{HeldModel, LlamaGeneration, LlamaModel};
@@ -716,17 +717,16 @@ impl BlockLevel {
         lit / area
     }
 
-    /// How bright the film shows it, from 0 to 1: its count shifted so
-    /// that an unlit pixel's block is black and scaled so that a lit
-    /// one's is white, `clip((n − K₀)/(K₁ − K₀), 0, 1)`, the display's
-    /// fixed calibration turned to light on black. The library's own
-    /// mapping, which shows them at three eighths and five eighths, is
-    /// not the film's.
+    /// How bright the display's fixed calibration shows it, from 0 to 1,
+    /// as the library does: an unlit pixel's block at three eighths, a lit
+    /// one's at five eighths, never black or white, and every other count
+    /// in proportion, `clip(3/8 + (n − K₀)/(K₁ − K₀)/4, 0, 1)`.
     #[must_use]
-    pub fn shown(self) -> f64 {
+    pub fn calibrated(self) -> f64 {
         #[expect(clippy::cast_precision_loss, reason = "a brightness to show")]
         let (lit, off, on) = (self.lit as f64, self.off as f64, self.on as f64);
-        ((lit - off) / (on - off)).clamp(0.0, 1.0)
+        let steps = (lit - off) / (on - off);
+        (OFF_BRIGHTNESS + steps * (ON_BRIGHTNESS - OFF_BRIGHTNESS)).clamp(0.0, 1.0)
     }
 
     /// Whether it shows a lit pixel: it lights more than halfway from the
@@ -737,27 +737,42 @@ impl BlockLevel {
     }
 }
 
-/// The grid of a page's display averaged over blocks of a cycle's side:
-/// counted on the graph by the display's own averaging frame, whose blocks
-/// start where the grid does, so that each lies inside one pixel of the
-/// display and holds exactly that pixel's count of lit pixels. The blocks
-/// above the grid, which hold the line of its binder, and those beyond it,
-/// which hold the ends of its rods and its links, are left out.
+/// A display's diagram averaged over blocks of a cycle's side: counted on
+/// the graph by the display's own averaging frame, whose blocks start
+/// where the grid does, so that each block of the grid lies inside one
+/// pixel of the display and holds exactly that pixel's count of lit
+/// pixels. The blocks around the grid, above it the line of its binder,
+/// beside and below it the ends of its rods and its links, are kept apart.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Blocks {
-    /// The blocks across and down: the display's pixels, times its cycles
-    /// a pixel.
+    /// The grid's blocks across and down: the display's pixels, times its
+    /// cycles a pixel.
     pub shape: Shape,
     /// The side of a block, in pixels of the diagram.
     pub side: u32,
-    /// Every block, row after row.
+    /// Every block of the grid, row after row.
     pub levels: Vec<BlockLevel>,
+    /// The blocks of the whole diagram across and down, the grid's among
+    /// them, its first block the first of theirs across and `above` of
+    /// them down.
+    pub whole: Shape,
+    /// The rows of blocks above the grid's first.
+    pub above: u32,
+    /// Every block of the whole diagram, row after row.
+    pub diagram: Vec<BlockLevel>,
+    /// Where the diagram lies, in pixels of the diagram from the grid's
+    /// top left: its left, top, right and bottom edges.
+    pub bounds: (f64, f64, f64, f64),
 }
 
 impl Blocks {
     /// The blocks of `display`, a display of `layout` in `store`, counted
     /// by `layouter`.
-    fn of(
+    ///
+    /// # Errors
+    ///
+    /// Fails if `display` cannot be laid out.
+    pub fn of(
         layouter: &mut Layouter,
         store: &TermStore,
         display: TermId,
@@ -768,26 +783,38 @@ impl Blocks {
         let coverages = layouter.frame_coverage(store, display, frame, PixelLimit::UNLIMITED)?;
         // The rows of blocks above the grid's first hold the line of its
         // binder.
-        let first = layout.display_origin().row.get().div_ceil(side.get());
+        let origin = layout.display_origin().row.get();
+        let above = origin.div_ceil(side.get());
         let grid = layout.display_dimensions();
         let shape =
             Shape { columns: grid.width.get() / side.get(), rows: grid.height.get() / side.get() };
+        let whole =
+            Shape { columns: frame.dimensions.width.get(), rows: frame.dimensions.height.get() };
         let (off, on) = (layout.block_density(false), layout.block_density(true));
-        let levels = (0..shape.rows)
-            .flat_map(|row| (0..shape.columns).map(move |column| (column, row)))
-            .map(|(column, row)| {
-                let coverage = coverages
-                    .get(Column::new(column), Row::new(first + row))
-                    .expect("the frame covers the grid");
-                BlockLevel {
-                    lit: coverage.lit(),
-                    area: coverage.area(),
-                    off: u128::from(off.lit),
-                    on: u128::from(on.lit),
-                }
-            })
-            .collect();
-        Ok(Self { shape, side: side.get(), levels })
+        let level = |column: u32, row: u32| {
+            let coverage = coverages
+                .get(Column::new(column), Row::new(row))
+                .expect("the frame covers the diagram");
+            BlockLevel {
+                lit: coverage.lit(),
+                area: coverage.area(),
+                off: u128::from(off.lit),
+                on: u128::from(on.lit),
+            }
+        };
+        let every = |shape: Shape| {
+            (0..shape.rows).flat_map(move |row| (0..shape.columns).map(move |column| (column, row)))
+        };
+        let levels = every(shape).map(|(column, row)| level(column, above + row)).collect();
+        let diagram = every(whole).map(|(column, row)| level(column, row)).collect();
+        let dimensions = layout.dimensions();
+        let bounds = (
+            0.0,
+            -f64::from(origin),
+            f64::from(dimensions.width.get()),
+            f64::from(dimensions.height.get()) - f64::from(origin),
+        );
+        Ok(Self { shape, side: side.get(), levels, whole, above, diagram, bounds })
     }
 
     /// How wide and high the grid is, in pixels of the diagram.
@@ -795,6 +822,26 @@ impl Blocks {
     pub fn size(&self) -> (f64, f64) {
         let side = f64::from(self.side);
         (f64::from(self.shape.columns) * side, f64::from(self.shape.rows) * side)
+    }
+
+    /// Every block of the whole diagram: its place among the grid's
+    /// blocks, if it is one, and its box in pixels of the diagram from the
+    /// grid's top left, cut to the diagram, with how it is lit.
+    pub fn boxes(&self) -> impl Iterator<Item = (Option<usize>, (f64, f64, f64, f64), BlockLevel)> {
+        let side = f64::from(self.side);
+        let (left, top, right, bottom) = self.bounds;
+        self.diagram.iter().enumerate().map(move |(index, &level)| {
+            let index = u32::try_from(index).expect("a diagram's blocks");
+            let (column, row) = (index % self.whole.columns, index / self.whole.columns);
+            let grid_row = row.checked_sub(self.above).filter(|&row| row < self.shape.rows);
+            let in_grid = grid_row
+                .filter(|_| column < self.shape.columns)
+                .map(|row| (row * self.shape.columns + column) as usize);
+            let (x, y) =
+                (f64::from(column) * side, (f64::from(row) - f64::from(self.above)) * side);
+            let cut = (x.max(left), y.max(top), (x + side).min(right), (y + side).min(bottom));
+            (in_grid, cut, level)
+        })
     }
 }
 
@@ -1138,25 +1185,50 @@ mod tests {
         assert!(bits.bits().iter().any(|&bit| bit) && bits.bits().iter().any(|&bit| !bit));
         for (level, &bit) in blocks.levels.iter().zip(bits.bits()) {
             // Every block holds exactly its pixel's count, and the film
-            // shows an unlit pixel's black and a lit one's white.
+            // shows an unlit pixel's at three eighths and a lit one's at
+            // five eighths.
             let density = layout.block_density(bit);
             assert_eq!(
                 (level.lit, level.area),
                 (u128::from(density.lit), u128::from(density.area)),
                 "{bit}"
             );
-            assert_eq!(level.shown(), if bit { 1.0 } else { 0.0 });
+            assert_eq!(level.calibrated(), if bit { 0.625 } else { 0.375 });
             assert_eq!(level.is_lit(), bit);
         }
-        // Between them, the brightness goes straight from black to white,
-        // and stays there beyond.
+        // Between and beyond them, the brightness goes on in proportion,
+        // and stops at black and at white.
         let level = |lit| BlockLevel { lit, area: 100, off: 40, on: 60 };
-        let shown: Vec<f64> = [30, 40, 45, 50, 60, 70].map(|lit| level(lit).shown()).to_vec();
-        assert_eq!(shown, [0.0, 0.0, 0.25, 0.5, 1.0, 1.0]);
+        let shown: Vec<f64> =
+            [0, 30, 40, 50, 60, 90, 100].map(|lit| level(lit).calibrated()).to_vec();
+        assert_eq!(shown, [0.0, 0.25, 0.375, 0.5, 0.625, 1.0, 1.0]);
         assert_eq!(blocks.size(), {
             let grid = layout.display_dimensions();
             (f64::from(grid.width.get()), f64::from(grid.height.get()))
         });
+        // The whole diagram's blocks hold the grid's, in their places, and
+        // those around it, which cover the diagram and are cut to it.
+        let grid: Vec<BlockLevel> = blocks
+            .boxes()
+            .filter_map(|(index, _, level)| index.map(|index| (index, level)))
+            .enumerate()
+            .map(|(order, (index, level))| {
+                assert_eq!(order, index);
+                level
+            })
+            .collect();
+        assert_eq!(grid, blocks.levels);
+        assert!(blocks.diagram.len() > blocks.levels.len());
+        let (left, top, right, bottom) = blocks.bounds;
+        let dimensions = layout.dimensions();
+        assert_eq!(right - left, f64::from(dimensions.width.get()));
+        assert_eq!(bottom - top, f64::from(dimensions.height.get()));
+        let area: f64 = blocks.boxes().map(|(_, (l, t, r, b), _)| (r - l) * (b - t)).sum();
+        assert_eq!(area, (right - left) * (bottom - top));
+        // Above the grid, the line of its binder alone: far fainter than
+        // an unlit pixel, so shown black.
+        let first = blocks.boxes().next().unwrap().2;
+        assert_eq!(first.calibrated(), 0.0);
     }
 
     #[test]

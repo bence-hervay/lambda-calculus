@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use lambda_diagram::{Layouter, LocateOptions};
 use lambda_library::Encoding;
 use lambda_library::components::display::grid::Display;
+use lambda_library::components::display::interleaved::Layout as DisplayLayout;
 use lambda_library::components::display::pixel::Binary;
 use lambda_term::{TermId, TermStore};
 
@@ -23,7 +24,7 @@ use crate::motion::{Ink, Mapping, Part, StepColours, Timing, TreeLimit, outline,
 use crate::picture::{Label, Picture, PictureBox};
 use crate::raster::{Accumulator, Canvas, ScreenRect, TextWriter};
 use crate::schedule::{Key, Moment, Schedule};
-use crate::source::{PageNumber, Reduction, Ribbon, RunTerm, SourceError};
+use crate::source::{Blocks, PageNumber, Reduction, Ribbon, RunTerm, SourceError};
 use crate::storyboard::{
     CameraKey, CameraTarget, CaptionPosition, CopyTint, Corner, Layer, MarkRule, Motion, Newest,
     Outcome, Place, RunRegion, ShotIndex, StepStyle, Storyboard,
@@ -48,6 +49,9 @@ pub(super) struct Slot {
     /// The cells of the display its term reduces to, if it unfolds into
     /// its screen.
     screen: Option<Ribbon>,
+    /// The layout of the interleaved display its term reduces to, if it
+    /// draws on one.
+    interleaved: Option<DisplayLayout>,
     /// Pictures drawn lately: the layer, the state and the picture.
     pictures: Vec<(usize, u64, Picture)>,
     /// What its steps shown in motion need.
@@ -66,7 +70,7 @@ pub(super) struct Slot {
 impl Slot {
     pub(super) fn new(
         reduction: Reduction,
-        (arguments, screen): (Option<u32>, Option<Ribbon>),
+        (arguments, screen, interleaved): (Option<u32>, Option<Ribbon>, Option<DisplayLayout>),
         limit: TreeLimit,
     ) -> Self {
         Self {
@@ -76,6 +80,7 @@ impl Slot {
             shown: 0,
             arguments,
             screen,
+            interleaved,
             pictures: Vec::new(),
             motions: Motions::new(limit),
             bits: BitLengths::default(),
@@ -228,6 +233,9 @@ pub(super) struct LayerState {
     /// Which pixels are lit of the display a card's term has become, row
     /// after row, once it is known.
     lit: Option<Vec<bool>>,
+    /// The blocks of the interleaved display a card's term has become,
+    /// once it has, if it is averaged.
+    averaged: Option<Blocks>,
     /// The steps its reduction takes from where it starts, once known.
     steps: Option<u64>,
     schedule: Option<Schedule>,
@@ -256,6 +264,47 @@ const KEPT_PICTURES: usize = 6;
 fn block_edge(at: f64, (start, scale): (f64, f64), whole: bool) -> f64 {
     let edge = (at - start) * scale;
     if whole { edge.round() } else { edge }
+}
+
+/// Lays every block of a display's diagram over what `accumulator` holds,
+/// `cover` of it: the grid's top left at `origin` in the picture that
+/// `mapping` maps, each block cut to the diagram and `stretched` of the
+/// way from the share of it that its lines light to the brightness its
+/// calibration shows it at, in the colour `hue` gives the grid's block of
+/// that place, or `None` for one around the grid.
+fn lay_blocks(
+    blocks: &Blocks,
+    (mapping, origin): (Mapping, (f64, f64)),
+    (stretched, cover): (f64, f32),
+    hue: impl Fn(Option<usize>) -> Rgb,
+    accumulator: &mut Accumulator,
+) {
+    if cover <= 0.0 {
+        return;
+    }
+    let (layer_width, layer_height) =
+        (f64::from(accumulator.width()), f64::from(accumulator.height()));
+    let whole = f64::from(blocks.side) * mapping.across.min(mapping.down) >= 1.0;
+    for (index, (left, top, right, bottom), level) in blocks.boxes() {
+        let (left, right) = (
+            block_edge(origin.0 + left, (mapping.left, mapping.across), whole),
+            block_edge(origin.0 + right, (mapping.left, mapping.across), whole),
+        );
+        let (top, bottom) = (
+            block_edge(origin.1 + top, (mapping.top, mapping.down), whole),
+            block_edge(origin.1 + bottom, (mapping.top, mapping.down), whole),
+        );
+        if left >= right || top >= bottom {
+            continue;
+        }
+        if bottom <= 0.0 || top >= layer_height || right <= 0.0 || left >= layer_width {
+            continue;
+        }
+        let density = level.density();
+        let level = density + (level.calibrated() - density) * stretched;
+        let colour = hue(index).scaled(level as f32);
+        accumulator.over_rectangle((left, top), (right, bottom), colour, cover);
+    }
 }
 
 /// The pixels of unscii-8 a line of text is high, at scale one.
@@ -356,6 +405,7 @@ impl LayerState {
             said: None,
             said_boxes: Vec::new(),
             lit: None,
+            averaged: None,
             steps: None,
             schedule: None,
             view: None,
@@ -658,6 +708,20 @@ impl LayerState {
         {
             let term = slot.reduction.state(state);
             self.lit = lit_pixels(slot.reduction.store(), term, ribbon);
+        }
+        // A card's term that has become an interleaved display is counted
+        // in blocks, to be averaged.
+        if let (Some(_), Some(layout), None, Some(steps)) =
+            (layer.average, slot.interleaved, &self.averaged, self.steps)
+            && state >= slot.base + steps
+            && pass == Pass::Draw
+        {
+            let term = slot.reduction.state(state);
+            let blocks =
+                Blocks::of(layouter, slot.reduction.store(), term, layout).map_err(|error| {
+                    FilmError::Frame { layer: layer.name.clone(), error: Box::new(error) }
+                })?;
+            self.averaged = Some(blocks);
         }
         let carrying = self.step_colours.carried.is_some();
         let watchable = watchable || (carrying && !standing);
@@ -1175,9 +1239,10 @@ impl LayerState {
                     }
                     (None, _) | (_, None) => None,
                 };
-                // The display's blocks, first as the share of each its lines
-                // light, then as bright as its calibration shows them,
-                // perhaps turned to a colour.
+                // The display's diagram in blocks, the grid's and those
+                // around it, first as the share of each its lines light,
+                // then as bright as its calibration shows them, perhaps
+                // turned to a colour.
                 let stretched = layer.stretch.map_or(1.0, |stretch| {
                     progress(local, stretch.at, stretch.over, stretch.easing)
                 });
@@ -1188,37 +1253,16 @@ impl LayerState {
                     (to * (1.0 - back)) as f32
                 });
                 let blocks = page.current().1;
-                let side = f64::from(blocks.side);
-                let (layer_width, layer_height) = (f64::from(width), f64::from(height));
-                let whole = side * across.min(down) >= 1.0;
-                let edge = |at: u32, start: f64, scale: f64| {
-                    block_edge(f64::from(at) * side, (start, scale), whole)
-                };
-                for (index, level) in blocks.levels.iter().enumerate() {
-                    let index = u32::try_from(index).expect("a display's blocks");
-                    let (column, row) =
-                        (index % blocks.shape.columns, index / blocks.shape.columns);
-                    let (left, right) =
-                        (edge(column, view.left, across), edge(column + 1, view.left, across));
-                    let (top, bottom) = (edge(row, view.top, down), edge(row + 1, view.top, down));
-                    if left >= right || top >= bottom {
-                        continue;
-                    }
-                    if bottom <= 0.0 || top >= layer_height || right <= 0.0 || left >= layer_width {
-                        continue;
-                    }
-                    let density = level.density();
-                    let level = density + (level.shown() - density) * stretched;
-                    let hue = match &lighting {
-                        Some((writers, colours)) => {
-                            colours.get(writers[index as usize].index()).copied().unwrap_or(plain)
+                let hue = |index: Option<usize>| {
+                    let hue = match (&lighting, index) {
+                        (Some((writers, colours)), Some(index)) => {
+                            colours.get(writers[index].index()).copied().unwrap_or(plain)
                         }
-                        None => plain,
+                        _ => plain,
                     };
-                    let hue = layer.turn.map_or(hue, |turn| hue.blended(turn.colour, turned));
-                    let colour = hue.scaled(level as f32);
-                    accumulator.add_rectangle((left, top), (right, bottom), colour, 1.0);
-                }
+                    layer.turn.map_or(hue, |turn| hue.blended(turn.colour, turned))
+                };
+                lay_blocks(blocks, (mapping, (0.0, 0.0)), (stretched, 1.0), hue, accumulator);
             }
             Some(Drawing::Pictures { current, next }) => {
                 let colour = |label: Label| match label.mark_number() {
@@ -1244,6 +1288,28 @@ impl LayerState {
                     }
                 }
             }
+        }
+        // The display a card's term has become is laid over by its blocks,
+        // each as bright as the share of it its lines light, and then
+        // stretched to the display's calibration, in the colour its lines
+        // turn to.
+        if let (Some(blocks), Some(average), Some(layout), Some(steps)) =
+            (&self.averaged, layer.average, slot.interleaved, self.steps)
+            && state >= slot.base + steps
+        {
+            let averaged = progress(local, average.at, average.over, average.easing) as f32;
+            let stretched = layer
+                .stretch
+                .map_or(1.0, |stretch| progress(local, stretch.at, stretch.over, stretch.easing));
+            let tempo = film.tempo;
+            let hue =
+                layer.card.as_ref().and_then(|card| card.result.as_ref()).map_or(plain, |result| {
+                    let turned = progress(local, result.turns, tempo.long, tempo.easing) as f32;
+                    plain.blended(result.colour, turned)
+                });
+            let origin = layout.display_origin();
+            let origin = (f64::from(origin.column.get()), f64::from(origin.row.get()));
+            lay_blocks(blocks, (mapping, origin), (stretched, averaged), |_| hue, accumulator);
         }
         let opacity = presence(
             real,

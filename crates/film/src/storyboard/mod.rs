@@ -63,7 +63,8 @@
 //! | `fly`     | `at TIME over TIME to SHOT/LAYER REGION [EASING]`: the layer moves and shrinks onto the widest piece of a region in view of an earlier layer of the shot, fading as it lands, the film's easing unless given |
 //! | `caption` | `FROM..TO "TEXT" [top\|bottom\|on REGION]`, across the layer or on the widest piece of a region of a run's term in view |
 //! | `move`    | `at TIME [over TIME] to PLACE`, as `place` takes it: the layer moves and grows or shrinks to another place, over the tempo's long time unless given; a card's counts fade out over its first move and are not written after it, its title taking the room they leave, as large as the longest title of the film's cards fits |
-//! | `stretch` | `at TIME over TIME [EASING]`, the film's easing unless given: a page's display, drawn as its diagram averaged over blocks of a pixel's side, is shown first as the share of each block its lines light, nearly the same for a lit pixel as for an unlit one, and then with the contrast of its fixed calibration, an unlit pixel's block at three eighths of the layer's colour and a lit one's at five eighths, so that its text shows; with that contrast throughout if not given |
+//! | `average` | `at TIME over TIME [EASING]`, the film's easing unless given: the diagram of the interleaved display a card's term has become, whole, the part below its pixels included, is laid over by its blocks of a cycle's side, each as bright as the share of it its lines light, nearly the same for a lit pixel as for an unlit one; for an exhibit that draws on such a display |
+//! | `stretch` | `at TIME over TIME [EASING]`, the film's easing unless given: a display drawn as its diagram averaged over blocks of a cycle's side, a page's or a card's once averaged, the blocks around its grid among them, is shown first as the share of each block its lines light, and then with the contrast of its fixed calibration, an unlit pixel's block at three eighths of the layer's colour and a lit one's at five eighths, never black or white, so that its pixels show, the blocks around the grid in proportion; with that contrast throughout if not given |
 //! | `turn`    | `HUE\|#rrggbb at TIME over TIME [back at TIME over TIME] [EASING]`, `hue` before a hue: every block of a page's display turns to the colour, as bright as it was, and back to the layer's colour if it says so, both on the film's easing unless given |
 //! | `new`     | `HUE\|#rrggbb fade TIME`, `hue` before a hue: the blocks a page lights for each piece of text it writes are lit in the colour, which fades to the layer's over the time on the tempo's easing |
 //! | `title`   | `"TEXT" at TIME`: a card's title, written large at its top, fading in; a card shows a term or an exhibit reduced by the stepper |
@@ -87,11 +88,12 @@ mod words;
 
 pub use self::error::{StoryboardError, StoryboardErrorKind};
 pub use self::model::{
-    Appearance, Beat, BeatPosition, Beats, CameraKey, CameraTarget, Caption, CaptionPosition, Card,
-    CopyTint, Corner, Counter, Engine, Fade, Film, Fit, Flight, FrameSize, Layer, LayerIndex,
-    MarkRule, MarkSpec, Motion, Move, Newest, Outcome, Pace, PageCells, Palette, Place, Replay,
-    RunDrawing, RunIndex, RunRegion, RunSpec, RunView, RunWindow, Said, Shot, ShotCounter,
-    ShotIndex, SourceSpec, StandsFor, StepStyle, StepsSpec, Storyboard, Stretch, Tempo, Tone, Turn,
+    Appearance, Average, Beat, BeatPosition, Beats, CameraKey, CameraTarget, Caption,
+    CaptionPosition, Card, CopyTint, Corner, Counter, Engine, Fade, Film, Fit, Flight, FrameSize,
+    Layer, LayerIndex, MarkRule, MarkSpec, Motion, Move, Newest, Outcome, Pace, PageCells, Palette,
+    Place, Replay, RunDrawing, RunIndex, RunRegion, RunSpec, RunView, RunWindow, Said, Shot,
+    ShotCounter, ShotIndex, SourceSpec, StandsFor, StepStyle, StepsSpec, Storyboard, Stretch,
+    Tempo, Tone, Turn,
 };
 pub use self::preview::{PreviewError, PreviewOptions};
 pub use self::read::read;

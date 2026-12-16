@@ -659,6 +659,35 @@ fn a_page_s_display_is_stretched_and_turned_where_a_camera_on_the_run_s_term_fin
         with(term_of_text, "camera at 0s fit display").0,
         StoryboardErrorKind::Unexpected(_)
     ));
+    // A card's term that becomes an interleaved display is averaged, and
+    // then stretched; nothing else is averaged, and a card's display is
+    // not stretched unless it is averaged.
+    let card = "layer a/card\n    source exhibit display-draw\n";
+    let board = read(&format!(
+        "{FILM}{run}{shot}{card}    average at 1s over 0.5s linear\n    stretch at 2s over 1s\n"
+    ))
+    .unwrap();
+    assert_eq!(
+        board.layers[0].average,
+        Some(Average { at: time(1.0), over: time(0.5), easing: Easing::Linear })
+    );
+    assert_eq!(board.layers[0].stretch.map(|stretch| stretch.at), Some(time(2.0)));
+    assert_eq!(
+        with(card, "average at 1s over 1s\n    average at 2s over 1s").0,
+        StoryboardErrorKind::Repeated("average")
+    );
+    assert_eq!(with(card, "average at 1s").0, StoryboardErrorKind::Missing("over"));
+    let ring = "layer a/card\n    source exhibit display-ring\n";
+    for (layer, line) in [
+        (page, "average at 1s over 1s"),
+        (term, "average at 1s over 1s"),
+        (ring, "average at 1s over 1s"),
+        (card, "stretch at 1s over 1s"),
+    ] {
+        let (kind, at) = with(layer, line);
+        assert!(matches!(kind, StoryboardErrorKind::Unexpected(_)), "{line}");
+        assert_eq!(at, Location::new(8, 5));
+    }
     // A page shows what it writes new in a colour that fades; nothing
     // else writes text.
     let board = read(&format!("{FILM}{run}{shot}{page}    new hue 120 fade 1.5s\n")).unwrap();
