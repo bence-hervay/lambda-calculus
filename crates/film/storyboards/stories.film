@@ -41,8 +41,8 @@
 -- give way slowly to their average over blocks of a cycle's side, the
 -- display's whole diagram, then the blocks slowly take on the display's
 -- contrast, an unlit pixel at three eighths and a lit one at five eighths,
--- so that its text shows, the display turns green and moves to its inset,
--- and the rest of the text goes quickly onto it. The display card's term,
+-- so that its text shows, the display moves to its inset, and the rest of
+-- the text goes quickly onto it. The display card's term,
 -- once it has become its display, goes the same way, the part below its
 -- pixels included, before its picture is taken out as square tiles.
 -- While the cards are shown each counts its own reduction, the large
@@ -295,7 +295,7 @@ layer cards/softmax
     fly     at 217.05s over 1.6s to cards/whole attention
 
 
-shot whole 41.2s
+shot whole 39.0s
 
 -- Beats are times of the shot; a layer that appears later starts at the
 -- beat of its appearance. The run's term fills the screen on every frame,
@@ -319,22 +319,22 @@ shot whole 41.2s
 -- the share of it they light, nearly the same for every pixel, and the
 -- term around them fades; the blocks slowly take on the display's fixed
 -- calibration, an unlit pixel's block at three eighths and a lit one's at
--- five eighths, so that the text shows; the display turns green; and it
--- moves to its inset at the bottom left,
--- four pixels of the screen a pixel of the display, turning white again, as
--- the camera on the run goes back to the whole term. The run then writes
+-- five eighths, so that the text shows; and straight on it moves to its
+-- inset at the bottom left, four pixels of the screen a pixel of the
+-- display, keeping those greys, as the camera on the run goes back to the
+-- whole term. The run then writes
 -- the rest of its text, each token in green fading to white.
 layer whole/run
     source  run stories
     beat    0s    at 0
     beat    19.4s at end display_interleaved_append 2
-    beat    34.6s at end display_interleaved_append 2
-    beat    40.2s at all
+    beat    32.4s at end display_interleaved_append 2
+    beat    38.0s at all
     tint    #ffffff
     camera  at 0s fit whole squeeze margin 0%
     camera  at 19.6s fit display area -90,1232,486,1556 keep margin 0% over 4s
     camera  at 22.6s fit display top 50% margin 4.1667% over 3.8s
-    camera  at 33.4s fit whole squeeze margin 0% over 1.2s
+    camera  at 31.2s fit whole squeeze margin 0% over 1.2s
     follow  0s
     settle  0.9s
 
@@ -342,14 +342,13 @@ layer whole/page
     source  page stories
     beat    0s    at 0
     beat    19.4s at end display_interleaved_append 2
-    beat    34.6s at end display_interleaved_append 2
-    beat    40.2s at all
+    beat    32.4s at end display_interleaved_append 2
+    beat    38.0s at all
     tint    #ffffff
     border  #ffffff
     new     hue result fade 1.5s
     camera  at 0s fit whole top 50% margin 4.1667%
-    camera  at 33.4s fit whole keep margin 2.5326% over 1.2s
+    camera  at 31.2s fit whole keep margin 2.5326% over 1.2s
     appear  at 26.8s fade 1.6s
     stretch at 28.6s over 2.4s
-    turn    hue result at 31.2s over 0.8s back at 33.4s over 1.2s
-    move    at 33.4s over 1.2s to inset bottom-left 72% by 10%
+    move    at 31.2s over 1.2s to inset bottom-left 72% by 10%
