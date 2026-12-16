@@ -1,7 +1,7 @@
 //! The terminals, pages and texts the components are checked on: the
 //! tiny font of the text checks, on cells of three by two, one cycle a
-//! pixel and two; and how a display is compared with its reference, by
-//! the term the reference makes.
+//! pixel and two; the canvases and drawings; and how a display is
+//! compared with its reference, by the term the reference makes.
 
 use std::rc::Rc;
 
@@ -11,7 +11,8 @@ use lambda_term::{Depth, NodeLimit};
 use super::super::grid::Shape;
 use super::super::text::Leading;
 use super::super::text::checks::{byte_strings, font};
-use super::layout::Cycles;
+use super::canvas::InterleavedCanvas;
+use super::layout::{Cycles, Layout};
 use super::page::{InterleavedPage, InterleavedPageState};
 use super::term::Interleaved;
 use super::terminal::{InterleavedTerminal, InterleavedText};
@@ -20,7 +21,7 @@ use crate::library::{EvaluateError, Library};
 use crate::reference::{
     CheckOptions, Checkable, Disagreement, DisagreementKind, Specified, Supply, TermForm,
 };
-use crate::typed::{Byte, List};
+use crate::typed::{Byte, List, Pair, Unary};
 
 /// Text of `columns` by `rows` cells in the font of the text checks, with
 /// `leading`, on a display of `cycles` a pixel.
@@ -89,6 +90,63 @@ pub(super) fn shows(
         for bytes in byte_strings() {
             supply.push((term.clone(), Specified::value(bytes, library.store_mut())));
         }
+    }
+    Ok(supply)
+}
+
+/// The canvas of `columns` by `rows` pixels, `cycles` a pixel, in
+/// `library`'s store.
+pub(super) fn canvas(
+    columns: u32,
+    rows: u32,
+    cycles: u32,
+    library: &mut Library,
+) -> Specified<InterleavedCanvas> {
+    let cycles = Cycles::new(cycles).expect("cycles");
+    let layout = Layout::new(Shape { columns, rows }, cycles).expect("a layout");
+    layout.canvas(library.store_mut(), DEFAULT_NODE_LIMIT).expect("a small canvas")
+}
+
+/// Every set of the pixels of `shape`, each as its positions, row by row
+/// from the top left: the `n`th set holds the pixels of the bits of `n`.
+pub(super) fn every_drawing(shape: Shape) -> Vec<Vec<(u64, u64)>> {
+    let (columns, pixels) = (u64::from(shape.columns), shape.pixels());
+    (0..1_u64 << pixels)
+        .map(|set| {
+            (0..pixels)
+                .filter(|pixel| set >> pixel & 1 == 1)
+                .map(|pixel| (pixel % columns, pixel / columns))
+                .collect()
+        })
+        .collect()
+}
+
+/// The arguments `display_interleaved_draw` is checked on.
+type Drawing = (Specified<InterleavedCanvas>, Specified<List<Pair<Unary, Unary>>>);
+
+/// Every set of pixels of a canvas of one pixel and of two by two, at one
+/// cycle a pixel and two, and some drawn out of order and twice; on three
+/// by three, the diagonal, a corner, a column drawn twice and every
+/// pixel.
+pub(super) fn draws(library: &mut Library) -> Supply<Drawing> {
+    let mut supply = Vec::new();
+    for (side, cycles) in [(1, 1), (1, 2), (2, 1), (2, 2)] {
+        let canvas = canvas(side, side, cycles, library);
+        let last = u64::from(side) - 1;
+        let mut drawings = every_drawing(Shape { columns: side, rows: side });
+        drawings.push(vec![(last, last), (0, 0), (0, 0)]);
+        for drawing in drawings {
+            supply.push((canvas.clone(), Specified::value(drawing, library.store_mut())));
+        }
+    }
+    let canvas = canvas(3, 3, 1, library);
+    for drawing in [
+        vec![(0, 0), (1, 1), (2, 2)],
+        vec![(2, 0)],
+        vec![(1, 2), (1, 0), (1, 1), (1, 0)],
+        every_drawing(Shape { columns: 3, rows: 3 }).pop().expect("every pixel"),
+    ] {
+        supply.push((canvas.clone(), Specified::value(drawing, library.store_mut())));
     }
     Ok(supply)
 }

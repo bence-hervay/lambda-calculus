@@ -95,3 +95,37 @@ display_interleaved_force = λpage next. page (λstate line left row below pendi
 display_interleaved_show = λterminal bytes.
   display_interleaved_append terminal (display_interleaved_empty terminal) bytes
     (λstate line left row below pending. state (λtrie shown. shown))
+
+-- Drawing on a canvas, λs. s COLUMNS STARTS ZS TEMPLATE (canvas.rs): the
+-- display's columns, each λs. s BITS FEED as in a state, the tables a
+-- column's runs are found with, and the template. A position is a pair
+-- λs. s COLUMN ROW of unary numerals counted from the top left.
+
+-- The bits of a column with the one at the row lit: those above it kept,
+-- those below it handed on as they are. A row past the last lights
+-- nothing.
+_display_interleaved_light = fix (λself row bits k. bits (k bits) (λbit rest.
+  row (k (cons true rest)) (λrow. self row rest (λrest. k (cons bit rest)))))
+
+-- A column with the bit at the row lit, and its feed found again.
+_display_interleaved_lit = λscan row column k. column (λbits feed.
+  _display_interleaved_light row bits (λbits. scan bits (λfeed. k (λs. s bits feed))))
+
+-- The columns with the one at the column changed by f, those before it
+-- kept, those after it handed on as they are. A column past the last
+-- changes nothing.
+_display_interleaved_at = λf. fix (λself column columns k. columns (k columns) (λfirst rest.
+  column (f first (λfirst. k (cons first rest))) (λcolumn. self column rest (λrest. k (cons first rest)))))
+
+-- The display of the canvas with the pixels at the positions lit, one
+-- after another: each lit in its column's bits and the column's runs
+-- found again, then every column's rods handed to the template, whose
+-- last hole filled leaves the display.
+display_interleaved_draw = λcanvas positions. canvas (λcolumns starts zs template.
+  (λscan. fix (λself positions columns. positions
+      (_display_interleaved_feed columns template (λdisplay. display))
+      (λposition positions. position (λcolumn row.
+        _display_interleaved_at (_display_interleaved_lit scan row) column columns
+          (λcolumns. self positions columns))))
+    positions columns)
+  (_display_interleaved_scan starts zs))

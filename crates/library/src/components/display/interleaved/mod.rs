@@ -79,9 +79,25 @@
 //! cargo run -p lambda-library --example cost_table display-text \
 //!     > crates/library/src/components/display/interleaved/costs.md
 //! ```
+//!
+//! # Drawing
+//!
+//! A canvas ([`InterleavedCanvas`], made by [`Layout::canvas`]) is a blank
+//! display without a font or cells: its columns of pixels, each its bits
+//! and its feed as a column of a page is, the tables the runs of a column
+//! are found with, and the template. `display_interleaved_draw canvas
+//! positions` lights the pixel at each position in turn, a pair of unary
+//! numerals, its column and its row from the top left: it walks to the
+//! column and down its bits, lights the bit and finds the column's runs
+//! again; then it hands every column's rods to the template, which leaves
+//! the display, the same term [`Bits::term`] makes of the pixels
+//! [`Layout::drawn`] lights. A pixel lit twice stays lit, and a position
+//! off the canvas lights nothing in the term and is refused natively
+//! ([`OffTheCanvas`]).
 
 mod average;
 mod bits;
+mod canvas;
 mod checks;
 mod costs;
 mod laws;
@@ -99,6 +115,7 @@ use std::rc::Rc;
 
 pub use self::average::{BlockSide, OFF_BRIGHTNESS, ON_BRIGHTNESS};
 pub use self::bits::{Bits, BitsError, LitRun};
+pub use self::canvas::{InterleavedCanvas, OffTheCanvas};
 pub use self::costs::{AppendCost, TextCosts};
 pub use self::layout::{
     Axis, CycleCount, Cycles, Intervals, Layout, LayoutError, NativeSide, Padding, RodHeight,
@@ -110,10 +127,10 @@ pub use self::terminal::{InterleavedTerminal, InterleavedText, InterleavedTextEr
 use crate::component_group;
 use crate::components::Naming;
 use crate::reference::native::curried;
-use crate::typed::{Byte, Force, Function, Function2, Function3, List};
+use crate::typed::{self, Byte, Force, Function, Function2, Function3, List, Unary};
 
 component_group! {
-    /// Text written on an interleaved display.
+    /// Text written and pixels drawn on an interleaved display.
     pub struct DisplayInterleaved {
         family: "display",
         group: "interleaved",
@@ -140,6 +157,14 @@ component_group! {
     /// `display_interleaved_force page next`: `next`, once the page is
     /// built. An appended page holds its state and its display as values.
     force = "display_interleaved_force": Force<InterleavedPage> => ();
+
+    /// `display_interleaved_draw canvas positions`: the display of the
+    /// canvas with the pixel at every position lit, each a column and a
+    /// row counted from the top left.
+    draw = "display_interleaved_draw":
+        Function2<InterleavedCanvas, List<typed::Pair<Unary, Unary>>, Interleaved>
+        => curried(|layout: Layout, positions: Vec<(u64, u64)>| layout.drawn(&positions).ok()),
+        checked with checks::draws;
 
     /// `display_interleaved_show terminal bytes`: the display of the bytes
     /// written on an empty page.

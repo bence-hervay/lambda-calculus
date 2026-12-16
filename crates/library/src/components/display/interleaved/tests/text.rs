@@ -27,7 +27,7 @@ fn every_component_of_the_group_agrees_with_its_reference() {
         .interleaved
         .check(&mut library, FUEL)
         .unwrap_or_else(|disagreement| panic!("{}", disagreement.render(&library)));
-    assert_eq!(checked.len(), 4);
+    assert_eq!(checked.len(), 5);
     assert!(checked.iter().all(|checked| checked.evaluations > 0));
 }
 

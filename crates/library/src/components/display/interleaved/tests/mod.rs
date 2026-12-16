@@ -1,6 +1,7 @@
 //! Tests of the interleaved display: its terms, its pictures, its limits.
 
 mod average;
+mod draw;
 mod failures;
 mod raster;
 mod terms;
