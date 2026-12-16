@@ -563,7 +563,7 @@ fn read_layer(
                     return Err(error(StoryboardErrorKind::Missing("floor"), end));
                 }
                 let floor = positive(arguments.word("the shortest time paced")?)?;
-                let easing = arguments.optional_name().unwrap_or(Easing::Linear);
+                let easing = arguments.optional_name().unwrap_or(tempo.easing);
                 parts.beats.push(Beat {
                     at,
                     position: BeatPosition::End { component: component.clone(), nth },
@@ -585,7 +585,7 @@ fn read_layer(
             "fade" => {
                 let word = arguments.word("the length of the fade")?;
                 let length = within(word, seconds(word)?)?;
-                let easing = arguments.optional_name().unwrap_or(Easing::Smoother);
+                let easing = arguments.optional_name().unwrap_or(tempo.easing);
                 parts.fade = Fade { length, easing };
             }
             "tint" => {
@@ -1428,7 +1428,7 @@ fn read_steps(
         "ramp" => {
             let from = rate(arguments.word("the steps a frame at the start")?)?;
             let to = rate(arguments.word("the steps a frame at the end")?)?;
-            let easing = arguments.optional_name().unwrap_or(Easing::Linear);
+            let easing = arguments.optional_name().unwrap_or(eased);
             StepsSpec::Ramp { from, to, easing }
         }
         "fill" => {

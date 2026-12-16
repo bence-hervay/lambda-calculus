@@ -1647,7 +1647,7 @@ mod tests {
         // after.
         let frame = 1.0 / 60.0;
         let slide = (size.0 - example * unit) / 2.0 - (size.0 - whole * unit) / 2.0;
-        let steepest = 1.5 * slide * frame / tempo.long.get() + 1e-9;
+        let steepest = 1.875 * slide * frame / tempo.long.get() + 1e-9;
         let mut last = placed(9.5);
         for index in 1..=240 {
             let now = placed(9.5 + f64::from(index) * frame);
@@ -1694,7 +1694,7 @@ mod tests {
         }
         // Continuous from what it showed through black to each new time.
         let step = 1.0 / 600.0;
-        let steepest = (1.5 * step / tempo.short.get()) as f32 + 1e-4;
+        let steepest = (1.875 * step / tempo.short.get()) as f32 + 1e-4;
         let mut last = replayed(&card, at(17.0), tempo).1;
         for index in 1..=(40.0 / step) as u32 {
             let now = replayed(&card, at(17.0 + f64::from(index) * step), tempo).1;

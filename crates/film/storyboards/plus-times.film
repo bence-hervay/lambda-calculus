@@ -14,7 +14,7 @@ shot times 16s
 layer times/main
     source  term "church_multiply (λf x. f (f x)) (church_add (λf x. f x) (λf x. f x))"
     engine  stepper normal-order
-    steps   ramp 0.009 0.05 smooth
+    steps   ramp 0.009 0.05 smoother
     style   move hold 25% tint mix smoother
     mark    variable redex
     mark    argument argument

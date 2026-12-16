@@ -94,9 +94,10 @@ pub struct Tempo {
 }
 
 impl Tempo {
-    /// Smooth, half a second to fade and a second and a fifth to move.
+    /// Smootherstep, half a second to fade and a second and a fifth to
+    /// move.
     pub const DEFAULT: Self = Self {
-        easing: Easing::Smooth,
+        easing: Easing::Smoother,
         short: Seconds::milliseconds(500),
         long: Seconds::milliseconds(1200),
     };

@@ -1369,10 +1369,11 @@ fn flown_to(from: ScreenRect, to: ScreenRect, amount: f64) -> ScreenRect {
 }
 
 /// How much of a flying layer shows `amount` of the way through its
-/// flight: all of it until the last quarter, in which it fades as it lands.
+/// flight: all of it until the last quarter, in which it fades as it
+/// lands, on a smootherstep.
 fn landed(amount: f64) -> f32 {
     let left = ((1.0 - amount) / 0.25).clamp(0.0, 1.0);
-    (left * left * (3.0 - 2.0 * left)) as f32
+    Easing::Smoother.apply(left) as f32
 }
 
 /// Of `pieces`, boxes in the picture, the one that shows widest on a

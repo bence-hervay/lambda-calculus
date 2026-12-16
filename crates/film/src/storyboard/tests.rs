@@ -763,7 +763,7 @@ fn beats_are_read_in_order_and_take_the_place_of_steps() {
             Beat {
                 at: at(0.0),
                 position: BeatPosition::Steps(0),
-                pace: Pace::Eased(Easing::Smooth)
+                pace: Pace::Eased(Easing::Smoother)
             },
             Beat {
                 at: at(2.0),
@@ -773,7 +773,7 @@ fn beats_are_read_in_order_and_take_the_place_of_steps() {
             Beat {
                 at: at(4.0),
                 position: BeatPosition::End { component: "sample_logits".into(), nth: 3 },
-                pace: Pace::Eased(Easing::Smooth),
+                pace: Pace::Eased(Easing::Smoother),
             },
             Beat { at: at(9.0), position: BeatPosition::All, pace: Pace::Eased(Easing::Linear) },
             Beat {
@@ -1026,6 +1026,9 @@ fn a_pace_ends_each_application_in_a_part_of_the_time_of_the_one_before() {
             (20.0, BeatPosition::All),
         ]
     );
+    // Each on the film's easing, as it names none.
+    let paced = &board.layers[0].beats[1..6];
+    assert!(paced.iter().all(|beat| beat.pace == Pace::Eased(board.film.tempo.easing)));
     let with = |line: &str| failure(&format!("{FILM}{run}{layer}    {line}\n")).0;
     assert!(matches!(
         with("pace end step 1 at 8s first 4s ratio 100% floor 1s"),
@@ -1099,39 +1102,68 @@ fn a_close_up_holds_three_quarters_of_a_second_and_a_card_reduces_in_one_smoothe
 fn every_easing_a_storyboard_does_not_name_is_its_film_s() {
     // A film whose tempo is a smootherstep: its beats, cameras, flights,
     // stretches, turns and steps that fill their time go on it.
-    let film = "film 320x180 30fps\n    tempo smoother 0.5s 1.2s\n";
-    let board = read(&format!(
-        "{film}shot a 10s\nlayer a/one\n    source term \"(λx. x) (λy. y)\"\n    \
-         beat 1s at 0\n    beat 2s at all\n    camera at 0s fit whole\n    \
-         camera at 1s fit whole over 1s\n\
-         layer a/two\n    source term \"(λx. x) (λy. y)\"\n    steps fill\n"
-    ))
-    .unwrap();
-    let one = &board.layers[0];
-    assert_eq!(one.beats[1].pace, Pace::Eased(Easing::Smoother));
-    assert!(one.cameras.iter().all(|key| key.easing == Easing::Smoother));
-    let StepsSpec::Fill { easing, .. } = board.layers[1].steps else { panic!("fills") };
-    assert_eq!(easing, Easing::Smoother);
-    assert_eq!(board.layers[1].cameras[0].easing, Easing::Smoother);
-    // The film's own storyboard names no other easing for anything it
-    // eases.
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("storyboards/stories.film");
-    let stories = read(&std::fs::read_to_string(path).unwrap()).unwrap();
-    assert_eq!(stories.film.tempo.easing, Easing::Smoother);
-    for layer in &stories.layers {
-        for beat in &layer.beats {
-            if let Pace::Eased(easing) = beat.pace {
-                assert_eq!(easing, Easing::Smoother, "{}", layer.name);
-            }
-        }
-        assert!(layer.cameras.iter().all(|key| key.easing == Easing::Smoother), "{}", layer.name);
-        let named = [
-            layer.fly.map(|flight| flight.easing),
-            layer.stretch.map(|stretch| stretch.easing),
-            layer.turn.map(|turn| turn.easing),
-        ];
-        assert!(named.into_iter().flatten().all(|easing| easing == Easing::Smoother));
+    // Its beats, cameras, fades, flights, stretches, turns and steps that
+    // fill their time or ramp go on it.
+    for (film, easing) in [
+        ("film 320x180 30fps\n    tempo smoother 0.5s 1.2s\n", Easing::Smoother),
+        ("film 320x180 30fps\n    tempo ease-in 0.5s 1.2s\n", Easing::EaseIn),
+        // And a film that names no tempo eases on a smootherstep.
+        ("film 320x180 30fps\n", Easing::Smoother),
+    ] {
+        let board = read(&format!(
+            "{film}shot a 10s\nlayer a/one\n    source term \"(λx. x) (λy. y)\"\n    \
+             beat 1s at 0\n    beat 2s at all\n    camera at 0s fit whole\n    \
+             camera at 1s fit whole over 1s\n    fade 0.5s\n\
+             layer a/two\n    source term \"(λx. x) (λy. y)\"\n    steps fill\n\
+             layer a/three\n    source term \"(λx. x) (λy. y)\"\n    steps ramp 1 2\n"
+        ))
+        .unwrap();
+        let one = &board.layers[0];
+        assert_eq!(one.beats[1].pace, Pace::Eased(easing));
+        assert!(one.cameras.iter().all(|key| key.easing == easing));
+        assert_eq!(one.fade.easing, easing);
+        let StepsSpec::Fill { easing: filled, .. } = board.layers[1].steps else { panic!("fills") };
+        assert_eq!(filled, easing);
+        assert_eq!(board.layers[1].cameras[0].easing, easing);
+        let StepsSpec::Ramp { easing: ramped, .. } = board.layers[2].steps else { panic!("ramps") };
+        assert_eq!(ramped, easing);
     }
+    // No storyboard of the crate's, the film's own among them, names any
+    // other easing for anything it eases.
+    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("storyboards");
+    let mut read_boards = 0;
+    for entry in std::fs::read_dir(directory).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_none_or(|extension| extension != "film") {
+            continue;
+        }
+        let board = read(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let named = path.display();
+        read_boards += 1;
+        let mut easings = vec![board.film.tempo.easing];
+        for layer in &board.layers {
+            easings.extend(layer.beats.iter().filter_map(|beat| match beat.pace {
+                Pace::Eased(easing) => Some(easing),
+                Pace::Exponential { .. } => None,
+            }));
+            easings.extend(layer.cameras.iter().map(|key| key.easing));
+            easings.push(layer.fade.easing);
+            if let StepStyle::Move(motion) = layer.style {
+                easings.push(motion.easing);
+            }
+            match layer.steps {
+                StepsSpec::Ramp { easing, .. } | StepsSpec::Fill { easing, .. } => {
+                    easings.push(easing);
+                }
+                StepsSpec::Each(_) | StepsSpec::PerFrame(_) | StepsSpec::Hold => {}
+            }
+            easings.extend(layer.fly.map(|flight| flight.easing));
+            easings.extend(layer.stretch.map(|stretch| stretch.easing));
+            easings.extend(layer.turn.map(|turn| turn.easing));
+        }
+        assert!(easings.iter().all(|&easing| easing == Easing::Smoother), "{named}: {easings:?}");
+    }
+    assert!(read_boards >= 4);
 }
 
 #[test]

@@ -17,7 +17,7 @@ layer showcase/not-true
     style   move hold 25% tint mix smoother
     mark    variable redex
     mark    argument argument
-    steps   fill smooth over 5s
+    steps   fill smoother over 5s
     tint    0
     place   cell 1,1 of 4x3
     camera  at 0s fit whole squeeze 80x margin 8%
@@ -31,7 +31,7 @@ layer showcase/church-multiply
     style   move hold 25% tint mix smoother
     mark    variable redex
     mark    argument argument
-    steps   fill smooth over 5s
+    steps   fill smoother over 5s
     tint    28
     place   cell 2,1 of 4x3
     camera  at 0s fit whole squeeze 80x margin 8%
@@ -42,7 +42,7 @@ layer showcase/church-multiply
 layer showcase/binary-add
     source  exhibit binary-add
     engine  machine
-    steps   fill smooth over 5s
+    steps   fill smoother over 5s
     tint    52
     place   cell 3,1 of 4x3
     camera  at 0s fit whole squeeze 80x margin 8%
@@ -53,7 +53,7 @@ layer showcase/binary-add
 layer showcase/multiply-add
     source  exhibit multiply-add
     engine  machine
-    steps   fill smooth over 5s
+    steps   fill smoother over 5s
     tint    80
     place   cell 4,1 of 4x3
     camera  at 0s fit whole squeeze 80x margin 8%
@@ -64,7 +64,7 @@ layer showcase/multiply-add
 layer showcase/float-add
     source  exhibit float-add
     engine  machine
-    steps   fill smooth over 5s
+    steps   fill smoother over 5s
     tint    130
     place   cell 1,2 of 4x3
     camera  at 0s fit whole squeeze 80x margin 8%
@@ -75,7 +75,7 @@ layer showcase/float-add
 layer showcase/matrix-vector
     source  exhibit matrix-vector
     engine  machine
-    steps   fill smooth over 5s
+    steps   fill smoother over 5s
     tint    160
     place   cell 2,2 of 4x3
     camera  at 0s fit whole squeeze 80x margin 8%
@@ -86,7 +86,7 @@ layer showcase/matrix-vector
 layer showcase/rms-norm
     source  exhibit rms-norm
     engine  machine
-    steps   fill smooth over 5s
+    steps   fill smoother over 5s
     tint    185
     place   cell 3,2 of 4x3
     camera  at 0s fit whole squeeze 80x margin 8%
@@ -97,7 +97,7 @@ layer showcase/rms-norm
 layer showcase/softmax
     source  exhibit softmax
     engine  machine
-    steps   fill smooth over 5s
+    steps   fill smoother over 5s
     tint    205
     place   cell 4,2 of 4x3
     camera  at 0s fit whole squeeze 80x margin 8%
@@ -108,7 +108,7 @@ layer showcase/softmax
 layer showcase/attention
     source  exhibit attention
     engine  machine
-    steps   fill smooth over 5s
+    steps   fill smoother over 5s
     tint    230
     place   cell 1,3 of 4x3
     camera  at 0s fit whole squeeze 80x margin 8%
@@ -119,7 +119,7 @@ layer showcase/attention
 layer showcase/cache-push
     source  exhibit cache-push
     engine  machine
-    steps   fill smooth over 5s
+    steps   fill smoother over 5s
     tint    260
     place   cell 2,3 of 4x3
     camera  at 0s fit whole squeeze 80x margin 8%
@@ -130,7 +130,7 @@ layer showcase/cache-push
 layer showcase/choose
     source  exhibit choose
     engine  machine
-    steps   fill smooth over 5s
+    steps   fill smoother over 5s
     tint    290
     place   cell 3,3 of 4x3
     camera  at 0s fit whole squeeze 80x margin 8%
@@ -141,7 +141,7 @@ layer showcase/choose
 layer showcase/pixel-write
     source  exhibit pixel-write
     engine  machine
-    steps   fill smooth over 5s
+    steps   fill smoother over 5s
     tint    320
     place   cell 4,3 of 4x3
     camera  at 0s fit whole squeeze 80x margin 8%
