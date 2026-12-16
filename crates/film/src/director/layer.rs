@@ -1291,8 +1291,9 @@ impl LayerState {
         }
         // The display a card's term has become is laid over by its blocks,
         // each as bright as the share of it its lines light, and then
-        // stretched to the display's calibration, in the colour its lines
-        // turn to.
+        // stretched to the display's calibration; as it turns to the colour
+        // of its result, the blocks around its grid fade to black, leaving
+        // the grid's alone, its pixels as square tiles.
         if let (Some(blocks), Some(average), Some(layout), Some(steps)) =
             (&self.averaged, layer.average, slot.interleaved, self.steps)
             && state >= slot.base + steps
@@ -1302,14 +1303,16 @@ impl LayerState {
                 .stretch
                 .map_or(1.0, |stretch| progress(local, stretch.at, stretch.over, stretch.easing));
             let tempo = film.tempo;
-            let hue =
-                layer.card.as_ref().and_then(|card| card.result.as_ref()).map_or(plain, |result| {
-                    let turned = progress(local, result.turns, tempo.long, tempo.easing) as f32;
-                    plain.blended(result.colour, turned)
-                });
+            let result = layer.card.as_ref().and_then(|card| card.result.as_ref());
+            let (hue, turned) = result.map_or((plain, 0.0), |result| {
+                let turned = progress(local, result.turns, tempo.long, tempo.easing) as f32;
+                (plain.blended(result.colour, turned), turned)
+            });
+            let around = hue.scaled(1.0 - turned);
+            let hue = |index: Option<usize>| if index.is_some() { hue } else { around };
             let origin = layout.display_origin();
             let origin = (f64::from(origin.column.get()), f64::from(origin.row.get()));
-            lay_blocks(blocks, (mapping, origin), (stretched, averaged), |_| hue, accumulator);
+            lay_blocks(blocks, (mapping, origin), (stretched, averaged), hue, accumulator);
         }
         let opacity = presence(
             real,

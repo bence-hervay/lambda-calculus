@@ -672,14 +672,15 @@ mod tests {
     }
 
     #[test]
-    fn a_card_s_display_is_averaged_over_its_blocks_and_stretched_to_three_and_five_eighths() {
+    fn a_card_s_display_is_averaged_and_stretched_to_three_and_five_eighths_and_left_as_tiles() {
         let storyboard = crate::storyboard::read(
             "film 384x216 30fps\n    background #000000\n    plain #ffffff\n\
-             shot a 3s\nlayer a/card\n    source exhibit display-draw\n    engine stepper\n    \
+             shot a 5s\nlayer a/card\n    source exhibit display-draw\n    engine stepper\n    \
              beat 0.2s at 0\n    beat 1.2s at all smooth\n    \
              style move hold 25% tint keep smooth\n    \
              camera at 0s fit whole keep margin 6%\n    \
-             title \"Display\" at 0s\n    average at 1.4s over 0.4s\n    stretch at 2s over 0.5s\n",
+             title \"Display\" at 0s\n    average at 1.4s over 0.4s\n    stretch at 2s over 0.5s\n    \
+             result \"#X./.X\" hue 120 at 2.7s land 4s\n",
         )
         .unwrap();
         let size = storyboard.film.size;
@@ -691,32 +692,47 @@ mod tests {
         let origin = (f64::from(origin.column.get()), f64::from(origin.row.get()));
         let mut director = Director::new(storyboard).unwrap();
         // The middle of the first block of each pixel of the display, its
-        // green read at a frame, and whether the drawing lit it.
+        // green read at a frame, and whether the drawing lit it; and the
+        // green of the first block below the grid.
         let mut read = |frame: u32| {
             director.seek(FrameIndex::new(frame)).unwrap();
             let bytes = director.draw(FrameIndex::new(frame)).unwrap().to_vec();
             let view = director.layers[0].view.unwrap();
             let (across, down) = view.scales(screen);
-            [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(column, row): (u32, u32)| {
+            let green = |(x, y): (f64, f64)| {
+                let (x, y) = ((x - view.left) * across, (y - view.top) * down);
+                bytes[(y as usize * width + x as usize) * 3 + 1]
+            };
+            let pixels = [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(column, row): (u32, u32)| {
                 let x = origin.0 + (f64::from(column) * cycles + 0.5) * cycle;
                 let y = origin.1 + (f64::from(row) * cycles + 0.5) * cycle;
-                let (x, y) = ((x - view.left) * across, (y - view.top) * down);
-                let pixel = (y as usize * width + x as usize) * 3;
-                (bytes[pixel + 1], column == row)
-            })
+                (green((x, y)), column == row)
+            });
+            let below = green((origin.0 + 0.5 * cycle, origin.1 + 2.0 * cycles * cycle + 4.0));
+            (pixels, below)
         };
         let near = |value: u8, share: f64| (f64::from(value) - share * 255.0).abs() <= 2.0;
         // Averaged, each block as bright as the share of it its lines
         // light, a lit pixel's a little more than an unlit one's.
-        for (value, lit) in read(57) {
+        for (value, lit) in read(57).0 {
             let density = layout.block_density(lit);
             let share = density.lit as f64 / density.area as f64;
             assert!(near(value, share), "averaged: {value}, {share}");
         }
-        // Stretched, at the display's calibration.
-        for (value, lit) in read(89) {
+        // Stretched, at the display's calibration, the part below the grid
+        // in proportion.
+        let (pixels, below) = read(78);
+        for (value, lit) in pixels {
             assert!(near(value, if lit { 0.625 } else { 0.375 }), "stretched: {value}, {lit}");
         }
+        assert!(below > 0, "below the grid: {below}");
+        // Turned to the result's green, the grid alone, as tiles: nothing
+        // around it.
+        let (pixels, below) = read(119);
+        for (value, lit) in pixels {
+            assert!(near(value, if lit { 0.625 } else { 0.375 }), "turned: {value}, {lit}");
+        }
+        assert_eq!(below, 0);
     }
 
     #[test]
