@@ -201,7 +201,7 @@ pub(super) struct LayerState {
     /// The steps its reduction takes from where it starts, once known.
     steps: Option<u64>,
     schedule: Option<Schedule>,
-    view: Option<View>,
+    pub(super) view: Option<View>,
     /// The widest writing of the film's cards, which a card's title and
     /// counts are scaled to.
     pub(super) widest: Widest,
@@ -887,15 +887,10 @@ impl LayerState {
         let free = self.free_of_captions(layer, rectangle, text.height(film.text_scale));
         // A card's term is drawn on every frame in the middle of its room,
         // the free part of the card less half the margin of its camera, as
-        // that margin moves from key to key: while its parts are
-        // introduced, as large as fits, at one scale across and down; as it
-        // turns white, growing on each axis by a constant ratio until it
-        // fills the room across and down alike, as it does from its
-        // reduction on.
-        let view = if let Some(card) = &layer.card {
-            let filled = card.example.map_or(1.0, |beats| {
-                progress(local, beats.whitens, film.tempo.long, film.tempo.easing)
-            });
+        // that margin moves from key to key, as large as fits at one scale
+        // across and down, but stretched across to a sixteenth of the
+        // room's width and down to an eighth of its height if it is less.
+        let view = if layer.card.is_some() {
             let margin = match key_index.checked_sub(1) {
                 Some(before) => {
                     let amount = progress(local, key.at, key.over, key.easing);
@@ -910,7 +905,7 @@ impl LayerState {
                 width: free.width * (1.0 - 2.0 * margin),
                 height: free.height * (1.0 - 2.0 * margin),
             };
-            centred(wanted, (room, rectangle), LARGEST_PIXEL, filled).0
+            centred(wanted, (room, rectangle), LARGEST_PIXEL).0
         } else if layer.follow.get() <= 0.0 {
             // A camera that does not follow shows the fit of its key on
             // every frame; while a key takes over, it glides to it from the
@@ -1627,42 +1622,6 @@ mod tests {
         }
         // The link and the lines of `true` at least, on some frames.
         assert!(slid >= 4);
-    }
-
-    #[test]
-    fn a_card_s_term_keeps_its_proportions_while_introduced_and_fills_its_room_once_white() {
-        // 12 + 8 in binary, far wider than high: whitened from 0.5 s over
-        // the tempo's long time, and reduced from 2.4 s.
-        let storyboard = crate::storyboard::read(
-            "film 384x216 30fps\n    background #000000\n    tempo smoother 0.3s 1.2s\n\
-             shot a 3s\nlayer a/card\n    source exhibit binary-add\n    engine stepper\n    \
-             beat 2.4s at 0\n    beat 2.9s at all\n    \
-             style move hold 25% tint keep smooth\n    \
-             camera at 0s fit whole keep margin 6%\n    title \"Binary arithmetic\" at 0s\n    \
-             example at 0.05s spread 0.10s rise 0.20s gather 0.30s white 0.50s\n    \
-             say \"12\" argument 1 hue 215\n    say \"+\" function hue 0\n    \
-             say \"8\" argument 2 hue 215\n",
-        )
-        .unwrap();
-        let mut card = Director::new(storyboard).unwrap();
-        let views: Vec<View> = (0..72)
-            .map(|frame| {
-                card.draw(FrameIndex::new(frame)).unwrap();
-                card.layers[0].view.unwrap()
-            })
-            .collect();
-        // Before it whitens, kept to the eighth of the room's height it is
-        // stretched to; once white, filling the room's height too, its
-        // width as it was; and between, growing down only, never back.
-        let (kept, filled) = (views[14], views[60]);
-        assert_eq!(views[0..=14].iter().filter(|view| **view != kept).count(), 0);
-        assert!((filled.width - kept.width).abs() < 1e-9 * kept.width);
-        assert!(kept.height > 2.0 * filled.height, "{kept:?} {filled:?}");
-        for pair in views[14..=60].windows(2) {
-            assert!(pair[1].height <= pair[0].height + 1e-9);
-            assert!((pair[1].width - kept.width).abs() < 1e-9 * kept.width);
-        }
-        assert!(views[60..72].iter().all(|view| *view == filled));
     }
 
     #[test]

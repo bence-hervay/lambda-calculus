@@ -559,6 +559,7 @@ fn presence(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::raster::ScreenRect;
 
     #[test]
     fn the_layers_of_one_run_count_its_beta_steps_once() {
@@ -582,9 +583,34 @@ mod tests {
         .unwrap()
     }
 
+    /// A card of not true on the frame of [`binary_card`], its steps
+    /// mixed.
+    fn not_true_card() -> Storyboard {
+        crate::storyboard::read(
+            "film 384x216 30fps\n    background #000000\n    plain #00ff00\n\
+             shot a 2.5s\nlayer a/card\n    source exhibit not-true\n    engine stepper\n    \
+             beat 0.2s at 0\n    beat 1.2s at all smooth\n    style fade\n    \
+             camera at 0s fit whole keep margin 6%\n    \
+             title \"Boolean logic\" at 0s\n",
+        )
+        .unwrap()
+    }
+
     #[test]
     fn on_every_frame_a_card_s_term_fills_its_room_one_way_at_one_scale_in_its_middle() {
-        let storyboard = binary_card();
+        // 12 + 8 in binary, far wider than high, stretched down; and not
+        // true, which keeps its proportions.
+        let stretched = card_fills_its_room(binary_card());
+        assert!(stretched > 10, "{stretched} frames stretched");
+        assert_eq!(card_fills_its_room(not_true_card()), 0);
+    }
+
+    /// Checks that on every frame of `storyboard`'s card, its term is in
+    /// the middle of its room, as large as fits at one scale across and
+    /// down, but stretched across to a sixteenth of the room's width and
+    /// down to an eighth of its height where it would fill less; and how
+    /// many frames it is stretched on.
+    fn card_fills_its_room(storyboard: Storyboard) -> usize {
         let layer = &storyboard.layers[0];
         let card = layer.card.as_ref().unwrap();
         let size = storyboard.film.size;
@@ -601,6 +627,8 @@ mod tests {
             (0.03 * free.1, 0.97 * free.1),
         );
         let middle = ((rows.0 + rows.1) / 2.0, (columns.0 + columns.1) / 2.0);
+        let screen = ScreenRect { left: 0.0, top: 0.0, width: width as f64, height: height as f64 };
+        let mut stretched = 0;
         for frame in 0..director.frames() {
             let bytes = director.draw(FrameIndex::new(frame)).unwrap();
             let (mut seen_rows, mut seen_columns) = ((usize::MAX, 0), (usize::MAX, 0));
@@ -633,17 +661,47 @@ mod tests {
                 "frame {frame}: the middle at {seen:?}, the room's at {middle:?}"
             );
             // As large as fits: the room filled across or down, within
-            // three pixels for the faint ends of lines.
-            let short = (room.0 - (bottom - top)).min(room.1 - (right - left));
-            assert!(short <= 3.0, "frame {frame}: {short} pixels short of the room");
+            // three pixels for the faint ends of lines, unless a pixel of
+            // the picture is as large as it may be.
+            let (across, down) = director.layers[0].view.unwrap().scales(screen);
+            let largest = height as f64 / 24.0;
+            if across.max(down) < largest * (1.0 - 1e-9) {
+                let short = (room.0 - (bottom - top)).min(room.1 - (right - left));
+                assert!(short <= 3.0, "frame {frame}: {short} pixels short of the room");
+                // At one scale, unless it would fill less than a sixteenth
+                // of the room's width or an eighth of its height: then
+                // stretched that way to fill that much, and no more.
+                let (high, wide) = (room.0 / 8.0, room.1 / 16.0);
+                assert!(bottom - top >= high - 3.0, "frame {frame}: {} high", bottom - top);
+                assert!(right - left >= wide - 3.0, "frame {frame}: {} wide", right - left);
+            }
+            let (high, wide) = (room.0 / 8.0, room.1 / 16.0);
+            if across > down * (1.0 + 1e-9) {
+                assert!((right - left - wide).abs() <= 3.0, "frame {frame}: stretched across");
+                stretched += 1;
+            } else if down > across * (1.0 + 1e-9) {
+                assert!((bottom - top - high).abs() <= 3.0, "frame {frame}: stretched down");
+                stretched += 1;
+            }
         }
-        // No state so small that its largest pixel holds it back.
+        stretched
+    }
+
+    #[test]
+    fn no_state_of_a_wide_card_is_so_small_that_its_largest_pixel_holds_it_back() {
+        let storyboard = binary_card();
+        let card = storyboard.layers[0].card.as_ref().unwrap();
+        let size = storyboard.film.size;
+        let (width, height) = (f64::from(size.width), f64::from(size.height));
+        let mut director = Director::new(storyboard.clone()).unwrap();
+        let layout = card::Layout::new(card, (width, height), director.layers[0].widest);
+        let room = (0.94 * (height - layout.top - layout.bottom), 0.94 * width);
         let slot = &mut director.slots[0];
         let total = slot.reduction.total().unwrap();
         for state in 0..=total {
             let term = slot.reduction.state(state);
             let extent = director.layouter.extent(slot.reduction.store(), term);
-            let largest = height as f64 / 24.0;
+            let largest = height / 24.0;
             let filled = (extent.width as f64 * largest / room.1)
                 .max(extent.height as f64 * largest / room.0);
             assert!(filled >= 1.0, "state {state}: {filled}");
