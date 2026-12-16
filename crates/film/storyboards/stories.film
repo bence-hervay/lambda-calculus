@@ -35,8 +35,8 @@
 -- The run goes to its
 -- first token on one smootherstep, every application bound one after another
 -- and reduced by the machine; the token is written into the page's display
--- in the term, and the camera goes in towards the display's bottom, where
--- its lines show it is a diagram, and on without stopping to its first
+-- in the term, and the camera goes in towards the display's bottom left
+-- corner, where its lines show it is a diagram, and on without stopping to its first
 -- line of text, its grid of lines at about their actual size. The lines
 -- give way slowly to their average over blocks of a cycle's side, the
 -- display's whole diagram, then the blocks slowly take on the display's
@@ -84,8 +84,10 @@ shot cards 220.4s
 
 -- The term of the whole run comes up beneath the cards as they gather,
 -- seen close, sixteen pixels of the screen a pixel of the term across and
--- down, where a long line of a multilayer perceptron meets the row of
--- small numbers along its top, and then over nine and a half seconds the
+-- down, at the start of the second of the repeating units of a long piece
+-- of a multilayer perceptron, where the line between two units meets the
+-- row of small numbers along their top, a third of the way down the
+-- screen, above the cards, and then over nine and a half seconds the
 -- camera goes out to the whole term filling the screen, each axis by a
 -- constant ratio. Each card flies onto its region as the region
 -- comes into view, the regions coloured until the last card has landed;
@@ -105,7 +107,7 @@ layer cards/whole
     region  tokens hue 80
     region  page hue 320
     whiten  at 219.10s
-    camera  at 0s fit whole area 8957812,1126,8957932,1194 keep margin 0%
+    camera  at 0s fit whole area 8688050,777,8688170,845 keep margin 0%
     camera  at 209.40s fit whole squeeze margin 0% over 9.5s
     follow  0s
     appear  at 208.40s fade 1.2s
@@ -293,9 +295,12 @@ shot whole 41.2s
 -- it grows, never cutting it. It runs to its first token
 -- on one smootherstep, slow at the start and as the token is written, and
 -- holds there while the camera goes in, at one scale across and down,
--- towards the bottom of the grid of the page's display in the term, four
--- pixels of the screen a pixel of the term, where its lines show it is a
--- diagram, and on from there without stopping to the first line of its
+-- towards the bottom left corner of the grid of the page's display in the
+-- term, a little over three pixels of the screen a pixel of the term,
+-- the staircases below its first columns of pixels, the band and the
+-- black beneath them and the last column of the term to its left, where
+-- its lines show it is a diagram, and on from there without stopping to
+-- the first line of its
 -- text, until that fills the screen's height from the grid's left edge, a
 -- pixel of the display 110 pixels of the screen. The page's layer lies on
 -- that grid, pixel for pixel: it shows the display's whole diagram, its
@@ -318,7 +323,7 @@ layer whole/run
     beat    40.2s at all
     tint    #ffffff
     camera  at 0s fit whole squeeze margin 0%
-    camera  at 19.6s fit display area 0,1190,480,1460 keep margin 0% over 4s
+    camera  at 19.6s fit display area -90,1232,486,1556 keep margin 0% over 4s
     camera  at 22.6s fit display top 50% margin 4.1667% over 3.8s
     camera  at 33.4s fit whole squeeze margin 0% over 1.2s
     follow  0s
