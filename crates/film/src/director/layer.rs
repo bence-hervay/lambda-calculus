@@ -209,9 +209,10 @@ pub(super) struct LayerState {
     /// The middle row of the band a camera on regions held last, and the
     /// key of the camera that held it.
     held: (Option<usize>, Option<f64>),
-    /// Where on the frame each region it colours showed last: the widest
-    /// piece of it in view.
-    seen_regions: Vec<(RunRegion, ScreenRect)>,
+    /// Where on the frame each region it colours showed last: the part in
+    /// view of its widest piece, or the edge of the layer nearest it, and
+    /// whether it was in view.
+    seen_regions: Vec<(RunRegion, ScreenRect, bool)>,
     /// Where the region it flies to showed last.
     landing: Option<ScreenRect>,
     /// Where a camera on the display found the part of it that becomes
@@ -498,10 +499,12 @@ impl LayerState {
         Some(slot.pictures.len() - 1)
     }
 
-    /// Where on the frame `region` showed when the layer was last drawn,
-    /// if it was in view.
+    /// Where on the frame `region` showed when the layer was last drawn:
+    /// the part in view of its widest piece, or if that was out of view,
+    /// the edge of the layer nearest it, so that whatever flies to it
+    /// heads for where it comes into view.
     pub(super) fn seen(&self, region: RunRegion) -> Option<ScreenRect> {
-        self.seen_regions.iter().find(|&&(name, _)| name == region).map(|&(_, seen)| seen)
+        self.seen_regions.iter().find(|&&(name, _, _)| name == region).map(|&(_, seen, _)| seen)
     }
 
     /// The box of mark `mark` in `picture`, or the whole picture if the
@@ -1071,14 +1074,14 @@ impl LayerState {
                 .zip(&self.region_names)
                 .filter(|&(_, &(name, _))| name == region)
                 .map(|(&area, _)| area);
-            if let Some(piece) = widest_in_view(pieces, mapping, (width, height)) {
+            if let Some((piece, in_view)) = widest_on_layer(pieces, mapping, (width, height)) {
                 let seen = ScreenRect {
                     left: rectangle.left + piece.left,
                     top: rectangle.top + piece.top,
                     width: piece.right - piece.left,
                     height: piece.bottom - piece.top,
                 };
-                self.seen_regions.push((region, seen));
+                self.seen_regions.push((region, seen, in_view));
             }
         }
         let plain = layer.tint.unwrap_or(film.plain);
@@ -1332,8 +1335,8 @@ impl LayerState {
             let scale = film.text_scale;
             let text_width = text.width(&caption.text, scale);
             let (left, top) = if let Some(region) = caption.on {
-                let seen = self.seen_regions.iter().find(|&&(name, _)| name == region);
-                let Some(&(_, seen)) = seen else {
+                let seen = self.seen_regions.iter().find(|&&(name, _, _)| name == region);
+                let Some(&(_, seen, true)) = seen else {
                     continue;
                 };
                 let piece = PictureBox {
@@ -1460,24 +1463,30 @@ fn landed(amount: f64) -> f32 {
     Easing::Smoother.apply(left) as f32
 }
 
-/// Of `pieces`, boxes in the picture, the one that shows widest on a
-/// layer of `size` pixels seen through `mapping`, as the part of it on the
-/// layer, in the layer's pixels; none if no piece is in view.
-fn widest_in_view(
+/// Of `pieces`, boxes in the picture, the widest in the picture, seen
+/// on a layer of `size` pixels through `mapping`, in the layer's pixels:
+/// the part of it on the layer, or if none is, the edge or corner of the
+/// layer nearest it; and whether it is in view. Widest in the picture, not
+/// on the layer, so that whatever flies to it while the camera moves keeps
+/// to one piece; and every side kept to the layer, not cut off, so that
+/// where it is seen moves as the camera does, from the edge it comes in
+/// at onto it. None if there are no pieces.
+fn widest_on_layer(
     pieces: impl Iterator<Item = PictureBox>,
     mapping: Mapping,
     (width, height): (u32, u32),
-) -> Option<PictureBox> {
+) -> Option<(PictureBox, bool)> {
     let (width, height) = (f64::from(width), f64::from(height));
-    pieces
-        .map(|piece| PictureBox {
-            left: ((piece.left - mapping.left) * mapping.across).max(0.0),
-            top: ((piece.top - mapping.top) * mapping.down).max(0.0),
-            right: ((piece.right - mapping.left) * mapping.across).min(width),
-            bottom: ((piece.bottom - mapping.top) * mapping.down).min(height),
-        })
-        .filter(|seen| seen.right > seen.left && seen.bottom > seen.top)
-        .max_by(|first, second| (first.right - first.left).total_cmp(&(second.right - second.left)))
+    let piece = pieces.max_by(|first, second| {
+        (first.right - first.left).total_cmp(&(second.right - second.left))
+    })?;
+    let seen = PictureBox {
+        left: ((piece.left - mapping.left) * mapping.across).clamp(0.0, width),
+        top: ((piece.top - mapping.top) * mapping.down).clamp(0.0, height),
+        right: ((piece.right - mapping.left) * mapping.across).clamp(0.0, width),
+        bottom: ((piece.bottom - mapping.top) * mapping.down).clamp(0.0, height),
+    };
+    Some((seen, seen.right > seen.left && seen.bottom > seen.top))
 }
 
 /// The band of `regions` a camera on them frames. The regions, each
@@ -2042,7 +2051,7 @@ mod tests {
     }
 
     #[test]
-    fn a_caption_on_a_region_goes_on_its_widest_piece_in_view() {
+    fn a_card_flies_to_its_region_s_widest_piece_or_the_edge_it_comes_in_at() {
         let area = |left, top, right, bottom| PictureBox { left, top, right, bottom };
         // A view of columns 100 to 200 and rows 0 to 50 on 200 by 100 pixels.
         let mapping = Mapping { left: 100.0, top: 0.0, across: 2.0, down: 2.0 };
@@ -2051,8 +2060,17 @@ mod tests {
             area(150.0, 10.0, 165.0, 20.0),
             area(180.0, 40.0, 400.0, 80.0),
         ];
-        let seen = widest_in_view(pieces.into_iter(), mapping, (200, 100));
-        assert_eq!(seen, Some(area(160.0, 80.0, 200.0, 100.0)));
-        assert_eq!(widest_in_view(pieces[..1].iter().copied(), mapping, (200, 100)), None);
+        let seen = widest_on_layer(pieces.into_iter(), mapping, (200, 100));
+        assert_eq!(seen, Some((area(160.0, 80.0, 200.0, 100.0), true)));
+        // A piece out of view is seen at the edge of the layer nearest it,
+        // on the rows it would be on.
+        let seen = widest_on_layer(pieces[..1].iter().copied(), mapping, (200, 100));
+        assert_eq!(seen, Some((area(0.0, 0.0, 0.0, 20.0), false)));
+        // A wider piece out of view is not given up for one in view, which
+        // would show wider only until the camera moved.
+        let wider = [pieces[1], area(300.0, 0.0, 900.0, 10.0)];
+        let seen = widest_on_layer(wider.into_iter(), mapping, (200, 100));
+        assert_eq!(seen, Some((area(200.0, 0.0, 200.0, 20.0), false)));
+        assert_eq!(widest_on_layer(std::iter::empty(), mapping, (200, 100)), None);
     }
 }

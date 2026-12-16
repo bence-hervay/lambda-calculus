@@ -26,14 +26,17 @@
 -- than for a few; every step in it holds a sixth of its time around one
 -- smootherstep morph. Every other motion is a smootherstep. Each card then
 -- sits small in the grid below and replays all of it over and over, fading
--- out and in again, while the next is introduced. The cards then fly onto
--- the regions of the term of the whole run where their kind of work is
--- done, the term filling the screen, and once the last has landed its
--- colours turn white. The run goes to its
+-- out and in again, while the next is introduced. The term of the whole
+-- run comes up behind them, seen close at one scale across and down, and
+-- the camera goes out from there to the whole term filling the screen as
+-- the cards fly onto the regions where their kind of work is done, each as
+-- it comes into view; once the last has landed its colours turn white.
+-- The run goes to its
 -- first token on one smootherstep, every application bound one after another
--- and reduced by the machine; the camera glides into the page's display in
--- the term, to its grid of lines at their actual size, as the token is
--- written into it. The lines give way to their average over blocks of a
+-- and reduced by the machine; the token is written into the page's display
+-- in the term, and the camera goes in towards the display's bottom, where
+-- its lines show it is a diagram, and on without stopping to its first
+-- line of text, its grid of lines at about their actual size. The lines give way to their average over blocks of a
 -- pixel's side, the blocks take on the display's contrast so that its text
 -- shows, the display turns green and moves to its inset, and the rest of
 -- the text goes quickly onto it. The film's own counter stands in its top
@@ -67,11 +70,16 @@ run stories
     page       41x2
     draw       0.8 seed 7
 
-shot cards 215.4s
+shot cards 220.4s
 
 -- The term of the whole run comes up beneath the cards as they gather,
--- filling the screen, its regions coloured until the last card has flown
--- onto its region; then it turns white.
+-- seen close, sixteen pixels of the screen a pixel of the term across and
+-- down, where a long line of a multilayer perceptron meets the row of
+-- small numbers along its top, and then over nine and a half seconds the
+-- camera goes out to the whole term filling the screen, each axis by a
+-- constant ratio. Each card flies onto its region as the region
+-- comes into view, the regions coloured until the last card has landed;
+-- then the term turns white.
 layer cards/whole
     source  run stories
     beat    0s    at 0
@@ -86,10 +94,11 @@ layer cards/whole
     region  tables hue 30
     region  tokens hue 80
     region  page hue 320
-    whiten  at 214.10s
-    camera  at 0s fit whole squeeze margin 0%
+    whiten  at 219.10s
+    camera  at 0s fit whole area 8957812,1126,8957932,1194 keep margin 0%
+    camera  at 209.40s fit whole squeeze margin 0% over 9.5s
     follow  0s
-    appear  at 210.10s fade 1.2s
+    appear  at 208.40s fade 1.2s
 
 layer cards/not
     source  exhibit not-true
@@ -110,7 +119,7 @@ layer cards/not
     move    at 17.30s to cell 1,3 of 4x4
     replay  at 18.70s
     appear  at 0.30s fade 0.5s
-    fly     at 211.60s over 1.6s to cards/whole loop
+    fly     at 215.50s over 1.6s to cards/whole loop
 
 layer cards/church-add
     source  exhibit church-add
@@ -132,7 +141,7 @@ layer cards/church-add
     move    at 36.50s to cell 2,3 of 4x4
     replay  at 37.90s
     appear  at 18.20s fade 0.5s
-    fly     at 211.72s over 1.6s to cards/whole tables
+    fly     at 216.70s over 1.6s to cards/whole tables
 
 layer cards/binary-add
     source  exhibit binary-add-large
@@ -154,7 +163,7 @@ layer cards/binary-add
     move    at 63.10s to cell 3,3 of 4x4
     replay  at 64.50s
     appear  at 37.40s fade 0.5s
-    fly     at 211.84s over 1.6s to cards/whole tokens
+    fly     at 217.30s over 1.6s to cards/whole tokens
 
 layer cards/float-add
     source  exhibit float8-add
@@ -176,7 +185,7 @@ layer cards/float-add
     move    at 91.60s to cell 4,3 of 4x4
     replay  at 93.00s
     appear  at 64.00s fade 0.5s
-    fly     at 211.96s over 1.6s to cards/whole embedding
+    fly     at 214.80s over 1.6s to cards/whole embedding
 
 layer cards/matrix
     source  exhibit matrix-times-ones
@@ -198,7 +207,7 @@ layer cards/matrix
     move    at 120.10s to cell 1,4 of 4x4
     replay  at 121.50s
     appear  at 92.50s fade 0.5s
-    fly     at 212.08s over 1.6s to cards/whole mlp
+    fly     at 214.10s over 1.6s to cards/whole mlp
 
 layer cards/softmax
     source  exhibit softmax-float8
@@ -219,7 +228,7 @@ layer cards/softmax
     move    at 152.80s to cell 2,4 of 4x4
     replay  at 154.20s
     appear  at 121.00s fade 0.5s
-    fly     at 212.20s over 1.6s to cards/whole attention
+    fly     at 214.95s over 1.6s to cards/whole attention
 
 layer cards/cache
     source  exhibit cache-push
@@ -242,7 +251,7 @@ layer cards/cache
     move    at 179.20s to cell 3,4 of 4x4
     replay  at 180.60s
     appear  at 153.70s fade 0.5s
-    fly     at 212.32s over 1.6s to cards/whole step
+    fly     at 215.35s over 1.6s to cards/whole step
 
 layer cards/display
     source  exhibit display-ring-deep
@@ -262,9 +271,9 @@ layer cards/display
     result  "#.XXX./X...X/X...X/X...X/.XXX." hue result at 202.40s unfold 203.80s land 205.70s
     move    at 208.40s to cell 4,4 of 4x4
     appear  at 180.10s fade 0.5s
-    fly     at 212.44s over 1.6s to cards/whole page
+    fly     at 217.45s over 1.6s to cards/whole page
 
-shot whole 34s
+shot whole 39.2s
 
 -- Beats are times of the shot; a layer that appears later starts at the
 -- beat of its appearance. The run's term fills the screen on every frame,
@@ -272,10 +281,12 @@ shot whole 34s
 -- once, the camera settles on it over 0.9 s, after it shrinks and before
 -- it grows, never cutting it. It runs to its first token
 -- on one smootherstep, slow at the start and as the token is written, and
--- holds there while the camera glides into the grid of the page's display
--- in the term, until the first line of its text fills the screen's
--- height, from the grid's left edge, a pixel of the display 110 pixels of
--- the screen. The page's layer lies on that grid, pixel for pixel: it
+-- holds there while the camera goes in, at one scale across and down,
+-- towards the bottom of the grid of the page's display in the term, four
+-- pixels of the screen a pixel of the term, where its lines show it is a
+-- diagram, and on from there without stopping to the first line of its
+-- text, until that fills the screen's height from the grid's left edge, a
+-- pixel of the display 110 pixels of the screen. The page's layer lies on that grid, pixel for pixel: it
 -- shows the display averaged over blocks of a pixel's side, counted on
 -- the term's graph; each step from there is a smootherstep. The lines give
 -- way to the blocks, each as bright as the share of it they light, nearly
@@ -290,12 +301,13 @@ layer whole/run
     source  run stories
     beat    0s    at 0
     beat    19.4s at end display_interleaved_append 2
-    beat    27.4s at end display_interleaved_append 2
-    beat    33s   at all
+    beat    32.6s at end display_interleaved_append 2
+    beat    38.2s at all
     tint    #ffffff
     camera  at 0s fit whole squeeze margin 0%
-    camera  at 19.6s fit display top 50% margin 4.1667% over 1.6s
-    camera  at 26.2s fit whole squeeze margin 0% over 1.2s
+    camera  at 19.6s fit display area 0,1190,480,1460 keep margin 0% over 4s
+    camera  at 22.6s fit display top 50% margin 4.1667% over 3.8s
+    camera  at 31.4s fit whole squeeze margin 0% over 1.2s
     follow  0s
     settle  0.9s
 
@@ -303,14 +315,14 @@ layer whole/page
     source  page stories
     beat    0s    at 0
     beat    19.4s at end display_interleaved_append 2
-    beat    27.4s at end display_interleaved_append 2
-    beat    33s   at all
+    beat    32.6s at end display_interleaved_append 2
+    beat    38.2s at all
     tint    #ffffff
     border  #ffffff
     new     hue result fade 1.5s
     camera  at 0s fit whole top 50% margin 4.1667%
-    camera  at 26.2s fit whole keep margin 2.5326% over 1.2s
-    appear  at 22.2s fade 0.8s
-    stretch at 23.4s over 0.8s
-    turn    hue result at 24.6s over 0.6s back at 26.2s over 1.2s
-    move    at 26.2s over 1.2s to inset bottom-left 72% by 10%
+    camera  at 31.4s fit whole keep margin 2.5326% over 1.2s
+    appear  at 27.4s fade 0.8s
+    stretch at 28.6s over 0.8s
+    turn    hue result at 29.8s over 0.6s back at 31.4s over 1.2s
+    move    at 31.4s over 1.2s to inset bottom-left 72% by 10%
