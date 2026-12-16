@@ -5,7 +5,8 @@
 //! [`fit`] finds the view that shows a target with a margin, keeping its
 //! proportions or squeezing it; [`centred`] the view that shows a target
 //! as large as fits in a room, at one scale across and down unless that
-//! leaves it a thread, in its middle;
+//! leaves it a thread, or filling the room on each axis, or as far between
+//! the two as it is told, in its middle;
 //! [`glide`] moves from one view to another keeping a point of the
 //! picture on a straight path across the screen; [`between`] moves from one view to
 //! another as a zoom about the point that stays put, so that a target
@@ -217,20 +218,29 @@ pub const LEAST_FILL: f64 = 1.0 / 8.0;
 /// stretched along a side it fills less than [`LEAST_FILL`] of to fill
 /// that much, a pixel still no larger, so that a picture far wider than
 /// high, or higher than wide, is not drawn as a thread, while a small one
-/// keeps its proportions; with its middle on the middle of `room`. The
-/// view, and its scales across and down: screen pixels to a pixel of the
-/// picture.
+/// keeps its proportions; or `filled` of the way from that, by a constant
+/// ratio on each axis, to the view that fills the room across and down
+/// alike, a pixel still no larger; with its middle on the middle of
+/// `room`. The view, and its scales across and down: screen pixels to a
+/// pixel of the picture.
 #[must_use]
 pub fn centred(
     wanted: PictureBox,
     (room, screen): (ScreenRect, ScreenRect),
     largest: f64,
+    filled: f64,
 ) -> (View, (f64, f64)) {
     let size = ((wanted.right - wanted.left).max(1.0), (wanted.bottom - wanted.top).max(1.0));
     let largest = screen.height * largest;
     let scale = (room.width / size.0).min(room.height / size.1).min(largest);
-    let across = scale.max(room.width * LEAST_FILL / size.0).min(largest);
-    let down = scale.max(room.height * LEAST_FILL / size.1).min(largest);
+    let kept = (
+        scale.max(room.width * LEAST_FILL / size.0).min(largest),
+        scale.max(room.height * LEAST_FILL / size.1).min(largest),
+    );
+    let full = ((room.width / size.0).min(largest), (room.height / size.1).min(largest));
+    let filled = filled.clamp(0.0, 1.0);
+    let across = kept.0 * (full.0 / kept.0).powf(filled);
+    let down = kept.1 * (full.1 / kept.1).powf(filled);
     let middle =
         (room.left + room.width / 2.0 - screen.left, room.top + room.height / 2.0 - screen.top);
     let centre = ((wanted.left + wanted.right) / 2.0, (wanted.top + wanted.bottom) / 2.0);
@@ -333,7 +343,7 @@ mod tests {
             (PictureBox { left: 40.0, top: 10.0, right: 240.0, bottom: 310.0 }, 2.0),
             (PictureBox { left: -3.0, top: 2.0, right: 0.0, bottom: 5.0 }, 1080.0 / 24.0),
         ] {
-            let (view, (across, down)) = centred(wanted, (room, SCREEN), LARGEST_PIXEL);
+            let (view, (across, down)) = centred(wanted, (room, SCREEN), LARGEST_PIXEL, 0.0);
             assert!(close(across, fitted) && close(down, fitted), "{wanted:?}: {across} {down}");
             assert!(close(view.scales(SCREEN).0, across) && close(view.scales(SCREEN).1, down));
             let (x, y) = middle(view, wanted);
@@ -388,21 +398,45 @@ mod tests {
         // would be 4 pixels high; it is stretched down to fill an eighth of
         // the room's height, and still fills its width.
         let thin = PictureBox { left: 0.0, top: 0.0, right: 8000.0, bottom: 20.0 };
-        let (view, (across, down)) = centred(thin, (room, SCREEN), LARGEST_PIXEL);
+        let (view, (across, down)) = centred(thin, (room, SCREEN), LARGEST_PIXEL, 0.0);
         assert!(close(across, 0.2) && close(20.0 * down, 600.0 / 8.0), "{across} {down}");
         assert!(shows_within(view, thin, room));
         // And one far higher than wide across.
         let tall = PictureBox { left: 0.0, top: 0.0, right: 6.0, bottom: 6000.0 };
-        let (_, (across, down)) = centred(tall, (room, SCREEN), LARGEST_PIXEL);
+        let (_, (across, down)) = centred(tall, (room, SCREEN), LARGEST_PIXEL, 0.0);
         assert!(close(down, 0.1) && close(6.0 * across, 1600.0 / 8.0), "{across} {down}");
         // A small one keeps its proportions at the largest pixel.
         let small = PictureBox { left: 0.0, top: 0.0, right: 3.0, bottom: 2.0 };
-        let (_, (across, down)) = centred(small, (room, SCREEN), LARGEST_PIXEL);
+        let (_, (across, down)) = centred(small, (room, SCREEN), LARGEST_PIXEL, 0.0);
         assert!(close(across, 1080.0 / 24.0) && close(down, 1080.0 / 24.0), "{across} {down}");
         // A balanced one keeps one scale.
         let balanced = PictureBox { left: 0.0, top: 0.0, right: 300.0, bottom: 200.0 };
-        let (_, (across, down)) = centred(balanced, (room, SCREEN), LARGEST_PIXEL);
+        let (_, (across, down)) = centred(balanced, (room, SCREEN), LARGEST_PIXEL, 0.0);
         assert!(close(across, 3.0) && close(down, 3.0), "{across} {down}");
+    }
+
+    #[test]
+    fn a_filled_centred_view_fills_its_room_on_each_axis_and_part_filled_goes_between() {
+        let room = ScreenRect { left: 100.0, top: 200.0, width: 1600.0, height: 600.0 };
+        let thin = PictureBox { left: 0.0, top: 0.0, right: 8000.0, bottom: 20.0 };
+        let (view, (across, down)) = centred(thin, (room, SCREEN), LARGEST_PIXEL, 1.0);
+        assert!(close(8000.0 * across, 1600.0) && close(20.0 * down, 600.0), "{across} {down}");
+        assert!(shows_within(view, thin, room));
+        // Half way, by a constant ratio on each axis, from the eighth to
+        // the whole of the room's height; the width filled throughout.
+        let (view, (across, down)) = centred(thin, (room, SCREEN), LARGEST_PIXEL, 0.5);
+        let kept: f64 = 600.0 / 8.0 / 20.0;
+        assert!(close(down, kept * (30.0 / kept).sqrt()) && close(across, 0.2), "{down}");
+        assert!(shows_within(view, thin, room));
+        // A small one no larger than its largest pixel, filled or not.
+        let small = PictureBox { left: 0.0, top: 0.0, right: 3.0, bottom: 2.0 };
+        let (_, (across, down)) = centred(small, (room, SCREEN), LARGEST_PIXEL, 1.0);
+        assert!(close(across, 1080.0 / 24.0) && close(down, 1080.0 / 24.0), "{across} {down}");
+        // Past either end, held at it.
+        assert_eq!(
+            centred(thin, (room, SCREEN), LARGEST_PIXEL, 3.0),
+            centred(thin, (room, SCREEN), LARGEST_PIXEL, 1.0)
+        );
     }
 
     #[test]

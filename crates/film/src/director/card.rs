@@ -100,8 +100,13 @@ impl Lines {
 const SPREAD: f64 = 1.5;
 
 /// How much of the card's width the counts may take at the most: they are
-/// written as large as the caption unless that is wider.
+/// written as large as a caption of one line that fits the card's height,
+/// unless that is wider.
 const COUNT_SHARE: f64 = 1.0 / 3.0;
+
+/// How many of their lines high a card is, at the least, for a caption of
+/// one line, and for the counts.
+const CAPTION_ROWS: f64 = 15.0;
 
 /// How far the count of bits stands above the count of steps, in lines of
 /// their height.
@@ -163,8 +168,8 @@ impl Layout {
             (height / (GLYPH * rows * down.max(1.0))).min(wide)
         };
         let title = fit(11.0, 0.9, (title_length as f64, 1.0));
-        let caption_scale =
-            fit(15.0, 0.9, caption).min(0.95 * width / (GLYPH * caption.0.max(f64::MIN_POSITIVE)));
+        let caption_scale = fit(CAPTION_ROWS, 0.9, caption)
+            .min(0.95 * width / (GLYPH * caption.0.max(f64::MIN_POSITIVE)));
         let top = if card.title.is_some() { GLYPH * title * 1.9 } else { 0.0 };
         let band = GLYPH * caption_scale * (caption.1 + 1.4);
         let edge = GLYPH * if card.title.is_some() { title } else { caption_scale } * TITLE_MARGIN;
@@ -212,23 +217,25 @@ impl Layout {
                 layout.title_top = margin;
             }
         }
-        layout.lay_counts(title_length as f64);
+        layout.lay_counts(title_length as f64, height);
         layout.bottom = layout.bottom.min((height - layout.top).max(0.0));
         layout
     }
 
-    /// Lays the counts out in the top right corner, as far from the top
-    /// and right edges as the title from the top, as large as the caption
-    /// unless that takes more than their share of the width; the title,
-    /// `title_length` characters, in the middle, or as far left of it as
-    /// keeps it a character of the counts clear of them, and no larger
-    /// than leaves it room for that beside them; and the term's room below
-    /// both, as far below the counts as below the title.
-    fn lay_counts(&mut self, title_length: f64) {
+    /// Lays the counts out in the top right corner of a card `height`
+    /// high, as far from the top and right edges as the title from the
+    /// top, as large as a caption of one line unless that takes more than
+    /// their share of the width; the title, `title_length` characters, in
+    /// the middle, or as far left of it as keeps it a character of the
+    /// counts clear of them, and no larger than leaves it room for that
+    /// beside them; and the term's room below both, as far below the
+    /// counts as below the title.
+    fn lay_counts(&mut self, title_length: f64, height: f64) {
         self.title_left = self.centred(title_length, self.title);
         let Some(across) = self.lines.counts else { return };
         let margin = self.title_top;
-        self.count = self.caption.min(COUNT_SHARE * self.width / (GLYPH * across.max(1.0)));
+        let caption = height / (GLYPH * CAPTION_ROWS);
+        self.count = caption.min(COUNT_SHARE * self.width / (GLYPH * across.max(1.0)));
         let left = self.width - margin - GLYPH * self.count * across;
         if title_length > 0.0 {
             let clear = left - GLYPH * self.count;
@@ -1182,11 +1189,12 @@ mod tests {
                     let layout = Layout::new(card, size, Some(most));
                     let unit = GLYPH * layout.count;
                     let named = format!("{:?} at {size:?} counting {most:?}", card.title);
-                    // As large as the caption, unless that takes more than
-                    // their share of the width.
+                    // As large as a caption of one line, unless that takes
+                    // more than their share of the width.
                     let across = most.across();
                     let share = COUNT_SHARE * size.0 / (GLYPH * across);
-                    assert!((layout.count - layout.caption.min(share)).abs() < 1e-9, "{named}");
+                    let caption = size.1 / (GLYPH * CAPTION_ROWS);
+                    assert!((layout.count - caption.min(share)).abs() < 1e-9, "{named}");
                     // The bits, then the steps, half a line below them, their
                     // right ends and the top of the bits as far from the
                     // card's edges as the title from the top.
@@ -1260,13 +1268,13 @@ mod tests {
     }
 
     #[test]
-    fn on_the_large_card_the_counts_are_as_large_as_the_caption_and_every_title_near_the_middle() {
+    fn on_the_large_card_the_counts_are_as_large_as_a_caption_and_every_title_near_the_middle() {
         let cards = cards_and_most_counts();
         assert_eq!(cards.len(), 8);
         for (card, most) in cards {
             let layout = Layout::new(&card, (1848.0, 440.0), Some(most));
             let named = format!("{:?} counting {most:?}", card.title);
-            assert!((layout.count - layout.caption).abs() < 1e-9, "{named}");
+            assert!((layout.count - 440.0 / (GLYPH * CAPTION_ROWS)).abs() < 1e-9, "{named}");
             let title = card.title.as_ref().map_or(0, |(text, _)| text.chars().count()) as f64;
             let (title_left, _) = layout.title_at();
             let centred = layout.centred(title, layout.title);

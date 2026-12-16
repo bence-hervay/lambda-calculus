@@ -13,31 +13,33 @@
 -- them; the result turned green, and its words moving and shrinking from
 -- over it to the end of the caption as they fade in, the example sliding
 -- over so that the whole caption ends in the middle, a display's after it
--- has unfolded into its screen. A card's term is drawn on every frame as
--- large as fits its room, at one scale across and down unless that leaves
--- it filling less than an eighth of the room's width or height, when it is
--- stretched to fill that much; its middle on the room's, still from when
--- its last step lands; and over every text but the result in flight. In a
--- step, the link and an argument no copy is made of stay where they are as
--- they fade. Every reduction is one smoothstep from its white start to its
--- white end, slow at either end and quickest in the middle, a few seconds
--- longer for thousands of steps than for a few; every step in it holds a
--- sixth of its time around one smootherstep morph. Every other motion is a
--- smoothstep. Each card then sits small in the grid below and replays all
--- of it over and over, fading out and in again, while the next is
--- introduced. The cards then fly onto the regions of the term of the whole
--- run where their kind of work is done, the term filling the screen, and
--- its colours turn white. The run goes to its first token on one
--- smoothstep, every application bound one after another and reduced by the
--- machine; the camera glides into the page's display in the term, to its
--- grid of lines at their actual size, as the token is written into it. The
--- lines give way to their average over blocks of a pixel's side, the
--- blocks take on the display's contrast so that its text shows, the
--- display turns green and moves to its inset, and the rest of the text
--- goes quickly onto it. The film's own counter stands in its top right
--- corner throughout, the count of every beta-reduction shown so far and,
--- while the run is in view, the bits in BLC of its term as it is shown
--- above it; the grid of cards leaves it its band at the top.
+-- has unfolded into its screen. A card's term is drawn on every frame in
+-- the middle of its room: while its parts are introduced, as large as
+-- fits, at one scale across and down unless that leaves it filling less
+-- than an eighth of the room's width or height, when it is stretched to
+-- fill that much; as it turns white, growing on each axis until it fills
+-- the room across and down alike, as it does from its reduction on; still
+-- from when its last step lands; and over every text but the result in
+-- flight. In a step, the link and an argument no copy is made of stay
+-- where they are as they fade. Every reduction is one smoothstep from its
+-- white start to its white end, slow at either end and quickest in the
+-- middle, a few seconds longer for thousands of steps than for a few;
+-- every step in it holds a sixth of its time around one smootherstep
+-- morph. Every other motion is a smoothstep. Each card then sits small in
+-- the grid below and replays all of it over and over, fading out and in
+-- again, while the next is introduced. The cards then fly onto the regions
+-- of the term of the whole run where their kind of work is done, the term
+-- filling the screen, and its colours turn white. The run goes to its
+-- first token on one smoothstep, every application bound one after another
+-- and reduced by the machine; the camera glides into the page's display in
+-- the term, to its grid of lines at their actual size, as the token is
+-- written into it. The lines give way to their average over blocks of a
+-- pixel's side, the blocks take on the display's contrast so that its text
+-- shows, the display turns green and moves to its inset, and the rest of
+-- the text goes quickly onto it. The film's own counter stands in its top
+-- right corner throughout, the count of every beta-reduction shown so far
+-- and, while the run is in view, the bits in BLC of its term as it is
+-- shown above it; the grid of cards leaves it its band at the top.
 film 1920x1080 60fps
     background #000000
     plain      #8a8aa0
