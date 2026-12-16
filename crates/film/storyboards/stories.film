@@ -38,13 +38,13 @@
 -- to its first token on one smootherstep, every application bound one
 -- after another and reduced by the machine; the token is written into the
 -- page's display in the term, and the camera goes in towards the display's
--- bottom left corner, where its lines show it is a diagram, out from there
--- until the display's top is in view too, and in again without stopping to
--- its first line of text, its grid of lines at about their actual size.
--- The lines give way slowly to their average over blocks of a cycle's
--- side, the display's whole diagram, then the blocks slowly take on the
--- display's contrast, an unlit pixel at three eighths and a lit one at
--- five eighths, so that its text shows, the display moves to its inset,
+-- bottom left corner, where its lines show it is a diagram, and out from
+-- there until the display's top is in view too, where it stays. The
+-- display's lines give way slowly to their average over blocks of a
+-- cycle's side, the display's whole diagram alone, the term around it
+-- still in lines, then the blocks slowly take on the display's contrast,
+-- an unlit pixel at three eighths and a lit one at five eighths, so that
+-- its text shows, the display moves to its inset,
 -- rising to black and white as it goes, and the rest of the text goes
 -- quickly onto it, held for reading before the page first scrolls; from
 -- "One day" on, the whole frame fades to black. The display card's term,
@@ -317,28 +317,28 @@ shot whole 43.9s
 -- little over three pixels of the screen a pixel of the term, the
 -- staircases below its first columns of pixels, the band and the black
 -- beneath them and the last column of the term to its left, where its
--- lines show it is a diagram; from there out, the bottom of the grid still
--- in view and its left edge where it was, until the grid's top is in view
--- too, the beginnings of both its lines of text; and in again without
--- stopping to the first line, until that fills the screen's height from
--- the grid's left edge, a pixel of the display 110 pixels of the screen.
--- The page's layer lies on that grid, pixel for pixel: it shows the
--- display's whole diagram, its grid and what is around it, averaged over
--- blocks of a cycle's side, here a pixel's, counted on the term's graph;
--- each step from there is a smootherstep. The lines give way slowly to the
--- blocks, each as bright as the share of it they light, nearly the same
--- for every pixel, and the term around them fades; the blocks slowly take
--- on the display's fixed calibration, an unlit pixel's block at three
--- eighths and a lit one's at five eighths, so that the text shows; and
--- straight on it moves to its inset at the bottom left, four pixels of the
--- screen a pixel of the display, rising as it goes to full contrast, an
--- unlit pixel black and a lit one white, as the camera on the run goes
--- back to the whole term. The run then writes the rest of its text, each
--- token in green fading to white, and holds once its first two lines are
--- full, before the page scrolls, so that they can be read; and from the
--- token that starts "One day" the whole frame fades to black, the run
--- writing on to "Timmy's mom saw" as it goes, black on the film's last
--- frame as on its first.
+-- lines show it is a diagram; and from there out, the bottom of the grid
+-- still in view and its left edge where it was, until the grid's top is in
+-- view too, the beginnings of both its lines of text, where it stays. The
+-- page's layer lies on that grid, pixel for pixel, and stands on the
+-- display's diagram alone: it shows that diagram, its grid and what is
+-- around it, averaged over blocks of a cycle's side, here a pixel's,
+-- counted on the term's graph, while the lines of the term around it stay
+-- as they are; each step from there is a smootherstep. The display's lines
+-- give way slowly to the blocks, each as bright as the share of it they
+-- light, nearly the same for every pixel; the blocks slowly take on the
+-- display's fixed calibration, an unlit pixel's block at three eighths and
+-- a lit one's at five eighths, so that the text shows; and straight on it
+-- moves to its inset at the bottom left, four pixels of the screen a pixel
+-- of the display, rising as it goes to full contrast, an unlit pixel black
+-- and a lit one white, its ground growing to the inset's frame and its
+-- border coming in, as the camera on the run goes back to the whole term.
+-- The run then writes the rest of its text, each token in green fading to
+-- white, and holds once its first two lines are full, before the page
+-- scrolls, so that they can be read; and from the token that starts
+-- "One day" the whole frame fades to black, the run writing on to
+-- "Timmy's mom saw" as it goes, black on the film's last frame as on its
+-- first.
 layer whole/run
     source  run stories
     beat    0s    at 0
@@ -351,7 +351,6 @@ layer whole/run
     camera  at 0s fit whole squeeze margin 0%
     camera  at 15.2s fit display area -90,1232,486,1556 keep margin 0% over 4s
     camera  at 18.2s fit display area -90,-230,3085,1556 keep margin 0% over 2.5s
-    camera  at 20.2s fit display top 50% margin 4.1667% over 3.3s
     camera  at 28.3s fit whole squeeze margin 0% over 1.2s
     follow  0s
     settle  0.9s
@@ -366,8 +365,9 @@ layer whole/page
     beat    43.1s at all
     tint    #ffffff
     border  #ffffff
+    ground  display
     new     hue result fade 1.5s
-    camera  at 0s fit whole top 50% margin 4.1667%
+    camera  at 0s fit whole area -90,-230,3085,1556 keep margin 0%
     camera  at 28.3s fit whole keep margin 2.5326% over 1.2s
     appear  at 23.9s fade 1.6s
     stretch at 25.7s over 2.4s
