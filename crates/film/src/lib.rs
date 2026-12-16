@@ -80,5 +80,5 @@ pub mod source;
 pub mod storyboard;
 pub mod time;
 
-pub use director::{Director, FilmError};
+pub use director::{Director, DirectorOptions, FilmError};
 pub use storyboard::{Storyboard, StoryboardError, read};

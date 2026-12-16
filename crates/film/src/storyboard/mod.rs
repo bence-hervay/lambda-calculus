@@ -78,6 +78,7 @@
 
 mod error;
 mod model;
+mod preview;
 mod read;
 #[cfg(test)]
 mod tests;
@@ -92,4 +93,5 @@ pub use self::model::{
     RunDrawing, RunIndex, RunRegion, RunSpec, RunView, RunWindow, Said, Shot, ShotIndex,
     SourceSpec, StandsFor, StepStyle, StepsSpec, Storyboard, Stretch, Tempo, Tone, Turn,
 };
+pub use self::preview::{PreviewError, PreviewOptions};
 pub use self::read::read;

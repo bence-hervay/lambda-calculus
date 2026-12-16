@@ -20,7 +20,7 @@
 use std::collections::HashSet;
 use std::fmt;
 use std::ops::Range;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use lambda_diagram::{Column, Layouter, PixelLimit, Row, Style};
@@ -31,6 +31,7 @@ use lambda_emulate::run::journal::{
     EntryIndex, HeldTable, Interval, Journal, Part, Role, Sources, Unpacker,
 };
 use lambda_emulate::run::pages::{hold_interleaved_show, printable_interleaved};
+use lambda_emulate::run::saved::{RunKey, RunKeyBuilder, SavedRun};
 use lambda_emulate::run::window::{self, Drawing, PromptTokens, ShownPrompt, WindowOptions};
 use lambda_emulate::run::{ComponentPolicy, hold_vocabulary};
 use lambda_library::components::control::generate::HeldShow;
@@ -81,6 +82,52 @@ fn failed(stage: RunStage) -> impl Fn(&dyn fmt::Display) -> SourceError {
     move |error| SourceError::Run { stage, message: error.to_string() }
 }
 
+/// How a run is recorded.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct RecordOptions<'a> {
+    /// A directory of saved runs: the run is read from it if it was saved
+    /// there by the same program from the same files and spec, and saved
+    /// there once made if it was not.
+    pub saved_runs: Option<&'a Path>,
+}
+
+/// What became of a run's saved copy.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum SavedRunUse {
+    /// No directory of saved runs was given: the run was made.
+    NotAsked,
+    /// It was read from the directory.
+    Loaded,
+    /// It was made: because none was saved, or, as `unreadable` says,
+    /// the one saved could not be read; then saved, or not, as `saved`
+    /// says.
+    Made {
+        /// Why the saved copy could not be read, if there was one.
+        unreadable: Option<String>,
+        /// Where it was saved, or why it could not be.
+        saved: Result<PathBuf, String>,
+    },
+}
+
+impl fmt::Display for SavedRunUse {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotAsked => formatter.write_str("made, no directory of saved runs given"),
+            Self::Loaded => formatter.write_str("read from its saved copy"),
+            Self::Made { unreadable, saved } => {
+                formatter.write_str("made")?;
+                if let Some(why) = unreadable {
+                    write!(formatter, ", its saved copy unreadable ({why})")?;
+                }
+                match saved {
+                    Ok(path) => write!(formatter, ", saved as {}", path.display()),
+                    Err(why) => write!(formatter, ", not saved ({why})"),
+                }
+            }
+        }
+    }
+}
+
 /// A run made once and journaled, which layers show at its beta-steps.
 pub struct RecordedRun {
     library: Library,
@@ -96,6 +143,7 @@ pub struct RecordedRun {
     pages: Vec<(u64, EntryIndex)>,
     tokens: Vec<TokenId>,
     text: Vec<u8>,
+    saved: SavedRunUse,
 }
 
 impl fmt::Debug for RecordedRun {
@@ -119,16 +167,54 @@ impl RecordedRun {
     /// Fails if a file cannot be read or is malformed, if a constant is too
     /// large to hold, or if the run stops.
     pub fn new(spec: &RunSpec) -> Result<Self, SourceError> {
+        Self::new_with(spec, RecordOptions::default())
+    }
+
+    /// Runs `spec` as [`new`](Self::new) does, or reads the run from the
+    /// directory of saved runs `options` gives, where the same program
+    /// saved it from the same files and spec, its paths and name aside;
+    /// and saves it there once made. A saved copy that cannot be read, or
+    /// a run that cannot be saved, is not an error: the run is made, and
+    /// [`saved`](Self::saved) says why.
+    ///
+    /// # Errors
+    ///
+    /// Fails as [`new`](Self::new) does.
+    pub fn new_with(spec: &RunSpec, options: RecordOptions<'_>) -> Result<Self, SourceError> {
         let read = |path: &Path| {
             std::fs::read(path).map_err(|error| SourceError::Run {
                 stage: RunStage::Read,
                 message: format!("{}: {error}", path.display()),
             })
         };
-        let checkpoint = read_checkpoint(&read(&spec.model)?)
-            .map_err(|error| failed(RunStage::Read)(&error))?
-            .model;
-        let pieces = read_tokenizer(&read(&spec.tokenizer)?, checkpoint.shape().vocabulary())
+        let (model_bytes, tokenizer_bytes) = (read(&spec.model)?, read(&spec.tokenizer)?);
+        // The run's key: the files' bytes, every other part of the spec but
+        // its name, and the program, whose library and machine make it.
+        let key = options.saved_runs.map(|_| {
+            let inputs = RunSpec {
+                name: String::new(),
+                model: PathBuf::new(),
+                tokenizer: PathBuf::new(),
+                ..spec.clone()
+            };
+            RunKey::builder()
+                .part("model", &model_bytes)
+                .part("tokenizer", &tokenizer_bytes)
+                .part("spec", format!("{inputs:?}").as_bytes())
+                .executable()
+                .map(RunKeyBuilder::finish)
+                .map_err(|error| format!("the program cannot be read: {error}"))
+        });
+        let (found, unreadable) = match (options.saved_runs, &key) {
+            (Some(directory), Some(Ok(key))) => match SavedRun::load(directory, *key) {
+                Ok(found) => (found, None),
+                Err(error) => (None, Some(error.to_string())),
+            },
+            _ => (None, None),
+        };
+        let checkpoint =
+            read_checkpoint(&model_bytes).map_err(|error| failed(RunStage::Read)(&error))?.model;
+        let pieces = read_tokenizer(&tokenizer_bytes, checkpoint.shape().vocabulary())
             .map_err(|error| failed(RunStage::Read)(&error))?;
         let vocabulary =
             Rc::new(vocabulary(&pieces).map_err(|error| failed(RunStage::Read)(&error))?);
@@ -178,7 +264,7 @@ impl RecordedRun {
             tokens: PromptTokens::Spaced { begin: BEGINNING },
             empty: &empty,
         };
-        let options = WindowOptions {
+        let window_options = WindowOptions {
             count: spec.tokens,
             end: None,
             width: spec.window.width,
@@ -188,16 +274,36 @@ impl RecordedRun {
             Some(table) => Drawing::Drawn { table, seed },
             None => Drawing::Greatest,
         };
-        let run = window::shown::<LlamaGeneration, InterleavedSink>(
-            &mut library,
-            (&model, &show),
-            prompt,
-            options,
-            drawing,
-            policy,
-            |_| (),
-        )
-        .map_err(|error| failed(RunStage::Run)(&error))?;
+        let (run, saved) = match found {
+            Some(run) => (run, SavedRunUse::Loaded),
+            None => {
+                let shown = window::shown::<LlamaGeneration, InterleavedSink>(
+                    &mut library,
+                    (&model, &show),
+                    prompt,
+                    window_options,
+                    drawing,
+                    policy,
+                    |_| (),
+                )
+                .map_err(|error| failed(RunStage::Run)(&error))?;
+                let run = SavedRun {
+                    prompt: shown.prompt,
+                    tokens: shown.tokens,
+                    steps: shown.steps,
+                    journal: shown.journal,
+                };
+                let saved = match (options.saved_runs, key) {
+                    (Some(directory), Some(Ok(key))) => SavedRunUse::Made {
+                        unreadable,
+                        saved: run.save(directory, key).map_err(|error| error.to_string()),
+                    },
+                    (Some(_), Some(Err(why))) => SavedRunUse::Made { unreadable, saved: Err(why) },
+                    _ => SavedRunUse::NotAsked,
+                };
+                (run, saved)
+            }
+        };
         let previous = run.prompt.last().copied();
         let decoded = decode_all(&vocabulary, previous, &run.tokens)
             .map_err(|error| failed(RunStage::Run)(&error))?;
@@ -227,7 +333,14 @@ impl RecordedRun {
             pages,
             tokens: run.tokens,
             text,
+            saved,
         })
+    }
+
+    /// What became of its saved copy.
+    #[must_use]
+    pub fn saved(&self) -> &SavedRunUse {
+        &self.saved
     }
 
     /// The constants the journal is rebuilt with.

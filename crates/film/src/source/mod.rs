@@ -17,7 +17,8 @@ use crate::storyboard::BeatPosition;
 pub use self::machine::{MachineSourceOptions, MachineStepLimit, MachineTerm};
 pub use self::ribbon::Ribbon;
 pub use self::run::{
-    BlockLevel, Blocks, PageNumber, RecordedRun, RunPage, RunStage, RunTerm, RunTermOptions,
+    BlockLevel, Blocks, PageNumber, RecordOptions, RecordedRun, RunPage, RunStage, RunTerm,
+    RunTermOptions, SavedRunUse,
 };
 pub use self::stepped::{StepLimit, SteppedTerm, read_term};
 

@@ -27,8 +27,8 @@ use crate::raster::{Accumulator, Canvas, TextWriter};
 use crate::schedule::ScheduleError;
 use crate::source::exhibit::exhibit;
 use crate::source::{
-    MachineSourceOptions, MachineTerm, RecordedRun, Reduction, RunPage, RunTerm, RunTermOptions,
-    SourceError, StepLimit, SteppedTerm, read_term,
+    MachineSourceOptions, MachineTerm, RecordOptions, RecordedRun, Reduction, RunPage, RunTerm,
+    RunTermOptions, SourceError, StepLimit, SteppedTerm, read_term,
 };
 use crate::storyboard::{
     CopyTint, Corner, Counter, Engine, LayerIndex, MarkRule, RunIndex, RunView, SourceSpec,
@@ -49,6 +49,14 @@ const CARD_TREE_LIMIT: TreeLimit = TreeLimit::positions(1 << 22);
 /// at a quarter of its size, as it only measures the terms it reads.
 const SAMPLER_OPTIONS: RunTermOptions =
     RunTermOptions { store: RunTermOptions::DEFAULT.store / 4, ..RunTermOptions::DEFAULT };
+
+/// How a director makes what it needs before the first frame.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct DirectorOptions<'a> {
+    /// A directory of saved runs, which each run is read from if it was
+    /// saved there, and saved in once made if it was not.
+    pub saved_runs: Option<&'a std::path::Path>,
+}
 
 /// Why a frame could not be made.
 #[derive(Debug)]
@@ -124,6 +132,8 @@ enum Going {
 /// Makes the frames of a storyboard, one after another.
 pub struct Director {
     storyboard: Storyboard,
+    /// The runs its layers show, as they were made.
+    runs: Vec<Rc<RecordedRun>>,
     slots: Vec<Slot>,
     layers: Vec<LayerState>,
     canvas: Canvas,
@@ -155,6 +165,20 @@ impl Director {
     ///
     /// Fails if a term cannot be read.
     pub fn new(storyboard: Storyboard) -> Result<Self, FilmError> {
+        Self::new_with(storyboard, DirectorOptions::default())
+    }
+
+    /// The director of `storyboard` as [`new`](Self::new) makes it, its
+    /// runs recorded as `options` says.
+    ///
+    /// # Errors
+    ///
+    /// Fails if a term cannot be read.
+    pub fn new_with(
+        storyboard: Storyboard,
+        options: DirectorOptions<'_>,
+    ) -> Result<Self, FilmError> {
+        let record = RecordOptions { saved_runs: options.saved_runs };
         let needs_library = storyboard.layers.iter().any(|layer| {
             matches!(layer.source, SourceSpec::Term { .. } | SourceSpec::Exhibit { .. })
         });
@@ -196,8 +220,10 @@ impl Director {
                     let recorded = match &runs[*run] {
                         Some(recorded) => Rc::clone(recorded),
                         None => {
-                            let recorded =
-                                Rc::new(RecordedRun::new(&storyboard.runs[*run]).map_err(failed)?);
+                            let recorded = Rc::new(
+                                RecordedRun::new_with(&storyboard.runs[*run], record)
+                                    .map_err(failed)?,
+                            );
                             runs[*run] = Some(Rc::clone(&recorded));
                             recorded
                         }
@@ -279,6 +305,7 @@ impl Director {
         let size = storyboard.film.size;
         Ok(Self {
             storyboard,
+            runs: runs.into_iter().flatten().collect(),
             slots,
             layers,
             canvas: Canvas::new(size),
@@ -290,6 +317,12 @@ impl Director {
             next: FrameIndex::FIRST,
             captions: Vec::new(),
         })
+    }
+
+    /// The runs its layers show, in the order the storyboard writes them,
+    /// each with what became of its saved copy.
+    pub fn runs(&self) -> impl Iterator<Item = &RecordedRun> {
+        self.runs.iter().map(Rc::as_ref)
     }
 
     /// The storyboard.
@@ -659,15 +692,16 @@ mod tests {
                 }
             }
             assert!(seen_rows.0 <= seen_rows.1, "frame {frame}: no term");
-            // Inside the room, a pixel for the edges of lines.
+            // Inside the room, a pixel and a half for the edges of lines,
+            // which a line in motion between pixels spreads over two.
             let (top, bottom) = (seen_rows.0 as f64, seen_rows.1 as f64 + 1.0);
             let (left, right) = (seen_columns.0 as f64, seen_columns.1 as f64 + 1.0);
             assert!(
-                top >= rows.0 - 1.0 && bottom <= rows.1 + 1.0,
+                top >= rows.0 - 1.5 && bottom <= rows.1 + 1.5,
                 "frame {frame}: rows {top} to {bottom}, the room {rows:?}"
             );
             assert!(
-                left >= columns.0 - 1.0 && right <= columns.1 + 1.0,
+                left >= columns.0 - 1.5 && right <= columns.1 + 1.5,
                 "frame {frame}: columns {left} to {right}, the room {columns:?}"
             );
             // Its middle on the room's, within two pixels for the faint

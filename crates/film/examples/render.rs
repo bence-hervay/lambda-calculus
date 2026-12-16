@@ -5,6 +5,7 @@
 //! cargo run --release -p lambda-film --example render -- crates/film/storyboards/church-add.film add.mp4
 //! cargo run --release -p lambda-film --example render -- STORYBOARD OUT.mp4 --frames 300..600
 //! cargo run --release -p lambda-film --example render -- STORYBOARD --stills 0,90,180 DIRECTORY
+//! cargo run --release -p lambda-film --example render -- STORYBOARD OUT.mp4 --smaller 2 --rate 20
 //! ```
 //!
 //! `--frames A..B` makes frames `A` to `B − 1` only, having sought frame
@@ -12,24 +13,109 @@
 //! film render in parallel and are joined after: the shots before `A`'s
 //! and the cards of its own are only counted, and the rest gone through.
 //! `--stills` writes the frames listed as `frame-NNNNNN.png` into a
-//! directory, seeking each.
-//! Every run states what each frame cost.
+//! directory, seeking each. `--smaller N` previews the film at a fraction
+//! of its size, every size fixed in pixels divided by `N` exactly, and
+//! `--rate R` at `R` frames a second, every time kept in seconds; frames
+//! are counted at the rate drawn. `--saved-runs DIRECTORY` reads each run
+//! from its saved copy there, if the same program saved it from the same
+//! files, and saves it there once made. Options come in any order after
+//! the storyboard, and any other word is refused.
+//! Every run states what each frame cost; its first line is the film's
+//! frames, size and rate as drawn, and the time it took to set up.
 
+use std::num::NonZeroU32;
+use std::path::Path;
 use std::process::ExitCode;
 use std::time::Instant;
 
 use lambda_film::output::{VideoOptions, VideoWriter, write_png};
-use lambda_film::time::FrameIndex;
-use lambda_film::{Director, read};
+use lambda_film::storyboard::{FrameSize, PreviewOptions};
+use lambda_film::time::{FrameIndex, FrameRate};
+use lambda_film::{Director, DirectorOptions, read};
+
+const USAGE: &str = "usage: render STORYBOARD (OUT.mp4 [--frames A..B] | --stills N,N,… DIRECTORY) \
+                     [--smaller N] [--rate R] [--saved-runs DIRECTORY]";
+
+/// What the command line asks for.
+struct Request<'a> {
+    storyboard: &'a str,
+    output: Output<'a>,
+    frames: Option<(u32, u32)>,
+    smaller: Option<NonZeroU32>,
+    rate: Option<FrameRate>,
+    saved_runs: Option<&'a Path>,
+}
+
+/// Where the frames go.
+enum Output<'a> {
+    Video(&'a str),
+    Stills { list: &'a str, directory: &'a str },
+}
+
+fn parse(arguments: &[String]) -> Result<Request<'_>, String> {
+    let mut words = arguments.iter().map(String::as_str);
+    let storyboard = words.next().ok_or(USAGE)?;
+    let (mut video, mut stills, mut frames, mut smaller, mut rate, mut saved_runs) =
+        (None, None, None, None, None, None);
+    let count = |text: &str, what: &str| {
+        text.parse::<u32>().map_err(|_| format!("not {what}: {text}\n{USAGE}"))
+    };
+    while let Some(word) = words.next() {
+        let mut value = |what: &str| words.next().ok_or(format!("{word} needs {what}\n{USAGE}"));
+        match word {
+            "--frames" => {
+                let range = value("a range of frames A..B")?;
+                let (first, end) = range.split_once("..").ok_or(format!("not a range: {range}"))?;
+                frames = Some((count(first, "a frame")?, count(end, "a frame")?));
+            }
+            "--stills" => {
+                let list = value("a list of frames")?;
+                let directory = value("a directory")?;
+                stills = Some((list, directory));
+            }
+            "--smaller" => {
+                let divisor = count(value("a divisor")?, "a divisor")?;
+                smaller = Some(NonZeroU32::new(divisor).ok_or("--smaller 0 makes nothing")?);
+            }
+            "--rate" => {
+                let frames = count(value("frames a second")?, "frames a second")?;
+                let frames = NonZeroU32::new(frames).ok_or("--rate 0 makes nothing")?;
+                rate = Some(FrameRate::new(frames));
+            }
+            "--saved-runs" => saved_runs = Some(Path::new(value("a directory")?)),
+            option if option.starts_with("--") => {
+                return Err(format!("unknown option {option}\n{USAGE}"));
+            }
+            out if video.is_none() && stills.is_none() => video = Some(out),
+            extra => return Err(format!("unexpected {extra}\n{USAGE}")),
+        }
+    }
+    let output = match (video, stills, frames) {
+        (Some(out), None, _) => Output::Video(out),
+        (None, Some((list, directory)), None) => Output::Stills { list, directory },
+        (None, Some(_), Some(_)) => return Err(format!("--frames is for a video\n{USAGE}")),
+        (Some(_), Some(_), _) | (None, None, _) => return Err(USAGE.into()),
+    };
+    Ok(Request { storyboard, output, frames, smaller, rate, saved_runs })
+}
 
 fn run(arguments: &[String]) -> Result<(), String> {
-    let usage = "usage: render STORYBOARD (OUT.mp4 [--frames A..B] | --stills N,N,… DIRECTORY)";
-    let path = arguments.first().ok_or(usage)?;
+    let request = parse(arguments)?;
+    let path = request.storyboard;
     let text = std::fs::read_to_string(path).map_err(|error| format!("{path}: {error}"))?;
-    let storyboard = read(&text).map_err(|error| format!("{path}:{}", error.render(&text)))?;
+    let mut storyboard = read(&text).map_err(|error| format!("{path}:{}", error.render(&text)))?;
+    if request.smaller.is_some() || request.rate.is_some() {
+        let options = PreviewOptions {
+            divisor: request.smaller.unwrap_or(NonZeroU32::MIN),
+            rate: request.rate.unwrap_or(storyboard.film.rate),
+        };
+        storyboard = storyboard.previewed(options).map_err(|error| error.to_string())?;
+    }
     let (size, rate) = (storyboard.film.size, storyboard.film.rate);
     let started = Instant::now();
-    let mut director = Director::new(storyboard).map_err(|error| error.to_string())?;
+    let options = DirectorOptions { saved_runs: request.saved_runs };
+    let mut director =
+        Director::new_with(storyboard, options).map_err(|error| error.to_string())?;
     let frames = director.frames();
     eprintln!(
         "{frames} frames of {}x{} at {}; set up in {:.2} s",
@@ -38,51 +124,22 @@ fn run(arguments: &[String]) -> Result<(), String> {
         rate,
         started.elapsed().as_secs_f64()
     );
-    let rest = &arguments[1..];
-    if rest.first().map(String::as_str) == Some("--stills") {
-        let list = rest.get(1).ok_or(usage)?;
-        let directory = rest.get(2).ok_or(usage)?;
-        std::fs::create_dir_all(directory).map_err(|error| format!("{directory}: {error}"))?;
-        let mut wanted: Vec<u32> = list
-            .split(',')
-            .map(|frame| frame.parse().map_err(|_| format!("not a frame: {frame}")))
-            .collect::<Result<_, _>>()?;
-        wanted.sort_unstable();
-        wanted.dedup();
-        wanted.retain(|&frame| frame < frames);
-        for frame in wanted {
-            let index = FrameIndex::new(frame);
-            let begun = Instant::now();
-            director.seek(index).map_err(|error| error.to_string())?;
-            let sought = begun.elapsed().as_secs_f64();
-            let pixels = director.draw(index).map_err(|error| error.to_string())?;
-            let file = format!("{directory}/frame-{frame:06}.png");
-            write_png(file.as_ref(), size, pixels).map_err(|error| error.to_string())?;
-            eprintln!(
-                "{file}: sought in {sought:.1} s, drawn in {:.1} s",
-                begun.elapsed().as_secs_f64() - sought
-            );
-        }
-        return Ok(());
+    for run in director.runs() {
+        eprintln!("a run: {}", run.saved());
     }
-    let out = rest.first().ok_or(usage)?;
-    let (first, end) = match rest.get(1).map(String::as_str) {
-        Some("--frames") => {
-            let range = rest.get(2).ok_or(usage)?;
-            let (first, end) = range.split_once("..").ok_or(usage)?;
-            let number =
-                |text: &str| text.parse::<u32>().map_err(|_| format!("not a frame: {text}"));
-            (number(first)?, number(end)?.min(frames))
+    let out = match request.output {
+        Output::Stills { list, directory } => {
+            return stills(&mut director, (list, directory), size);
         }
-        Some(other) => return Err(format!("unknown option {other}\n{usage}")),
-        None => (0, frames),
+        Output::Video(out) => out,
     };
+    let (first, end) = request.frames.map_or((0, frames), |(first, end)| (first, end.min(frames)));
     let mut video = VideoWriter::start(out.as_ref(), size, rate, VideoOptions::DEFAULT)
         .map_err(|error| error.to_string())?;
     let first = first.min(end);
     let begun = Instant::now();
     director.seek(FrameIndex::new(first)).map_err(|error| error.to_string())?;
-    eprintln!("frame {first} sought in {:.1} s", begun.elapsed().as_secs_f64());
+    eprintln!("frame {first} sought in {:.3} s", begun.elapsed().as_secs_f64());
     let mut drawing = 0.0f64;
     for frame in first..end {
         let index = FrameIndex::new(frame);
@@ -98,6 +155,36 @@ fn run(arguments: &[String]) -> Result<(), String> {
         started.elapsed().as_secs_f64(),
         1000.0 * drawing / f64::from(drawn)
     );
+    Ok(())
+}
+
+/// Writes the frames `list` names into `directory`, seeking each.
+fn stills(
+    director: &mut Director,
+    (list, directory): (&str, &str),
+    size: FrameSize,
+) -> Result<(), String> {
+    std::fs::create_dir_all(directory).map_err(|error| format!("{directory}: {error}"))?;
+    let mut wanted: Vec<u32> = list
+        .split(',')
+        .map(|frame| frame.parse().map_err(|_| format!("not a frame: {frame}")))
+        .collect::<Result<_, _>>()?;
+    wanted.sort_unstable();
+    wanted.dedup();
+    wanted.retain(|&frame| frame < director.frames());
+    for frame in wanted {
+        let index = FrameIndex::new(frame);
+        let begun = Instant::now();
+        director.seek(index).map_err(|error| error.to_string())?;
+        let sought = begun.elapsed().as_secs_f64();
+        let pixels = director.draw(index).map_err(|error| error.to_string())?;
+        let file = format!("{directory}/frame-{frame:06}.png");
+        write_png(file.as_ref(), size, pixels).map_err(|error| error.to_string())?;
+        eprintln!(
+            "{file}: sought in {sought:.3} s, drawn in {:.3} s",
+            begun.elapsed().as_secs_f64() - sought
+        );
+    }
     Ok(())
 }
 

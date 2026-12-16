@@ -260,9 +260,10 @@ fn block_edge(at: f64, (start, scale): (f64, f64), whole: bool) -> f64 {
 /// The pixels of unscii-8 a line of text is high, at scale one.
 const FONT_LINE: u32 = 8;
 
-/// The fewest frames a step lasts that is shown in motion; faster steps
-/// are mixed.
-const WATCHABLE_FRAMES: f64 = 8.0;
+/// The shortest time a step lasts that is shown in motion, eight frames
+/// at sixty a second; faster steps are mixed. A time, so that a film
+/// previewed at another rate shows the same steps in motion.
+const WATCHABLE: f64 = 8.0 / 60.0;
 
 /// The most bits of binary lambda calculus of any state of the term of
 /// `slot`, from the first to the last: what its count of bits is laid out
@@ -620,7 +621,7 @@ impl LayerState {
 
         // A step slow enough to watch moves, and so does a state held
         // still, unless its tree is too large to follow.
-        let watchable = moment.step_length.get() * f64::from(film.rate.get()) >= WATCHABLE_FRAMES;
+        let watchable = moment.step_length.get() >= WATCHABLE;
         let standing = moment.step_length.get() == 0.0;
         // A card's words stand for parts of its term, whose colours are
         // carried through every step, shown in motion however quick.
