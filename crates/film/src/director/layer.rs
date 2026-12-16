@@ -1028,8 +1028,8 @@ impl LayerState {
         // A card's term is drawn on every frame in the middle of its room,
         // the free part of the card less half the margin of its camera, as
         // that margin moves from key to key, as large as fits at one scale
-        // across and down, but stretched across to a sixteenth of the
-        // room's width and down to an eighth of its height if it is less.
+        // across and down, but stretched across to an eighth of the room's
+        // width and down to a quarter of its height if it is less.
         let view = if layer.card.is_some() {
             let margin = match key_index.checked_sub(1) {
                 Some(before) => {

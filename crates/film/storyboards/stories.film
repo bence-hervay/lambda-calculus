@@ -16,8 +16,8 @@
 -- as square tiles edge to edge, its lit pixels in the result's colour and
 -- the rest faint. A card's term is drawn on every frame in
 -- the middle of its room, as large as fits at one scale across and down,
--- but stretched across to a sixteenth of the room's width and down to an
--- eighth of its height where it would fill less; still from when its last
+-- but stretched across to an eighth of the room's width and down to a
+-- quarter of its height where it would fill less; still from when its last
 -- step lands; and over every text but the result in flight. In a step, the link fades as it goes with the copy that lands
 -- on the leftmost occurrence, on that copy's foot and on the line the
 -- function hangs from; an argument no copy is made of slides right by its

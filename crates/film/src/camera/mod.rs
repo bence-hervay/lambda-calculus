@@ -210,10 +210,10 @@ pub fn follow(current: View, target: View, elapsed: f64, constant: f64) -> View 
 }
 
 /// The least part of its room's width that [`centred`] fills.
-pub const LEAST_ACROSS: f64 = 1.0 / 16.0;
+pub const LEAST_ACROSS: f64 = 1.0 / 8.0;
 
 /// The least part of its room's height that [`centred`] fills.
-pub const LEAST_DOWN: f64 = 1.0 / 8.0;
+pub const LEAST_DOWN: f64 = 1.0 / 4.0;
 
 /// The view that draws `wanted`, a box of the picture, as large as fits in
 /// `room`, a part of `screen`, at one scale across and down, but a pixel of
@@ -410,23 +410,23 @@ mod tests {
     }
 
     #[test]
-    fn a_centred_view_stretches_a_thin_target_to_a_sixteenth_across_and_an_eighth_down() {
+    fn a_centred_view_stretches_a_thin_target_to_an_eighth_across_and_a_quarter_down() {
         let room = ScreenRect { left: 100.0, top: 200.0, width: 1600.0, height: 600.0 };
         // A line of a term 8000 wide and 20 high: at one scale, 0.2, it
-        // would be 4 pixels high; it is stretched down to fill an eighth of
+        // would be 4 pixels high; it is stretched down to fill a quarter of
         // the room's height, and still fills its width.
         let thin = PictureBox { left: 0.0, top: 0.0, right: 8000.0, bottom: 20.0 };
         let (view, (across, down)) = centred(thin, (room, SCREEN), LARGEST_PIXEL);
-        assert!(close(across, 0.2) && close(20.0 * down, 600.0 / 8.0), "{across} {down}");
+        assert!(close(across, 0.2) && close(20.0 * down, 600.0 / 4.0), "{across} {down}");
         assert!(shows_within(view, thin, room));
-        // One far higher than wide is stretched across to a sixteenth of
-        // the room's width.
+        // One far higher than wide is stretched across to an eighth of the
+        // room's width.
         let tall = PictureBox { left: 0.0, top: 0.0, right: 6.0, bottom: 6000.0 };
         let (_, (across, down)) = centred(tall, (room, SCREEN), LARGEST_PIXEL);
-        assert!(close(down, 0.1) && close(6.0 * across, 1600.0 / 16.0), "{across} {down}");
-        // One more than a sixteenth of the room's width at one scale keeps
+        assert!(close(down, 0.1) && close(6.0 * across, 1600.0 / 8.0), "{across} {down}");
+        // One more than an eighth of the room's width at one scale keeps
         // it.
-        let narrow = PictureBox { left: 0.0, top: 0.0, right: 60.0, bottom: 300.0 };
+        let narrow = PictureBox { left: 0.0, top: 0.0, right: 120.0, bottom: 300.0 };
         let (_, (across, down)) = centred(narrow, (room, SCREEN), LARGEST_PIXEL);
         assert!(close(across, 2.0) && close(down, 2.0), "{across} {down}");
         // A small one keeps its proportions at the largest pixel.

@@ -746,8 +746,8 @@ mod tests {
 
     /// Checks that on every frame of `storyboard`'s card, its term is in
     /// the middle of its room, as large as fits at one scale across and
-    /// down, but stretched across to a sixteenth of the room's width and
-    /// down to an eighth of its height where it would fill less; and how
+    /// down, but stretched across to an eighth of the room's width and
+    /// down to a quarter of its height where it would fill less; and how
     /// many frames it is stretched on.
     fn card_fills_its_room(storyboard: Storyboard) -> usize {
         let layer = &storyboard.layers[0];
@@ -808,14 +808,14 @@ mod tests {
             if across.max(down) < largest * (1.0 - 1e-9) {
                 let short = (room.0 - (bottom - top)).min(room.1 - (right - left));
                 assert!(short <= 3.0, "frame {frame}: {short} pixels short of the room");
-                // At one scale, unless it would fill less than a sixteenth
-                // of the room's width or an eighth of its height: then
+                // At one scale, unless it would fill less than an eighth of
+                // the room's width or a quarter of its height: then
                 // stretched that way to fill that much, and no more.
-                let (high, wide) = (room.0 / 8.0, room.1 / 16.0);
+                let (high, wide) = (room.0 / 4.0, room.1 / 8.0);
                 assert!(bottom - top >= high - 3.0, "frame {frame}: {} high", bottom - top);
                 assert!(right - left >= wide - 3.0, "frame {frame}: {} wide", right - left);
             }
-            let (high, wide) = (room.0 / 8.0, room.1 / 16.0);
+            let (high, wide) = (room.0 / 4.0, room.1 / 8.0);
             if across > down * (1.0 + 1e-9) {
                 assert!((right - left - wide).abs() <= 3.0, "frame {frame}: stretched across");
                 stretched += 1;
