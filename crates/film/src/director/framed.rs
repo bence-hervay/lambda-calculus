@@ -92,9 +92,9 @@ pub(super) struct Colouring<'a> {
     pub marks: &'a [(TermId, Rgb)],
 }
 
-/// The most subterms the diagram's framing marks in one pass over the
-/// term: lambda-diagram's own limit on `frame_coverage_marked`, which it
-/// does not export.
+/// The most marks the diagram's framing takes in one pass over the term,
+/// each a set of subterms: lambda-diagram's own limit on
+/// `frame_coverage_marked_sets`, which it does not export.
 const MARKS_AT_ONCE: usize = 8;
 
 /// Adds the picture of `term`, as `view` shows it on a layer of `size`
@@ -107,9 +107,12 @@ const MARKS_AT_ONCE: usize = 8;
 /// from the picture's corner, so that what a box counts does not change
 /// as the view moves.
 ///
-/// Marks past the first eight are framed in further passes, each as long
-/// as the first, and what they cover is taken from the rest; so marks of
-/// different passes are best not nested.
+/// The marks of one colour are one mark of the diagram's, so that a pass
+/// over the term frames eight colours, however many subterms each has;
+/// where two subterms of a colour share a box, its light is the share of
+/// it their lines cover together. Colours past the first eight are framed
+/// in further passes, each as long as the first, and what they cover is
+/// taken from the rest; so marks of different passes are best not nested.
 ///
 /// # Errors
 ///
@@ -211,36 +214,46 @@ pub(super) fn draw_framed(
         draw(&coverages, plain, &[], accumulator);
         return Ok(());
     }
-    let passes = marked_passes(layouter, (store, term), frame, marks)?;
+    let groups = by_colour(marks);
+    let passes = marked_passes(layouter, (store, term), frame, &groups)?;
     let later: Vec<&Coverages> = passes[1..].iter().flat_map(|pass| &pass.marks).collect();
     draw(&passes[0].rest, plain, &later, accumulator);
-    for (pass, batch) in passes.iter().zip(marks.chunks(MARKS_AT_ONCE)) {
-        for (coverages, &(_, colour)) in pass.marks.iter().zip(batch) {
-            draw(coverages, colour, &[], accumulator);
+    for (pass, batch) in passes.iter().zip(groups.chunks(MARKS_AT_ONCE)) {
+        for (coverages, (_, colour)) in pass.marks.iter().zip(batch) {
+            draw(coverages, *colour, &[], accumulator);
         }
     }
     Ok(())
 }
 
-/// The passes of the framing that mark `marks`, eight at a time.
+/// `marks` grouped by colour: the subterms of each colour, in the order
+/// the colours first come.
+fn by_colour(marks: &[(TermId, Rgb)]) -> Vec<(Vec<TermId>, Rgb)> {
+    let mut groups: Vec<(Vec<TermId>, Rgb)> = Vec::new();
+    for &(term, colour) in marks {
+        match groups.iter_mut().find(|(_, known)| *known == colour) {
+            Some((terms, _)) => terms.push(term),
+            None => groups.push((vec![term], colour)),
+        }
+    }
+    groups
+}
+
+/// The passes of the framing that mark `groups`, each a colour's
+/// subterms, eight colours at a time.
 fn marked_passes(
     layouter: &mut Layouter,
     (store, term): (&TermStore, TermId),
     frame: Frame,
-    marks: &[(TermId, Rgb)],
+    groups: &[(Vec<TermId>, Rgb)],
 ) -> Result<Vec<MarkedCoverages>, Error> {
-    let mut passes = Vec::new();
-    for batch in marks.chunks(MARKS_AT_ONCE) {
-        let terms: Vec<TermId> = batch.iter().map(|&(term, _)| term).collect();
-        passes.push(layouter.frame_coverage_marked(
-            store,
-            term,
-            frame,
-            &terms,
-            PixelLimit::DEFAULT,
-        )?);
-    }
-    Ok(passes)
+    groups
+        .chunks(MARKS_AT_ONCE)
+        .map(|batch| {
+            let sets: Vec<&[TermId]> = batch.iter().map(|(terms, _)| terms.as_slice()).collect();
+            layouter.frame_coverage_marked_sets(store, term, frame, &sets, PixelLimit::DEFAULT)
+        })
+        .collect()
 }
 
 /// Adds the picture as [`draw_framed`] does where a pixel of the layer
@@ -295,12 +308,13 @@ fn draw_pixels(
         add(&layouter.frame_coverage(store, term, frame, PixelLimit::DEFAULT)?, plain, &[]);
         return Ok(());
     }
-    let passes = marked_passes(layouter, (store, term), frame, marks)?;
+    let groups = by_colour(marks);
+    let passes = marked_passes(layouter, (store, term), frame, &groups)?;
     let later: Vec<&Coverages> = passes[1..].iter().flat_map(|pass| &pass.marks).collect();
     add(&passes[0].rest, plain, &later);
-    for (pass, batch) in passes.iter().zip(marks.chunks(MARKS_AT_ONCE)) {
-        for (coverages, &(_, colour)) in pass.marks.iter().zip(batch) {
-            add(coverages, colour, &[]);
+    for (pass, batch) in passes.iter().zip(groups.chunks(MARKS_AT_ONCE)) {
+        for (coverages, (_, colour)) in pass.marks.iter().zip(batch) {
+            add(coverages, *colour, &[]);
         }
     }
     Ok(())
@@ -314,6 +328,41 @@ mod tests {
     fn every_pixel_is_coloured_by_the_marks_that_light_it_however_many_they_are() {
         // Ten closed terms side by side, each marked in a colour of its
         // own: two passes, the second's taken from the rest of the first.
+        pixels_are_coloured_by_their_marks(10);
+        // And in two colours, every other one alike: one pass.
+        pixels_are_coloured_by_their_marks(2);
+    }
+
+    #[test]
+    fn the_marks_of_one_colour_are_one_mark_of_the_diagram_s() {
+        let (red, blue, green) = (Rgb::grey(0.2), Rgb::grey(0.4), Rgb::grey(0.6));
+        let mut store = TermStore::new();
+        let terms: Vec<TermId> = ["λx. x", "λx y. x", "λx y. y", "λf x. f x", "λf x. f (f x)"]
+            .iter()
+            .map(|text| lambda_syntax::named::parse(text, &mut store).unwrap())
+            .collect();
+        let marks = [
+            (terms[0], red),
+            (terms[1], blue),
+            (terms[2], red),
+            (terms[3], green),
+            (terms[4], blue),
+        ];
+        assert_eq!(
+            by_colour(&marks),
+            [
+                (vec![terms[0], terms[2]], red),
+                (vec![terms[1], terms[4]], blue),
+                (vec![terms[3]], green)
+            ]
+        );
+        assert!(by_colour(&[]).is_empty());
+    }
+
+    /// Checks that ten closed terms side by side, marked in `colours`
+    /// colours in turn, colour every lit pixel of the picture as each
+    /// marked alone does, or plain.
+    fn pixels_are_coloured_by_their_marks(colours: usize) {
         let mut store = TermStore::new();
         let numerals: Vec<String> = (1..=10)
             .map(|count| format!("(λf x. {}x{})", "f (".repeat(count), ")".repeat(count)))
@@ -325,7 +374,7 @@ mod tests {
             .enumerate()
             .map(|(index, numeral)| {
                 let numeral = lambda_syntax::named::parse(numeral, &mut store).unwrap();
-                let hue = crate::colour::Hue::new(index as f32 * 36.0).unwrap();
+                let hue = crate::colour::Hue::new((index % colours) as f32 * 36.0).unwrap();
                 (numeral, Rgb::of_hue(hue))
             })
             .collect();
