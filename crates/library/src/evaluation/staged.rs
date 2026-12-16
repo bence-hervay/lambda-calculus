@@ -78,6 +78,13 @@ impl Descents {
     /// No descent: an application the caller asked for.
     pub const NONE: Self = Self(0);
 
+    /// `count` descents: the place of an application that was recorded,
+    /// read back, as from a journal kept on disk.
+    #[must_use]
+    pub const fn new(count: u32) -> Self {
+        Self(count)
+    }
+
     /// The number of descents.
     #[must_use]
     pub const fn get(self) -> u32 {

@@ -10,8 +10,8 @@ use lambda_term::{Index, TermDigest, TermId, TermStore, term_digest};
 
 use super::{
     Application, ArgumentVisitor, Arguments, Built, Component, ComponentIdentity, Constant,
-    Evaluator, Held, HeldName, HeldTerm, Kept, Log, Native, Observer, Origin, Output, Passed,
-    Shared, SharedValue, Stage, Staged, StagedError, TermCell, native,
+    Descents, Evaluator, Held, HeldName, HeldTerm, Kept, Log, Native, Observer, Origin, Output,
+    Passed, Shared, SharedValue, Stage, Staged, StagedError, TermCell, native,
 };
 use crate::components::data::matrix::{RowApply, apply_by_rows};
 use crate::components::model::llama::{Multiplier, RescaledRows, Rescaling, WeightMatrix};
@@ -147,6 +147,14 @@ impl Component for Missing {
 
     fn native<E: Evaluator>(_: &mut E, (x,): Passed<'_, Self>) -> Result<Integer, E::Error> {
         Ok(x.clone())
+    }
+}
+
+#[test]
+fn descents_made_from_a_count_give_it_back() {
+    assert_eq!(Descents::new(0), Descents::NONE);
+    for count in [0, 1, 7, u32::MAX] {
+        assert_eq!(Descents::new(count).get(), count);
     }
 }
 
