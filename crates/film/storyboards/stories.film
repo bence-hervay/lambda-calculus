@@ -350,7 +350,7 @@ layer whole/run
     tint    #ffffff
     camera  at 0s fit whole squeeze margin 0%
     camera  at 15.2s fit display area -90,1232,486,1556 keep margin 0% over 4s
-    camera  at 18.2s fit display area -90,-60,2783,1556 keep margin 0% over 3s
+    camera  at 18.2s fit display area -90,-230,3085,1556 keep margin 0% over 2.5s
     camera  at 20.2s fit display top 50% margin 4.1667% over 3.3s
     camera  at 28.3s fit whole squeeze margin 0% over 1.2s
     follow  0s
