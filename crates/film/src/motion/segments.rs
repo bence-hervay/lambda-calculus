@@ -33,10 +33,16 @@
 //!    as the occurrence it replaces is red, so that the copies keep the
 //!    lengths of their occurrences. Every other segment of `A` goes to its
 //!    counterpart in the copy.
-//! 4. **Discarded argument.** If `x` does not occur, `A` stays where it
-//!    is as it fades.
-//! 5. **Link.** The application's link stays where the step starts
-//!    drawing it, beside the line the function hangs on, as it fades.
+//! 4. **Discarded argument.** If `x` does not occur, `A` slides right by
+//!    its own width as it fades.
+//! 5. **Link.** The application's link, drawn beside the line the
+//!    function hangs on, goes with the copy that takes the place of the
+//!    leftmost occurrence of `x`: its right end stays on that copy's foot,
+//!    on the row under it, and its left end beside the line the function
+//!    hangs on, wherever the two go, so that it stretches or shrinks
+//!    between them, to nothing if the occurrence is that line. If `x` does
+//!    not occur, it slides right with `A`, keeping its length. It fades as
+//!    it goes.
 //! 6. **Everything else**, the context and the body, goes from its place
 //!    before the step to its place after it.
 //!
@@ -142,6 +148,17 @@ impl Segment {
         match self {
             Self::Down { column, top, .. } => Self::Down { column, top, bottom: top },
             Self::Across { row, left, .. } => Self::Across { row, left, right: left },
+        }
+    }
+
+    /// The same line moved `by` to the right.
+    #[must_use]
+    pub fn moved_right(self, by: f64) -> Self {
+        match self {
+            Self::Down { column, top, bottom } => Self::Down { column: column + by, top, bottom },
+            Self::Across { row, left, right } => {
+                Self::Across { row, left: left + by, right: right + by }
+            }
         }
     }
 
@@ -290,8 +307,11 @@ pub enum Pairing {
     Shrinks,
     /// The redex's application link, drawn from the right edge of the
     /// line the function hangs from, or from where it starts if that is
-    /// further right, so that it never covers the line, which stays where
-    /// it is as it fades.
+    /// further right, so that it never covers the line, which fades as it
+    /// goes with the copy that takes the place of the leftmost occurrence,
+    /// its right end on that copy's foot and its left end beside the line
+    /// the function hangs from, wherever the two go; or with an argument
+    /// no copy is made of, keeping its length.
     Link,
     /// A piece of the redex's abstraction line over one occurrence of its
     /// variable, cut half way between the occurrences' lines: it goes with
@@ -303,8 +323,8 @@ pub enum Pairing {
         /// The copy that takes the place of its occurrence.
         copy: u32,
     },
-    /// A node of an argument no copy is made of, which stays where it is
-    /// as it fades.
+    /// A node of an argument no copy is made of, which slides right by the
+    /// argument's width as it fades, out of the way of the step.
     FadesOut,
 }
 
@@ -531,6 +551,17 @@ pub fn pairs(
         _ => f64::INFINITY,
     };
     let (root, _) = cut_at(from[leftmost.index()], link);
+    // How far an argument no copy is made of slides: its width.
+    let dropped = if provenance.copies() == 0 {
+        let argument = provenance.argument();
+        let end = before.place(argument).end;
+        (argument.index()..end.index())
+            .map(|at| from[at].rectangle())
+            .reduce(PictureBox::union)
+            .map_or(0.0, |whole| whole.right - whole.left)
+    } else {
+        0.0
+    };
     let from_of =
         |position: Position| if position == leftmost { root } else { from[position.index()] };
     let mut pairs = Vec::with_capacity(to.len() + 2 + provenance.copies() as usize);
@@ -557,7 +588,7 @@ pub fn pairs(
         let (target, pairing, after) = match *departure {
             Departure::Context | Departure::Body => continue,
             Departure::Argument if provenance.copies() > 0 => continue,
-            Departure::Argument => (segment, Pairing::FadesOut, None),
+            Departure::Argument => (segment.moved_right(dropped), Pairing::FadesOut, None),
             Departure::Occurrence { copy } => {
                 let (leftmost, _, lower) = cut(copy);
                 let Segment::Down { top, bottom, .. } = segment else {
@@ -601,10 +632,13 @@ pub fn pairs(
                 continue;
             }
             Departure::Redex if position == provenance.redex() => {
+                // It slides with an argument no copy is made of; where it
+                // goes with a copy is known once the lines it stays on are
+                // paired.
                 let drawn = beside_its_line(before, from, position);
                 pairs.push(Pair {
                     from: drawn,
-                    to: drawn,
+                    to: drawn.moved_right(dropped),
                     pairing: Pairing::Link,
                     before: position,
                     after: None,
@@ -615,7 +649,59 @@ pub fn pairs(
         };
         pairs.push(Pair { from: segment, to: target, pairing, before: position, after });
     }
+    if provenance.copies() > 0
+        && let Some(link) = pairs.iter().position(|pair| pair.pairing == Pairing::Link)
+        && let Some(to) = attached_link(before, from, provenance, (&pairs, leftmost))
+    {
+        pairs[link].to = to;
+    }
     pairs
+}
+
+/// Where the redex's link of the step `provenance` describes, from the
+/// diagram of `before`, whose node segments are `from`, ends, given the
+/// `pairs` of the step and the argument's `leftmost` variable: with its
+/// right end on the foot of the copy that takes the place of the leftmost
+/// occurrence, on the row under it, and its left end as far right of the
+/// line its function hangs from as it starts, wherever those go. Each end
+/// is a fixed distance from a line that goes on the step's one easing, so
+/// that the link stays on both all the way. None if there is no such link.
+fn attached_link(
+    before: &Tree,
+    from: &[Segment],
+    provenance: &Provenance,
+    (pairs, leftmost): (&[Pair], Position),
+) -> Option<Segment> {
+    let redex = provenance.redex();
+    let Segment::Across { row, left, right } = beside_its_line(before, from, redex) else {
+        return None;
+    };
+    // The line the function hangs from, and where it goes.
+    let hung = leftmost_variable(before, Position(redex.0 + 1));
+    let Segment::Down { column: bar, .. } = from[hung.index()] else { return None };
+    let goes = pairs.iter().find(|pair| {
+        pair.before == hung && matches!(pair.pairing, Pairing::Same | Pairing::Occurrence)
+    })?;
+    let Segment::Down { column: bar_to, .. } = goes.to else { return None };
+    // The root of the copy that takes the place of the leftmost
+    // occurrence, the first counted from the left, which the argument's
+    // goes to.
+    let root = pairs
+        .iter()
+        .find(|pair| pair.before == leftmost && pair.pairing == Pairing::Copied { copy: 0 })?;
+    let (
+        Segment::Down { column: foot, bottom, .. },
+        Segment::Down { column: foot_to, bottom: bottom_to, .. },
+    ) = (root.from, root.to)
+    else {
+        return None;
+    };
+    let right_to = foot_to + (right - foot);
+    Some(Segment::Across {
+        row: bottom_to + (row - bottom),
+        left: (bar_to + (left - bar)).min(right_to),
+        right: right_to,
+    })
 }
 
 /// The pieces the line `bar` of the redex's abstraction, at `position`, is

@@ -176,6 +176,16 @@ fn beside_its_line(before: &Tree, provenance: &Provenance) -> Segment {
     }
 }
 
+/// The width of the argument of the step `provenance` describes, from the
+/// diagram `before`.
+fn dropped_width(before: &Tree, provenance: &Provenance) -> f64 {
+    let from = node_segments(before);
+    let argument = provenance.argument();
+    let end = before.place(argument).end.index();
+    let whole = (argument.index()..end).map(|at| from[at].rectangle()).reduce(PictureBox::union);
+    whole.map_or(0.0, |whole| whole.right - whole.left)
+}
+
 /// The pairs of the step from `before` to `after`.
 fn pairs_of(before: &Tree, after: &Tree, provenance: &Provenance) -> Vec<Pair> {
     let (from, to) = (node_segments(before), node_segments(after));
@@ -736,18 +746,26 @@ fn every_segment_of_both_diagrams_is_accounted_for_exactly_once() {
                         assert_eq!(provenance.copies(), 0, "{}", at(pair));
                         assert_eq!(pair.to, pair.from.shrunk_to_start(), "{}", at(pair));
                     }
-                    // The link, and an argument nothing is made of, stay
-                    // where they are as they fade.
+                    // The link goes with the copy on the leftmost
+                    // occurrence, or slides with an argument nothing is
+                    // made of, keeping its length; an argument nothing is
+                    // made of slides right by its width as it fades.
                     Pairing::Link => {
                         assert_eq!(pair.before, provenance.redex(), "{}", at(pair));
-                        assert_eq!(pair.to, pair.from, "{}", at(pair));
+                        assert!(pair.from.length() > 0.0, "{}", at(pair));
+                        if provenance.copies() == 0 {
+                            let by = dropped_width(before, provenance);
+                            assert_eq!(pair.to, pair.from.moved_right(by), "{}", at(pair));
+                        }
                     }
                     Pairing::FadesOut => {
                         let argument = provenance.argument();
                         let end = before.place(argument).end;
                         assert_eq!(provenance.copies(), 0, "{}", at(pair));
                         assert!(argument <= pair.before && pair.before < end, "{}", at(pair));
-                        assert_eq!(pair.to, pair.from, "{}", at(pair));
+                        let by = dropped_width(before, provenance);
+                        assert!(by >= 1.0, "{}", at(pair));
+                        assert_eq!(pair.to, pair.from.moved_right(by), "{}", at(pair));
                     }
                     // The binder's pieces are its whole line, each a unit
                     // wide in the end, a unit above the foot of its copy's
@@ -860,16 +878,18 @@ fn a_copying_step_carries_a_whole_copy_to_each_occurrence_and_leaves_its_line_in
     assert_eq!((second.after, second.to), (Some(Position(4)), down(5.5, 2.0, 2.0)));
     assert_eq!(find(4, Pairing::Extension).to, down(5.5, 2.0, 3.0));
     assert_eq!(from[4], down(5.5, 1.0, 3.0));
-    // The body's application stays, and the redex's link stays where it
-    // is, drawn from the right edge of the first occurrence's line, which
-    // it hangs on, so as never to cover it.
+    // The body's application stays. The redex's link, drawn from the
+    // right edge of the first occurrence's line, which it hangs on, so as
+    // never to cover it, goes with the first copy, its right end on the
+    // copy's foot and on the row under it, its left end on that line,
+    // which the copy lands on: so it shrinks to nothing on the body's link.
     assert_eq!(find(2, Pairing::Same).after, Some(Position(0)));
     let Segment::Across { row: body, .. } = find(2, Pairing::Same).to else {
         panic!("a link runs across");
     };
     assert_eq!(body, 2.5);
     assert_eq!(find(0, Pairing::Link).from, across(4.5, 2.0, 10.0));
-    assert_eq!(find(0, Pairing::Link).to, across(4.5, 2.0, 10.0));
+    assert_eq!(find(0, Pairing::Link).to, across(2.5, 2.0, 2.0));
     // `λx` is cut half way between the occurrences, and each piece shrinks
     // onto its copy's line, to the unit over it, a unit above the copy's
     // foot.
@@ -1098,8 +1118,80 @@ fn a_binder_s_pieces_turn_with_their_occurrences() {
     }
 }
 
+/// Checks the redex's link of the step from `before` to `after` that
+/// `provenance` describes, named `named`, at every part of [`PROGRESSES`]
+/// of a morph timed by `timing`: drawn from the right edge of the line its
+/// function hangs from to its own right end, it fades as the step goes;
+/// with copies, its left end stays as far right of that line, its right
+/// end as far right of the foot of the first copy and its row as far
+/// under it as they start, its row on that line, which reaches it; with
+/// none, it keeps its length, sliding with the argument.
+fn link_follows(named: &str, (before, after): (&Tree, &Tree), provenance: &Provenance) {
+    let timing = Timing::new(Motion::DEFAULT);
+    let pairs = pairs_of(before, after, provenance);
+    let from = node_segments(before);
+    let redex = provenance.redex();
+    let links: Vec<&Pair> = pairs.iter().filter(|pair| pair.pairing == Pairing::Link).collect();
+    assert_eq!(links.len(), 1, "{named}");
+    let link = links[0];
+    assert_eq!(link.before, redex, "{named}");
+    let hung = leftmost_variable(before, Position(redex.0 + 1));
+    let Segment::Down { column, .. } = from[hung.index()] else { panic!("a line runs down") };
+    let ((drawn, row), (right, _)) = link.from.ends();
+    let (_, (whole, _)) = from[redex.index()].ends();
+    assert_eq!(right, whole, "{named}");
+    assert!(drawn >= column + 0.5 && drawn < right, "{named}");
+    // The line the function hangs from, in its pieces, and the first
+    // copy's root.
+    let bar: Vec<&Pair> = pairs
+        .iter()
+        .filter(|pair| pair.before == hung)
+        .filter(|pair| {
+            matches!(pair.pairing, Pairing::Same | Pairing::Occurrence | Pairing::Extension)
+        })
+        .collect();
+    let root = leftmost_variable(before, provenance.argument());
+    let copy = pairs
+        .iter()
+        .find(|pair| pair.before == root && pair.pairing == Pairing::Copied { copy: 0 });
+    let colours = colours();
+    let tween = Tween::new((before, after), provenance, &resting(&colours, before), &colours);
+    for progress in PROGRESSES {
+        let within = within_at(&timing, progress);
+        let eased = timing.progress(within);
+        let mut inks = Vec::new();
+        tween.inks(within, &timing, &mut inks);
+        let at = format!("{named} at {progress}");
+        let Some(ink) = inks.iter().find(|ink| ink.from == link.from && ink.to == link.to) else {
+            assert!(eased >= 1.0, "{at}");
+            continue;
+        };
+        assert!((f64::from(ink.opacity) - (1.0 - eased)).abs() < 1e-6, "{at}");
+        let ((left, now), (right_now, _)) = ink.segment().ends();
+        assert!(left <= right_now, "{at}");
+        let Some(copy) = copy else {
+            assert!((right_now - left - (right - drawn)).abs() < 1e-9, "{at}");
+            continue;
+        };
+        let Segment::Down { column: line, top, bottom } = bar[0].from.mixed(bar[0].to, eased)
+        else {
+            panic!("a line runs down")
+        };
+        let (top, bottom) = bar.iter().fold((top, bottom), |(top, bottom), pair| {
+            let ((_, upper), (_, lower)) = pair.from.mixed(pair.to, eased).ends();
+            (top.min(upper), bottom.max(lower))
+        });
+        let ((foot, _), (_, foot_row)) = copy.from.mixed(copy.to, eased).ends();
+        let ((started, _), (_, started_row)) = copy.from.ends();
+        assert!((left - line - (drawn - column)).abs() < 1e-9, "{at}: {left} beside {line}");
+        assert!((right_now - foot - (right - started)).abs() < 1e-9, "{at}: {right_now} {foot}");
+        assert!((now - foot_row - (row - started_row)).abs() < 1e-9, "{at}: {now} {foot_row}");
+        assert!(top <= now && now <= bottom, "{at}: {now} off {top}..{bottom}");
+    }
+}
+
 #[test]
-fn a_redex_s_link_stays_where_it_is_drawn_beside_the_line_it_hangs_on_as_it_fades() {
+fn a_redex_s_link_stays_on_the_line_it_hangs_on_and_on_the_first_copy_s_foot_as_it_fades() {
     let mut store = TermStore::new();
     let texts = [
         "λz. (λx. x x) (λy. z y)",
@@ -1108,57 +1200,33 @@ fn a_redex_s_link_stays_where_it_is_drawn_beside_the_line_it_hangs_on_as_it_fade
         "λa. (λx y. y x x) (λb. a b)",
         "(λm n f x. m f (n f x)) (λf x. f (f x)) (λf x. f x)",
         "(λx y. y) (λa. a)",
+        "λf. (λx. f x) f",
+        "λf g. (λx. f (g x)) (λy. y)",
     ];
     let mut checked = 0;
     for text in texts {
         for (index, (before, after, provenance)) in steps(&mut store, text).iter().enumerate() {
-            let named = format!("{text} {index}");
-            let pairs = pairs_of(before, after, provenance);
-            let redex = provenance.redex();
-            let links: Vec<&Pair> =
-                pairs.iter().filter(|pair| pair.pairing == Pairing::Link).collect();
-            assert_eq!(links.len(), 1, "{named}");
-            let link = links[0];
-            assert_eq!(link.before, redex, "{named}");
-            // Where it is drawn as the step starts, the whole way.
-            assert_eq!(link.to, link.from, "{named}");
-            // Drawn from the right edge of the line the function hangs
-            // from, the function's leftmost, to its own right end.
-            let hung = leftmost_variable(before, Position(redex.0 + 1));
-            let Segment::Down { column, .. } = node_segments(before)[hung.index()] else {
-                panic!("a line runs down")
-            };
-            let ((drawn, _), (right, _)) = link.from.ends();
-            let (_, (whole, _)) = node_segments(before)[redex.index()].ends();
-            assert_eq!(right, whole, "{named}");
-            assert!(drawn >= column + 0.5 && drawn < right, "{named}");
-            // It fades as the step goes, and has gone at its end.
-            let colours = colours();
-            let tween =
-                Tween::new((before, after), provenance, &resting(&colours, before), &colours);
-            let timing = Timing::new(Motion::DEFAULT);
-            for progress in PROGRESSES {
-                let within = within_at(&timing, progress);
-                let mut inks = Vec::new();
-                tween.inks(within, &timing, &mut inks);
-                let ink = inks.iter().find(|ink| ink.from == link.from && ink.to == link.to);
-                let eased = timing.progress(within);
-                match ink {
-                    Some(ink) => {
-                        assert!((f64::from(ink.opacity) - (1.0 - eased)).abs() < 1e-6, "{named}");
-                        assert_eq!(ink.segment(), link.from, "{named}");
-                    }
-                    None => assert!(eased >= 1.0, "{named} at {progress}"),
-                }
-            }
+            link_follows(&format!("{text} {index}"), (before, after), provenance);
             checked += 1;
         }
     }
-    assert!(checked > 5);
+    assert!(checked > 10);
 }
 
 #[test]
-fn an_argument_no_copy_is_made_of_stays_where_it_is_as_it_fades() {
+fn every_card_step_s_link_stays_on_the_lines_it_joins_as_it_fades() {
+    let mut checked = 0;
+    for (name, _, steps) in card_steps() {
+        for (index, (before, after, provenance)) in steps.iter().enumerate() {
+            link_follows(&format!("{name} step {index}"), (before, after), provenance);
+            checked += 1;
+        }
+    }
+    assert!(checked > 400);
+}
+
+#[test]
+fn an_argument_no_copy_is_made_of_slides_right_by_its_width_as_it_fades_and_the_link_with_it() {
     let mut store = TermStore::new();
     let mut checked = 0;
     for text in ["(λx y. y) (λa. a)", "(λx. λy. y) (λa b. b a)", "λz. (λx. z) (λa. a a)"] {
@@ -1170,13 +1238,17 @@ fn an_argument_no_copy_is_made_of_stays_where_it_is_as_it_fades() {
             let argument = provenance.argument();
             let end = before.place(argument).end;
             let from = node_segments(&before);
+            let by = dropped_width(&before, &provenance);
             let dropped: Vec<&Pair> =
                 pairs.iter().filter(|pair| pair.pairing == Pairing::FadesOut).collect();
-            // Every line of the argument, each where it is.
+            // Every line of the argument, each by the argument's width.
             assert_eq!(dropped.len(), end.index() - argument.index(), "{text}");
             for pair in dropped {
-                assert_eq!((pair.from, pair.to), (from[pair.before.index()], pair.from), "{text}");
+                let slid = from[pair.before.index()].moved_right(by);
+                assert_eq!((pair.from, pair.to), (from[pair.before.index()], slid), "{text}");
             }
+            let link = pairs.iter().find(|pair| pair.pairing == Pairing::Link).unwrap();
+            assert_eq!(link.to, link.from.moved_right(by), "{text}");
             checked += 1;
         }
     }
@@ -1942,16 +2014,14 @@ fn a_redex_s_link_lights_up_in_its_colour_and_turns_back_to_rest_as_it_fades_bes
     let arrived = resting(&colours, &before);
     let tween = Tween::new((&before, &after), &provenance, &arrived, &colours);
     let timing = Timing::new(Motion::DEFAULT);
-    // The link is the one line across that stays where it is, on the
-    // row 4.5, the pieces of the binder going down to the copies; the
-    // line it hangs on is the first occurrence's, in column 1.5, whose
-    // right edge is 2.0.
+    // The link starts on the row 4.5, from the right edge of the line it
+    // hangs on, the first occurrence's, in column 1.5, whose right edge
+    // is 2.0.
     let link = |within: f64| {
         let mut inks = Vec::new();
         tween.inks(within, &timing, &mut inks);
-        inks.into_iter().find(|ink| {
-            matches!(ink.from, Segment::Across { row, .. } if row == 4.5) && ink.to == ink.from
-        })
+        let drawn = Segment::Across { row: 4.5, left: 2.0, right: 10.0 };
+        inks.into_iter().find(|ink| ink.from == drawn)
     };
     let colour = |within: f64| link(within).map(|ink| ink.colour);
     // Plain at rest as the step starts, lit in its colour as the morph
@@ -2048,38 +2118,25 @@ fn bare(before: &Tree, provenance: &Provenance) -> bool {
     matches!(before.place(provenance.argument()).shape, Shape::Var(_))
 }
 
-/// The lines of the step `provenance` describes, from the diagram
-/// `before`, that the user's draft 8 notes changed: the redex's link, as
-/// the step draws it, and every line of an argument no copy is made of.
-fn link_and_dropped(before: &Tree, provenance: &Provenance) -> Vec<Segment> {
-    let mut lines = vec![beside_its_line(before, provenance)];
-    if provenance.copies() == 0 {
-        let from = node_segments(before);
-        let argument = provenance.argument();
-        lines.extend(&from[argument.index()..before.place(argument).end.index()]);
-    }
-    lines
-}
-
 /// What the motion of f956ba8, which the user approved, drew for every
-/// step of each card at every part of [`PROGRESSES`], but for the lines
-/// [`link_and_dropped`] gives: the card, the steps, and an FNV-1a digest
-/// of every other ink of every frame, and of the light and cover of every
-/// pixel those inks paint on every frame of a picture of a few thousand
-/// pixels, one picture pixel to one pixel.
+/// step of each card at every part of [`PROGRESSES`], but for the redex's
+/// link, which the user's draft 8 notes changed: the card, the steps, and
+/// an FNV-1a digest of every other ink of every frame, and of the light
+/// and cover of every pixel those inks paint on every frame of a picture
+/// of a few thousand pixels, one picture pixel to one pixel.
 const PAINTED_AS_APPROVED: [(&str, usize, u64); 8] = [
-    ("cards/not", 3, 0x086d_c53e_8689_236c),
+    ("cards/not", 3, 0x7624_a14b_d679_16e8),
     ("cards/church-add", 6, 0xd67a_11e8_0f68_1b74),
-    ("cards/binary-add", 41, 0xf0da_3ede_5302_9b0d),
-    ("cards/float-add", 8, 0x64c6_9a7e_5321_99d4),
-    ("cards/matrix", 2, 0x76bc_e8d6_2823_5b87),
+    ("cards/binary-add", 41, 0x17ec_f90a_3440_8270),
+    ("cards/float-add", 8, 0xabf3_8281_8f1f_2765),
+    ("cards/matrix", 2, 0x7a53_f995_c9c2_d02e),
     ("cards/softmax", 0, 0xcbf2_9ce4_8422_2325),
-    ("cards/cache", 156, 0x5f35_8e34_4514_fa7f),
-    ("cards/display", 279, 0x2fe4_9ad3_773b_ec92),
+    ("cards/cache", 156, 0xe50c_ca53_f80e_52e1),
+    ("cards/display", 279, 0x5bcd_7cfc_35f2_dd77),
 ];
 
 #[test]
-fn every_card_step_is_painted_as_approved_but_for_its_link_and_a_dropped_argument() {
+fn every_card_step_is_painted_as_approved_but_for_its_link() {
     let colours = colours();
     let mut found = Vec::new();
     for (name, motion, steps) in card_steps() {
@@ -2093,13 +2150,13 @@ fn every_card_step_is_painted_as_approved_but_for_its_link_and_a_dropped_argumen
         for (before, after, provenance) in &steps {
             let tween =
                 Tween::new((before, after), provenance, &resting(&colours, before), &colours);
-            let changed = link_and_dropped(before, provenance);
+            let link = beside_its_line(before, provenance);
             let whole = PictureBox::union(before.whole(), after.whole());
             for progress in PROGRESSES {
                 let within = within_at(&timing, progress);
                 let mut inks = Vec::new();
                 tween.inks(within, &timing, &mut inks);
-                inks.retain(|ink| !changed.contains(&ink.from));
+                inks.retain(|ink| ink.from != link);
                 digested(format!("{inks:?}").as_bytes());
                 if whole.right * whole.bottom < 40_000.0 {
                     for value in painted_inks(&inks, whole).into_iter().flatten() {

@@ -293,14 +293,16 @@ impl Moving {
 /// direction, so that it moves and lengthens or shortens along itself as
 /// it goes ([`pairs`] says what becomes what). The copies of the argument
 /// all start on the argument, where one is drawn until they part; the
-/// redex's line goes with its occurrences as Ts in their colours, and its
-/// link and an argument nothing is made of fade where they are, the link
-/// turning back to its colour at rest, every one of them as far as the
-/// morph has gone, so that all of them end together. Its colours come and go in phases: at rest
-/// as the step starts, the step's parts light up while nothing moves; they
-/// keep their colours as the lines move, turning as they land, the copies
-/// into theirs; and with nothing moving they go back to rest, which is
-/// where the step ends ([`Timing`]). The lines are drawn in three layers:
+/// redex's line goes with its occurrences as Ts in their colours, its link
+/// fades as it goes with the first copy and the line its function hangs
+/// from, turning back to its colour at rest, and an argument nothing is
+/// made of slides right as it fades, the link with it, every one of them
+/// as far as the morph has gone, so that all of them end together. Its
+/// colours come and go in phases: at rest as the step starts, the step's
+/// parts light up while nothing moves; they keep their colours as the
+/// lines move, turning as they land, the copies into theirs; and with
+/// nothing moving they go back to rest, which is where the step ends
+/// ([`Timing`]). The lines are drawn in three layers:
 /// the rest of the term at the bottom, then what the step works on where
 /// it stands (the occurrences, the redex's line and link, an argument that
 /// fades), and the copies of the argument on top; within each, in the

@@ -20,16 +20,19 @@
 -- fill that much; as it turns white, growing on each axis until it fills
 -- the room across and down alike, as it does from its reduction on; still
 -- from when its last step lands; and over every text but the result in
--- flight. In a step, the link and an argument no copy is made of stay
--- where they are as they fade. Every reduction is one smootherstep from its
--- white start to its white end, slow at either end and quickest in the
--- middle, a few seconds longer for thousands of steps than for a few;
--- every step in it holds a sixth of its time around one smootherstep
--- morph. Every other motion is a smootherstep. Each card then sits small in
--- the grid below and replays all of it over and over, fading out and in
--- again, while the next is introduced. The cards then fly onto the regions
--- of the term of the whole run where their kind of work is done, the term
--- filling the screen, and its colours turn white. The run goes to its
+-- flight. In a step, the link fades as it goes with the copy that lands
+-- on the leftmost occurrence, on that copy's foot and on the line the
+-- function hangs from; an argument no copy is made of slides right by its
+-- width as it fades, the link with it. Every reduction is one
+-- smootherstep from its white start to its white end, slow at either end
+-- and quickest in the middle, a few seconds longer for thousands of steps
+-- than for a few; every step in it holds a sixth of its time around one
+-- smootherstep morph. Every other motion is a smootherstep. Each card then
+-- sits small in the grid below and replays all of it over and over, fading
+-- out and in again, while the next is introduced. The cards then fly onto
+-- the regions of the term of the whole run where their kind of work is
+-- done, the term filling the screen, and its colours turn white. The run
+-- goes to its
 -- first token on one smootherstep, every application bound one after another
 -- and reduced by the machine; the camera glides into the page's display in
 -- the term, to its grid of lines at their actual size, as the token is

@@ -1595,7 +1595,7 @@ mod tests {
     fn a_card_s_steps_are_drawn_line_for_line_as_a_close_up_draws_them() {
         let mut card = Director::new(not_true(true)).unwrap();
         let mut close_up = Director::new(not_true(false)).unwrap();
-        let mut stayed = 0;
+        let mut slid = 0;
         for frame in 0..150 {
             let index = FrameIndex::new(frame);
             card.draw(index).unwrap();
@@ -1607,24 +1607,31 @@ mod tests {
             assert!(!inks.is_empty(), "frame {frame}");
             assert_eq!(inks, &close_up.layers[0].inks, "frame {frame}");
             // In the last step, `true` is applied to nothing that uses it:
-            // it stays where it is as it fades, as the link does, and the
-            // binder of the variable that does not occur shrinks to its
-            // start.
+            // it slides right by its width as it fades, and the link with
+            // it, keeping its length; the binder of the variable that does
+            // not occur shrinks to its start; in the others, the link
+            // shrinks to nothing as the copy lands on the line it hangs on.
             let fading: Vec<_> = inks
                 .iter()
                 .filter(|ink| ink.opacity < 1.0 && ink.progress < 1.0)
                 .filter(|ink| (f64::from(ink.opacity) - (1.0 - ink.progress)).abs() < 1e-6)
                 .collect();
+            let slides = |ink: &Ink| {
+                let ((left, top), _) = ink.from.ends();
+                let ((to_left, to_top), _) = ink.to.ends();
+                let by = to_left - left;
+                by > 0.0 && to_top == top && ink.to == ink.from.moved_right(by)
+            };
             for ink in &fading {
                 assert!(
-                    ink.to == ink.from || ink.to == ink.from.shrunk_to_start(),
+                    slides(ink) || ink.to == ink.from.shrunk_to_start() || ink.to.length() == 0.0,
                     "frame {frame}: {ink:?}"
                 );
             }
-            stayed += fading.iter().filter(|ink| ink.to == ink.from).count();
+            slid += fading.iter().filter(|ink| slides(ink)).count();
         }
-        // The link and the two lines of `true` at least, on some frames.
-        assert!(stayed >= 3);
+        // The link and the lines of `true` at least, on some frames.
+        assert!(slid >= 4);
     }
 
     #[test]

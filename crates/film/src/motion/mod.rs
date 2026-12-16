@@ -25,8 +25,11 @@
 //! its occurrence as a T, in its colours, its arms shrinking to nothing
 //! as the copy lands; if `x` does not occur, the line shrinks to its left
 //! end and fades. The link of the application, drawn beside the line the
-//! function hangs from, and an argument that no copy is made of fade
-//! where they are ([`pairs`]). Every position, length, colour and fade
+//! function hangs from, fades as it goes with the copy that takes the
+//! place of the leftmost occurrence, its right end on that copy's foot and
+//! its left end beside that line; an argument no copy is made of slides
+//! right by its width as it fades, and the link with it ([`pairs`]).
+//! Every position, length, colour and fade
 //! goes by the one easing of the step's [`Timing`], over the same part of
 //! the step: a step lasts a fixed time, and everything in it starts and
 //! ends together, however far it goes. A step's colours come and go in phases:
