@@ -1,6 +1,7 @@
 //! A run a storyboard names, made and measured: what it wrote, the
-//! applications it made by component, and what reading back its term
-//! costs at the beta-steps given, and where its regions are drawn then.
+//! applications it made by component, the beta-step by which each piece
+//! of its text is on its page, and what reading back its term costs at
+//! the beta-steps given, and where its regions are drawn then.
 //!
 //! ```sh
 //! cargo run --release -p lambda-film --example run -- STORYBOARD RUN [STEPS,STEPS,…]
@@ -43,6 +44,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("component\tapplications\tbeta-steps\tfirst starts at");
     for (component, (count, steps, first)) in &components {
         println!("{component}\t{count}\t{steps}\t{first}");
+    }
+    // The prompt is written onto the page by the first append, and each
+    // token by one more: the times a storyboard's beats are set by.
+    println!("append\tends at");
+    for nth in 1.. {
+        let Some((_, end)) = run.application("display_interleaved_append", nth) else { break };
+        println!("{nth}\t{end}");
     }
     let steps: Vec<u64> = match rest.first() {
         Some(list) => list.split(',').map(str::parse).collect::<Result<_, _>>()?,
