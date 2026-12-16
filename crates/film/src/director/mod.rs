@@ -680,14 +680,15 @@ mod tests {
              style move hold 25% tint keep smooth\n    \
              camera at 0s fit whole keep margin 6%\n    \
              title \"Display\" at 0s\n    average at 1.4s over 0.4s\n    stretch at 2s over 0.5s\n    \
-             result \"#X./.X\" hue 120 at 2.7s land 4s\n",
+             result \"#X.X/.X./X.X\" hue 120 at 2.7s land 4s\n",
         )
         .unwrap();
         let size = storyboard.film.size;
         let (width, height) = (size.width as usize, size.height as usize);
         let screen = ScreenRect { left: 0.0, top: 0.0, width: width as f64, height: height as f64 };
         let layout = exhibit("display-draw").unwrap().interleaved().unwrap();
-        let (cycle, cycles) = (f64::from(layout.cycle_side().0), 2.0);
+        let (cycle, cycles) = (f64::from(layout.cycle_side().0), f64::from(layout.cycles().get()));
+        let shape = layout.shape();
         let origin = layout.display_origin();
         let origin = (f64::from(origin.column.get()), f64::from(origin.row.get()));
         let mut director = Director::new(storyboard).unwrap();
@@ -703,12 +704,17 @@ mod tests {
                 let (x, y) = ((x - view.left) * across, (y - view.top) * down);
                 bytes[(y as usize * width + x as usize) * 3 + 1]
             };
-            let pixels = [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(column, row): (u32, u32)| {
-                let x = origin.0 + (f64::from(column) * cycles + 0.5) * cycle;
-                let y = origin.1 + (f64::from(row) * cycles + 0.5) * cycle;
-                (green((x, y)), column == row)
-            });
-            let below = green((origin.0 + 0.5 * cycle, origin.1 + 2.0 * cycles * cycle + 4.0));
+            let pixels: Vec<(u8, bool)> = (0..shape.rows)
+                .flat_map(|row| (0..shape.columns).map(move |column| (column, row)))
+                .map(|(column, row)| {
+                    let x = origin.0 + (f64::from(column) * cycles + 0.5) * cycle;
+                    let y = origin.1 + (f64::from(row) * cycles + 0.5) * cycle;
+                    (green((x, y)), column == row || column + row == 2)
+                })
+                .collect();
+            assert_eq!(pixels.len(), 9);
+            let rows = f64::from(shape.rows);
+            let below = green((origin.0 + 0.5 * cycle, origin.1 + rows * cycles * cycle + 4.0));
             (pixels, below)
         };
         let near = |value: u8, share: f64| (f64::from(value) - share * 255.0).abs() <= 2.0;

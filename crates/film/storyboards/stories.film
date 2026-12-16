@@ -277,11 +277,11 @@ layer cards/display
     camera  at 0s fit whole keep margin 6%
     title   "Display" at 180.10s
     example at 180.60s spread 181.60s rise 183.00s gather 185.00s white 186.40s
-    say     "draw" function hue operation
-    say     "(0,0) and (1,1)" argument 2 hue value
+    say     "Draw" function hue operation
+    say     "(0,0), (0,2), (1,1), (2,0), (2,2)" argument 2 hue value
     average at 202.30s over 1.5s
     stretch at 203.80s over 2.0s
-    result  "#X./.X" hue result at 205.90s land 207.00s
+    result  "#X.X/.X./X.X" hue result at 205.90s land 207.00s
     move    at 208.40s to cell 4,4 of 4x4
     appear  at 180.10s fade 0.5s
     fly     at 217.45s over 1.6s to cards/whole page

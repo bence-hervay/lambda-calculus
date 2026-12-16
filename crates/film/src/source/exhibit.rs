@@ -194,10 +194,11 @@ fn drawn_interleaved(
 }
 
 /// The display the card on drawing draws on, and the pixels it draws, as
-/// columns and rows: a diagonal of a display two by two, each pixel two
-/// cycles across, so that its picture reads plainly.
-const DRAWING: ((Shape, u32), [(u64, u64); 2]) =
-    ((Shape { columns: 2, rows: 2 }, 2), [(0, 0), (1, 1)]);
+/// columns and rows: an X across a display three by three, its corners and
+/// its centre, down each column from the left, each pixel three cycles
+/// across, so that its picture reads plainly.
+const DRAWING: ((Shape, u32), [(u64, u64); 5]) =
+    ((Shape { columns: 3, rows: 3 }, 3), [(0, 0), (0, 2), (1, 1), (2, 0), (2, 2)]);
 
 fn integers<const N: usize>(values: [i64; N]) -> [Integer; N] {
     values.map(Integer::from)
@@ -454,7 +455,7 @@ pub const EXHIBITS: &[Exhibit] = &[
     },
     Exhibit {
         name: "display-draw",
-        description: "\"draw (0,0) and (1,1)\" on a blank interleaved display of two by two",
+        description: "\"Draw (0,0), (0,2), (1,1), (2,0), (2,2)\" on a blank interleaved display of three by three",
         arguments: 2,
         screen: None,
         interleaved: Some(DRAWING.0),
@@ -547,10 +548,13 @@ mod tests {
         let drawn = layout.drawn(&points).unwrap();
         let expected = drawn.term(library.store_mut(), DEFAULT_NODE_LIMIT).unwrap().term();
         assert_eq!(normal.term, expected);
-        // Its diagonal lit, the rest not.
+        // Its X lit, the corners and the centre, the rest not.
         use lambda_library::components::display::grid::Position;
-        for (column, row) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-            assert_eq!(drawn.get(Position { column, row }), column == row, "{column},{row}");
+        for row in 0..3 {
+            for column in 0..3 {
+                let crossed = column == row || column + row == 2;
+                assert_eq!(drawn.get(Position { column, row }), crossed, "{column},{row}");
+            }
         }
     }
 

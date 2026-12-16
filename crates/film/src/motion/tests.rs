@@ -1222,7 +1222,7 @@ fn every_card_step_s_link_stays_on_the_lines_it_joins_as_it_fades() {
             checked += 1;
         }
     }
-    assert!(checked > 400);
+    assert!(checked > 300);
 }
 
 #[test]
@@ -2124,8 +2124,8 @@ fn bare(before: &Tree, provenance: &Provenance) -> bool {
 /// an FNV-1a digest of every other ink of every frame, and of the light
 /// and cover of every pixel those inks paint on every frame of a picture
 /// of a few thousand pixels, one picture pixel to one pixel. The display
-/// card's, by the same motion, since its exhibit became the drawing of
-/// two pixels on an interleaved display.
+/// card's, by the same motion, since its exhibit became the drawing of an
+/// X of five pixels on an interleaved display three by three.
 const PAINTED_AS_APPROVED: [(&str, usize, u64); 8] = [
     ("cards/not", 3, 0x7624_a14b_d679_16e8),
     ("cards/church-add", 6, 0xd67a_11e8_0f68_1b74),
@@ -2134,7 +2134,7 @@ const PAINTED_AS_APPROVED: [(&str, usize, u64); 8] = [
     ("cards/matrix", 2, 0x7a53_f995_c9c2_d02e),
     ("cards/softmax", 0, 0xcbf2_9ce4_8422_2325),
     ("cards/cache", 156, 0xe50c_ca53_f80e_52e1),
-    ("cards/display", 212, 0xa6ee_b518_850b_9acf),
+    ("cards/display", 121, 0x9e00_66c3_fb74_33ff),
 ];
 
 #[test]
