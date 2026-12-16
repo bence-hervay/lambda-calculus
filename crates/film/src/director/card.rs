@@ -57,13 +57,27 @@ impl Counts {
 /// title, and the widest counts at their most if any card counts. Every
 /// card's title and counts are written at the scales at which these two
 /// fit side by side on it, so that cards of one size write them alike.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub(super) struct Widest {
     pub(super) title: usize,
     pub(super) counts: Option<usize>,
+    /// How much of its counts a card writes now, from 1, all of them, to
+    /// 0, none, when its title has the room they leave.
+    pub(super) counting: f64,
+}
+
+impl Default for Widest {
+    fn default() -> Self {
+        Self { title: 0, counts: None, counting: 1.0 }
+    }
 }
 
 impl Widest {
+    /// The same writing, of which a card writes `share` of the counts.
+    pub(super) const fn counting(self, share: f64) -> Self {
+        Self { counting: share, ..self }
+    }
+
     /// The widest writing of `cards`, each with its counts at their most
     /// if it counts.
     pub(super) fn of<'a>(cards: impl IntoIterator<Item = (&'a Card, Option<Counts>)>) -> Self {
@@ -73,7 +87,7 @@ impl Widest {
                 (Some(one), Some(other)) => Some(one.max(other)),
                 (one, other) => one.or(other),
             };
-            Self { title: widest.title.max(title), counts }
+            Self { title: widest.title.max(title), counts, ..widest }
         })
     }
 }
@@ -91,8 +105,11 @@ struct Lines {
     /// The result.
     result: Option<Laid>,
     /// How many characters the widest counts of any card of the film are
-    /// at their most, written in the card's corner.
+    /// at their most, written in the card's corner, if the card writes
+    /// them at all.
     counts: Option<f64>,
+    /// How much of them it writes.
+    counting: f64,
 }
 
 impl Lines {
@@ -104,7 +121,8 @@ impl Lines {
             example,
             starts,
             result: card.result.as_ref().map(|result| lay(&result.text)),
-            counts: widest.counts.map(|across| across as f64),
+            counts: widest.counts.filter(|_| widest.counting > 0.0).map(|across| across as f64),
+            counting: widest.counting.clamp(0.0, 1.0),
         }
     }
 
@@ -122,18 +140,24 @@ impl Lines {
 
 /// The scales of the title and of the counts on a card of `width` ×
 /// `height` among cards whose longest title is `title` characters and
-/// whose widest counts are `counts`, if any card counts: each as large as
-/// a line of its own fits the card's height, the title in
-/// [`TITLE_ROWS`] and the counts in [`CAPTION_ROWS`], unless the longest
-/// title and the widest counts would not then fit side by side, a
-/// character of the counts apart and each its margin from its edge, when
-/// both are shrunk alike until they do.
-fn title_and_counts(counts: Option<f64>, title: usize, (width, height): (f64, f64)) -> (f64, f64) {
+/// whose widest counts are `counts`, if any card counts, of which it
+/// writes `counting`: each as large as a line of its own fits the card's
+/// height, the title in [`TITLE_ROWS`] and the counts in
+/// [`CAPTION_ROWS`], unless the longest title and that share of the widest
+/// counts would not then fit side by side, a character of the counts apart
+/// and each its margin from its edge, when both are shrunk alike until
+/// they do. A card that writes no counts writes its title as large as fits
+/// it alone.
+fn title_and_counts(
+    (counts, counting): (Option<f64>, f64),
+    title: usize,
+    (width, height): (f64, f64),
+) -> (f64, f64) {
     let (title_high, counts_high) =
         (height / (GLYPH * TITLE_ROWS), height / (GLYPH * CAPTION_ROWS));
     let margins = 2.0 * margin(height);
-    let wide = GLYPH
-        * (title_high * title as f64 + counts.map_or(0.0, |across| counts_high * (across + 1.0)));
+    let counted = counts.map_or(0.0, |across| counting * counts_high * (across + 1.0));
+    let wide = GLYPH * (title_high * title as f64 + counted);
     let shrunk = if wide > 0.0 { ((width - margins).max(0.0) / wide).min(1.0) } else { 1.0 };
     (title_high * shrunk, counts_high * shrunk)
 }
@@ -222,7 +246,8 @@ impl Layout {
         let own = card.title.as_ref().map_or(0, |(text, _)| text.chars().count());
         let longest = widest.title.max(own);
         let margin = margin(height);
-        let (title, counts) = title_and_counts(lines.counts, longest, (width, height));
+        let (title, counts) =
+            title_and_counts((lines.counts, lines.counting), longest, (width, height));
         let caption_scale = fit(CAPTION_ROWS, 0.9, caption)
             .min(0.95 * width / (GLYPH * caption.0.max(f64::MIN_POSITIVE)));
         let top = if titled { margin + GLYPH * title * (1.0 + TITLE_MARGIN) } else { 0.0 };
@@ -267,10 +292,11 @@ impl Layout {
             layout.bottom += margin - below;
         }
         // The term's room starts as far below the counts as below the
-        // title.
+        // title, as far as the card writes them.
         if layout.lines.counts.is_some() {
             let below = layout.title_top + GLYPH * layout.count * (2.0 + COUNT_LEADING);
-            layout.top = layout.top.max(below + GLYPH * layout.title * TITLE_MARGIN);
+            let counted = layout.top.max(below + GLYPH * layout.title * TITLE_MARGIN);
+            layout.top += (counted - layout.top) * layout.lines.counting;
         }
         layout.bottom = layout.bottom.min((height - layout.top).max(0.0));
         layout
@@ -594,8 +620,8 @@ pub(super) fn write_texts(card: &Card, local: Seconds, lettering: Lettering, wri
         // has turned white, their right ends still as they grow: the bits
         // of the term the steps reach, and the steps below them, each its
         // number in white and its words in grey.
-        let shown = fade(beats.whitens) * inside;
-        for (line, count) in now.written().iter().enumerate() {
+        let shown = fade(beats.whitens) * inside * lines.counting as f32;
+        for (line, count) in now.written().iter().enumerate().filter(|_| lines.counts.is_some()) {
             let parts = count.parts(plain);
             let parts: Vec<(&str, Rgb)> =
                 parts.iter().map(|(words, colour)| (words.as_str(), tinted(*colour))).collect();
@@ -1301,6 +1327,38 @@ mod tests {
         assert_eq!(cards, 8);
     }
 
+    #[test]
+    fn a_card_that_writes_less_of_its_counts_writes_its_title_larger_up_to_the_largest_that_fits() {
+        let storyboard = stories();
+        let cards: Vec<&Card> =
+            storyboard.layers.iter().filter_map(|layer| layer.card.as_ref()).collect();
+        let film = Widest::of(
+            cards.iter().map(|&card| (card, Some(Counts { steps: 4_926, bits: 3_700_000 }))),
+        );
+        let size = (444.0, 250.0);
+        for &card in &cards {
+            let shares = [1.0, 0.75, 0.5, 0.25, 0.0];
+            let layouts: Vec<Layout> =
+                shares.iter().map(|&share| Layout::new(card, size, film.counting(share))).collect();
+            // Never smaller as the counts go.
+            for pair in layouts.windows(2) {
+                assert!(pair[1].title >= pair[0].title - 1e-12);
+            }
+            // With none, the longest title as large as fits the card's
+            // width between its margins, or its height's share.
+            let none = &layouts[4];
+            assert!(none.lines.counts.is_none());
+            let title_high = size.1 / (GLYPH * TITLE_ROWS);
+            let across = (size.0 - 2.0 * none.title_top()) / (GLYPH * film.title as f64);
+            assert!((none.title - title_high.min(across)).abs() < 1e-9, "{:?}", card.title);
+            assert!(none.title > layouts[0].title, "{:?}", card.title);
+            // The term's room just below the title, the counts' room given
+            // up.
+            let below = none.title_top() + GLYPH * none.title * (1.0 + TITLE_MARGIN);
+            assert!((none.top - below).abs() < 1e-9, "{:?}", card.title);
+        }
+    }
+
     /// Every card of the film with the counts its reduction reaches at
     /// the most.
     fn cards_and_most_counts() -> Vec<(Card, Counts)> {
@@ -1367,7 +1425,8 @@ mod tests {
                 ..Card::default()
             };
             for size in [(1848.0, 440.0), (444.0, 208.0)] {
-                for widest in [Widest::default(), Widest { title: 25, counts: Some(19) }] {
+                let film = Widest { title: 25, counts: Some(19), ..Widest::default() };
+                for widest in [Widest::default(), film] {
                     let laid = |card: &Card| format!("{:?}", Layout::new(card, size, widest));
                     assert_eq!(laid(card), laid(&words), "{:?} at {size:?}", card.title);
                 }
@@ -1570,7 +1629,7 @@ mod tests {
             }
             cards += 1;
             for size in [(1848.0, 440.0), (444.0, 208.0)] {
-                let widest = Widest { title: 25, counts: Some(19) };
+                let widest = Widest { title: 25, counts: Some(19), ..Widest::default() };
                 let layout = Layout::new(card, size, widest);
                 let margin = layout.title_top();
                 let named = format!("{:?} at {size:?}", card.title);

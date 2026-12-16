@@ -31,10 +31,10 @@ use crate::source::{
     RunTermOptions, SourceError, StepLimit, SteppedTerm, read_term,
 };
 use crate::storyboard::{
-    CopyTint, Corner, Counter, Engine, LayerIndex, MarkRule, RunIndex, RunView, SourceSpec,
-    StepStyle, Storyboard,
+    CopyTint, Corner, Counter, Engine, LayerIndex, MarkRule, RunIndex, RunView, ShotIndex,
+    SourceSpec, StepStyle, Storyboard,
 };
-use crate::time::{FrameIndex, Seconds};
+use crate::time::{FrameIndex, Seconds, progress};
 
 /// The most pixels a picture drawn whole may have: two bytes a pixel are
 /// held while it is labelled.
@@ -482,21 +482,43 @@ impl Director {
     }
 
     /// The lines of the counter at `time`: the count of every beta-step
-    /// shown so far, in its corner, and above it the bits of the run's
-    /// term shown then, if one is in view.
+    /// the shot in view has shown so far, in its corner, and above it the
+    /// bits of the run's term shown then, if one is in view; none in a shot
+    /// that hides it, and faded in over a fade at the start of a shot
+    /// after one that hid it.
     fn counter(&mut self, time: Seconds) -> Vec<CounterLine> {
         let film = self.storyboard.film;
-        let Some(Counter { corner, scale }) = film.counter else { return Vec::new() };
-        // The shot in view may move the counter to a corner of its own.
         let shots = &self.storyboard.shots;
         let shot = shots.iter().rposition(|shot| shot.start <= time).unwrap_or(0);
-        let corner = shots[shot].counter.unwrap_or(corner);
+        let Some(Counter { corner, scale }) = self.storyboard.counter_in(ShotIndex(shot)) else {
+            return Vec::new();
+        };
+        let local = time.since(shots[shot].start);
+        let hidden_before = shot
+            .checked_sub(1)
+            .is_some_and(|before| self.storyboard.counter_in(ShotIndex(before)).is_none());
+        let shown_in = if hidden_before {
+            progress(local, Seconds::ZERO, film.tempo.short, film.tempo.easing) as f32
+        } else {
+            1.0
+        };
         // A run's page shows the beta-steps its term counts, and the
-        // layers that show one run's term count its beta-steps once.
+        // layers that show one run's term count its beta-steps once; the
+        // steps of other shots are not counted.
+        let in_shot: Vec<usize> = self
+            .storyboard
+            .layers
+            .iter()
+            .zip(&self.layers)
+            .filter(|(layer, _)| layer.shot.0 == shot)
+            .map(|(_, state)| state.slot)
+            .collect();
         let shown: Vec<(Option<usize>, u64)> = self
             .slots
             .iter()
-            .filter_map(|slot| match &slot.reduction {
+            .enumerate()
+            .filter(|(index, _)| in_shot.contains(index))
+            .filter_map(|(_, slot)| match &slot.reduction {
                 Reduction::Page(_) => None,
                 Reduction::Run(term) => {
                     Some((Some(std::ptr::from_ref(term.run()).addr()), slot.shown))
@@ -514,9 +536,8 @@ impl Director {
             Corner::TopRight | Corner::BottomRight => frame_width - margin - width,
         };
         let (top, bits_top) = counter_tops(corner, frame_height, height, margin);
-        let mut lines = vec![CounterLine { count, place: (left, top), scale, amount: 1.0 }];
+        let mut lines = vec![CounterLine { count, place: (left, top), scale, amount: shown_in }];
         // The run's term most in view, which the count of steps has reached.
-        let local = time.since(shots[shot].start);
         let run = self
             .storyboard
             .layers
@@ -542,7 +563,8 @@ impl Director {
                     frame_width - margin - self.text.width(&count.text(), scale)
                 }
             };
-            lines.push(CounterLine { count, place: (left, bits_top), scale, amount: seen });
+            let amount = seen * shown_in;
+            lines.push(CounterLine { count, place: (left, bits_top), scale, amount });
         }
         lines
     }
@@ -834,6 +856,37 @@ mod tests {
         (first..first + 4)
             .map(|frame| director.draw(FrameIndex::new(frame)).unwrap().to_vec())
             .collect()
+    }
+
+    #[test]
+    fn the_counter_counts_its_own_shot_s_steps_and_fades_in_after_a_shot_that_hid_it() {
+        let storyboard = two_shots();
+        let rate = storyboard.film.rate;
+        let second = rate.frames_in(storyboard.shots[1].start);
+        let counted = |director: &mut Director, frame: u32| {
+            let frame = FrameIndex::new(frame);
+            director.draw(frame).unwrap();
+            let lines = director.counter(rate.time(frame));
+            lines.into_iter().map(|line| (line.count, line.amount)).collect::<Vec<_>>()
+        };
+        // The card's steps are counted in its shot, and not in the next.
+        let mut director = Director::new(storyboard.clone()).unwrap();
+        director.seek(FrameIndex::new(second - 1)).unwrap();
+        let before = counted(&mut director, second - 1);
+        assert!(before.len() == 1 && before[0].0 != Count::steps(0) && before[0].1 == 1.0);
+        assert_eq!(counted(&mut director, second), [(Count::steps(0), 1.0)]);
+        // A shot that hides it shows none, and the next fades it in.
+        let mut hidden = storyboard;
+        hidden.shots[0].counter = crate::storyboard::ShotCounter::Off;
+        let mut director = Director::new(hidden.clone()).unwrap();
+        director.seek(FrameIndex::new(second - 1)).unwrap();
+        assert_eq!(counted(&mut director, second - 1), []);
+        let fade = rate.frames_in(hidden.film.tempo.short);
+        let amounts: Vec<f32> =
+            (second..=second + fade).map(|frame| counted(&mut director, frame)[0].1).collect();
+        assert_eq!(amounts[0], 0.0);
+        assert!(amounts.windows(2).all(|pair| pair[0] < pair[1]));
+        assert_eq!(amounts[amounts.len() - 1], 1.0);
     }
 
     #[test]

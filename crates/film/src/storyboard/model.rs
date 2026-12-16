@@ -32,6 +32,18 @@ impl Storyboard {
     pub fn length(&self) -> Seconds {
         self.shots.last().map_or(Seconds::ZERO, |shot| shot.start.plus(shot.length))
     }
+
+    /// The film's counter as shot `shot` shows it: in the film's corner or
+    /// the shot's own, or none if the film has none or the shot hides it.
+    #[must_use]
+    pub fn counter_in(&self, shot: ShotIndex) -> Option<Counter> {
+        let counter = self.film.counter?;
+        match self.shots[shot.0].counter {
+            ShotCounter::Film => Some(counter),
+            ShotCounter::At(corner) => Some(Counter { corner, ..counter }),
+            ShotCounter::Off => None,
+        }
+    }
 }
 
 /// The size of a frame, in pixels.
@@ -218,11 +230,23 @@ pub struct Shot {
     pub start: Seconds,
     /// How long it lasts.
     pub length: Seconds,
-    /// The corner the film's counter stands in while it lasts, if not the
-    /// film's own.
-    pub counter: Option<Corner>,
+    /// Where the film's counter stands while it lasts.
+    pub counter: ShotCounter,
     /// Where the storyboard declares it.
     pub span: Span,
+}
+
+/// Where a shot shows the film's counter.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum ShotCounter {
+    /// Where the film puts it.
+    #[default]
+    Film,
+    /// In a corner of its own.
+    At(Corner),
+    /// Nowhere: the shot shows no counter, and its grid of cards takes the
+    /// counter's band.
+    Off,
 }
 
 /// One rectangle of the screen during one shot: a reduction, how far it

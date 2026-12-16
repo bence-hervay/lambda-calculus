@@ -11,8 +11,8 @@ use super::model::{
     Appearance, Beat, BeatPosition, Beats, CameraKey, CameraTarget, Caption, CaptionPosition, Card,
     CopyTint, Corner, Counter, Engine, Fade, Film, Fit, Flight, Layer, LayerIndex, MarkRule,
     MarkSpec, Motion, Move, Newest, Outcome, Pace, PageCells, Palette, Place, Replay, RunDrawing,
-    RunIndex, RunRegion, RunSpec, RunView, RunWindow, Said, Shot, ShotIndex, SourceSpec, StandsFor,
-    StepStyle, StepsSpec, Storyboard, Stretch, Tempo, Tone, Turn,
+    RunIndex, RunRegion, RunSpec, RunView, RunWindow, Said, Shot, ShotCounter, ShotIndex,
+    SourceSpec, StandsFor, StepStyle, StepsSpec, Storyboard, Stretch, Tempo, Tone, Turn,
 };
 use super::values::{
     Arguments, bare, colour, count, factor, frame_rate, frame_size, hue, name, named, percent,
@@ -247,11 +247,17 @@ fn read_shot(
         ));
     }
     arguments.finish()?;
-    let mut counter = None;
+    let mut counter = ShotCounter::Film;
     for (line, end) in directives(entry)? {
         let mut arguments = Arguments::new(&line[1..], end);
         match &*line[0].text {
-            "counter" => counter = Some(named::<Corner>(arguments.word("a corner")?)?),
+            "counter" => {
+                counter = if arguments.keyword("off") {
+                    ShotCounter::Off
+                } else {
+                    ShotCounter::At(named::<Corner>(arguments.word("a corner")?)?)
+                };
+            }
             _ => return Err(unknown_directive("shot", &line[0])),
         }
         arguments.finish()?;

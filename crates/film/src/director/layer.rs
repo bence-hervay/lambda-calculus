@@ -385,16 +385,16 @@ impl LayerState {
             let tempo = storyboard.film.tempo;
             let amount = progress(local, step.at, step.over, tempo.easing);
             if amount < 1.0 {
-                let from = Self::placed(place, storyboard);
-                return flown_to(from, Self::placed(step.to, storyboard), amount);
+                let from = Self::placed(place, storyboard, layer.shot);
+                return flown_to(from, Self::placed(step.to, storyboard, layer.shot), amount);
             }
             place = step.to;
         }
-        Self::placed(place, storyboard)
+        Self::placed(place, storyboard, layer.shot)
     }
 
-    /// The rectangle of the frame `place` is.
-    fn placed(place: Place, storyboard: &Storyboard) -> ScreenRect {
+    /// The rectangle of the frame `place` is in shot `shot`.
+    fn placed(place: Place, storyboard: &Storyboard, shot: ShotIndex) -> ScreenRect {
         let size = storyboard.film.size;
         let (width, height) = (f64::from(size.width), f64::from(size.height));
         match place {
@@ -421,10 +421,10 @@ impl LayerState {
                 let gap = (height / 45.0).round();
                 let cell_width =
                     (width - 2.0 * margin - gap * f64::from(columns - 1)) / f64::from(columns);
-                // Room for the film's counter, if it has one, on the side of
-                // its corner: its two lines, the half line between them and
-                // a gap; its margin at least.
-                let (above, below) = match storyboard.film.counter {
+                // Room for the film's counter, if the shot shows one, on the
+                // side of its corner: its two lines, the half line between
+                // them and a gap; its margin at least.
+                let (above, below) = match storyboard.counter_in(shot) {
                     None => (margin, margin),
                     Some(counter) => {
                         let band = margin + 2.5 * f64::from(FONT_LINE * counter.scale) + gap;
@@ -449,13 +449,13 @@ impl LayerState {
     /// The part of `rectangle` the layer's captions, `text_height` pixels
     /// high, leave free.
     fn free_of_captions(
-        &self,
         layer: &Layer,
         rectangle: ScreenRect,
         text_height: i64,
+        widest: Widest,
     ) -> ScreenRect {
         if let Some(card) = &layer.card {
-            let layout = Layout::new(card, (rectangle.width, rectangle.height), self.widest);
+            let layout = Layout::new(card, (rectangle.width, rectangle.height), widest);
             let height = rectangle.height - layout.top - layout.bottom;
             return ScreenRect { top: rectangle.top + layout.top, height, ..rectangle };
         }
@@ -532,6 +532,12 @@ impl LayerState {
         let real = local;
         let (local, inside) =
             layer.card.as_ref().map_or((local, 1.0), |card| replayed(card, local, film.tempo));
+        // A card writes its counts until it first moves, and they fade out
+        // as it does.
+        let widest =
+            self.widest.counting(layer.moves.first().map_or(1.0, |first| {
+                1.0 - progress(real, first.at, first.over, film.tempo.easing)
+            }));
         let shot = &storyboard.shots[layer.shot.0];
         if slot.base_shot != Some(layer.shot) {
             slot.base = slot.shown;
@@ -954,7 +960,7 @@ impl LayerState {
             }
         };
         // The picture keeps clear of the captions.
-        let free = self.free_of_captions(layer, rectangle, text.height(film.text_scale));
+        let free = Self::free_of_captions(layer, rectangle, text.height(film.text_scale), widest);
         // A card's term is drawn on every frame in the middle of its room,
         // the free part of the card less half the margin of its camera, as
         // that margin moves from key to key, as large as fits at one scale
@@ -1090,7 +1096,6 @@ impl LayerState {
         // fades in as they gather.
         let mut shown = 1.0;
         let size = (f64::from(width), f64::from(height));
-        let widest = self.widest;
         let (risen, words) = match (&layer.card, &self.said) {
             (Some(card), Some(_)) => (
                 risen_boxes((card, widest), size, &self.said_boxes, mapping),
@@ -1314,7 +1319,7 @@ impl LayerState {
                 rectangle: card_rectangle,
                 opacity: (opacity, inside),
                 counts,
-                widest: self.widest,
+                widest,
                 tint: coded,
                 plain: film.plain,
             };
@@ -1393,7 +1398,7 @@ impl LayerState {
                 rectangle: card_rectangle,
                 opacity: (opacity, inside),
                 counts,
-                widest: self.widest,
+                widest,
                 tint: coded,
                 plain: film.plain,
             };
@@ -1648,31 +1653,49 @@ mod tests {
     }
 
     #[test]
-    fn no_card_of_the_film_meets_its_counter_but_in_flight() {
+    fn a_card_meets_the_counter_only_in_flight_and_takes_its_band_in_a_shot_that_hides_it() {
         let path =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("storyboards/stories.film");
-        let storyboard = crate::storyboard::read(&std::fs::read_to_string(path).unwrap()).unwrap();
-        let film = storyboard.film;
+        let hidden = crate::storyboard::read(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let film = hidden.film;
         let counter = film.counter.expect("the film counts");
         assert_eq!(counter.corner, Corner::TopRight);
+        // The film's cards write their own counts, and the shot they are
+        // in shows no counter of the film's; shown, it would stand there.
+        let cards: Vec<usize> =
+            (0..hidden.layers.len()).filter(|&index| hidden.layers[index].card.is_some()).collect();
+        let shot = hidden.layers[cards[0]].shot;
+        assert!(cards.iter().all(|&index| hidden.layers[index].shot == shot));
+        assert_eq!(hidden.counter_in(shot), None);
+        let mut counted = hidden.clone();
+        counted.shots[shot.0].counter = crate::storyboard::ShotCounter::Film;
         // The counter's two lines, half a line apart, its margin from the
         // top edge, across the whole width whatever it counts.
         let margin = (f64::from(film.size.height) / 30.0).round();
-        let bottom = margin + 2.5 * f64::from(FONT_LINE * counter.scale);
+        let band = margin + 2.5 * f64::from(FONT_LINE * counter.scale);
         let mut checked = 0;
-        for layer in storyboard.layers.iter().filter(|layer| layer.card.is_some()) {
-            let length = storyboard.shots[layer.shot.0].length.get();
+        let mut highest = (f64::INFINITY, f64::INFINITY);
+        for &index in &cards {
+            let layer = &hidden.layers[index];
+            let length = hidden.shots[shot.0].length.get();
             for tenth in 0..(length * 10.0) as u32 {
                 let local = Seconds::new(f64::from(tenth) / 10.0).unwrap();
                 if layer.fly.is_some_and(|flight| local.get() >= flight.at.get()) {
                     continue;
                 }
-                let rectangle = LayerState::rectangle(layer, &storyboard, local);
-                assert!(rectangle.top > bottom, "{} at {local:?}: {rectangle:?}", layer.name);
+                let shown = LayerState::rectangle(&counted.layers[index], &counted, local);
+                assert!(shown.top > band, "{} at {local:?}: {shown:?}", layer.name);
+                let free = LayerState::rectangle(layer, &hidden, local);
+                assert!(free.top >= margin, "{} at {local:?}: {free:?}", layer.name);
+                highest = (highest.0.min(shown.top), highest.1.min(free.top));
                 checked += 1;
             }
         }
         assert!(checked > 10_000);
+        // Without the counter, the grid's first row reaches up to the
+        // margin.
+        assert_eq!(highest.1, margin);
+        assert!(highest.0 > band);
     }
 
     #[test]
@@ -1981,10 +2004,11 @@ mod tests {
         let layer = &storyboard.layers[0];
         let at = |time: f64| LayerState::rectangle(layer, &storyboard, Seconds::new(time).unwrap());
         let (from, to) = (layer.place, layer.moves[0].to);
-        assert_eq!(at(0.0), LayerState::placed(from, &storyboard));
-        assert_eq!(at(2.0), LayerState::placed(from, &storyboard));
-        assert_eq!(at(3.0), LayerState::placed(to, &storyboard));
-        assert_eq!(at(9.0), LayerState::placed(to, &storyboard));
+        let placed = |place| LayerState::placed(place, &storyboard, layer.shot);
+        assert_eq!(at(0.0), placed(from));
+        assert_eq!(at(2.0), placed(from));
+        assert_eq!(at(3.0), placed(to));
+        assert_eq!(at(9.0), placed(to));
         let half = at(2.5);
         let (start, end) = (at(2.0), at(3.0));
         assert!(half.width < start.width && half.width > end.width);

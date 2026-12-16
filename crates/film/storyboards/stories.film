@@ -36,13 +36,17 @@
 -- and reduced by the machine; the token is written into the page's display
 -- in the term, and the camera goes in towards the display's bottom, where
 -- its lines show it is a diagram, and on without stopping to its first
--- line of text, its grid of lines at about their actual size. The lines give way to their average over blocks of a
--- pixel's side, the blocks take on the display's contrast so that its text
--- shows, the display turns green and moves to its inset, and the rest of
--- the text goes quickly onto it. The film's own counter stands in its top
--- right corner throughout, the count of every beta-reduction shown so far
--- and, while the run is in view, the bits in BLC of its term as it is
--- shown above it; the grid of cards leaves it its band at the top.
+-- line of text, its grid of lines at about their actual size. The lines
+-- give way to their average over blocks of a pixel's side, the blocks take
+-- on the display's contrast so that its text shows, the display turns
+-- green and moves to its inset, and the rest of the text goes quickly onto
+-- it. While the cards are shown each counts its own reduction, the large
+-- card in its corner, and the film shows no counter of its own; a card's
+-- counts fade out as it moves into the grid, where only its title is
+-- written, as large as the longest title fits a cell. Once the run is
+-- shown, the film's counter fades in at the top right: the run's count of
+-- beta-reductions, and above it the bits in BLC of its term as it is
+-- shown.
 film 1920x1080 60fps
     background #000000
     plain      #8a8aa0
@@ -71,6 +75,7 @@ run stories
     draw       0.8 seed 7
 
 shot cards 220.4s
+    counter off
 
 -- The term of the whole run comes up beneath the cards as they gather,
 -- seen close, sixteen pixels of the screen a pixel of the term across and

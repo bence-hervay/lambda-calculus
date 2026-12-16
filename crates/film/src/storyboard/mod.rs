@@ -34,9 +34,9 @@
 //!
 //! | entry              | says                                                       |
 //! |--------------------|------------------------------------------------------------|
-//! | `film SIZE RATE`   | first: the frame and its rate; `background`, `plain` (the colour of unmarked lines), `font unscii-8 scale N`, `counter CORNER [scale N]` (the beta-steps shown so far and above them the bits in BLC of the run's term shown, each number in white and its words in the plain colour, at the font's scale unless it gives one), `tempo EASING SHORT LONG` (how every text and card moves, and every easing a layer does not name; how long a fade takes and how long a move) |
+//! | `film SIZE RATE`   | first: the frame and its rate; `background`, `plain` (the colour of unmarked lines), `font unscii-8 scale N`, `counter CORNER [scale N]` (the beta-steps the shot in view has shown so far and above them the bits in BLC of the run's term shown, each number in white and its words in the plain colour, at the font's scale unless it gives one), `tempo EASING SHORT LONG` (how every text and card moves, and every easing a layer does not name; how long a fade takes and how long a move) |
 //! | `palette`          | names and hues, in degrees, as pairs: `softmax 190`        |
-//! | `shot NAME LENGTH` | a stretch of the film; shots follow one another; `counter CORNER` moves the film's counter to that corner while it lasts |
+//! | `shot NAME LENGTH` | a stretch of the film; shots follow one another; `counter CORNER` moves the film's counter to that corner while it lasts, `counter off` hides it, a grid of cells then taking its band, and the next shot that shows it fades it in |
 //! | `layer SHOT/NAME`  | a rectangle of the screen during a shot                    |
 //! | `run NAME`         | a model's run, made once and shown by layers: `model FILE`, `tokenizer FILE` (llama2.c's), `prompt "TEXT"`, `tokens COUNT`, `window WIDTH,KEEP`, `page CxR`, `policy POLICY`, `draw TEMPERATURE [seed COUNT]` |
 //!
@@ -62,7 +62,7 @@
 //! | `appear`  | `at TIME [fade TIME]` · `leave at TIME`, fading on the film's easing |
 //! | `fly`     | `at TIME over TIME to SHOT/LAYER REGION [EASING]`: the layer moves and shrinks onto the widest piece of a region in view of an earlier layer of the shot, fading as it lands, the film's easing unless given |
 //! | `caption` | `FROM..TO "TEXT" [top\|bottom\|on REGION]`, across the layer or on the widest piece of a region of a run's term in view |
-//! | `move`    | `at TIME [over TIME] to PLACE`, as `place` takes it: the layer moves and grows or shrinks to another place, over the tempo's long time unless given |
+//! | `move`    | `at TIME [over TIME] to PLACE`, as `place` takes it: the layer moves and grows or shrinks to another place, over the tempo's long time unless given; a card's counts fade out over its first move and are not written after it, its title taking the room they leave, as large as the longest title of the film's cards fits |
 //! | `stretch` | `at TIME over TIME [EASING]`, the film's easing unless given: a page's display, drawn as its diagram averaged over blocks of a pixel's side, is shown first as the share of each block its lines light, nearly the same for a lit pixel as for an unlit one, and then with the contrast of its fixed calibration, an unlit pixel's block at three eighths of the layer's colour and a lit one's at five eighths, so that its text shows; with that contrast throughout if not given |
 //! | `turn`    | `HUE\|#rrggbb at TIME over TIME [back at TIME over TIME] [EASING]`, `hue` before a hue: every block of a page's display turns to the colour, as bright as it was, and back to the layer's colour if it says so, both on the film's easing unless given |
 //! | `new`     | `HUE\|#rrggbb fade TIME`, `hue` before a hue: the blocks a page lights for each piece of text it writes are lit in the colour, which fades to the layer's over the time on the tempo's easing |
@@ -90,8 +90,8 @@ pub use self::model::{
     Appearance, Beat, BeatPosition, Beats, CameraKey, CameraTarget, Caption, CaptionPosition, Card,
     CopyTint, Corner, Counter, Engine, Fade, Film, Fit, Flight, FrameSize, Layer, LayerIndex,
     MarkRule, MarkSpec, Motion, Move, Newest, Outcome, Pace, PageCells, Palette, Place, Replay,
-    RunDrawing, RunIndex, RunRegion, RunSpec, RunView, RunWindow, Said, Shot, ShotIndex,
-    SourceSpec, StandsFor, StepStyle, StepsSpec, Storyboard, Stretch, Tempo, Tone, Turn,
+    RunDrawing, RunIndex, RunRegion, RunSpec, RunView, RunWindow, Said, Shot, ShotCounter,
+    ShotIndex, SourceSpec, StandsFor, StepStyle, StepsSpec, Storyboard, Stretch, Tempo, Tone, Turn,
 };
 pub use self::preview::{PreviewError, PreviewOptions};
 pub use self::read::read;
