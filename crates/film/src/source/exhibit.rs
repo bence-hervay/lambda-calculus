@@ -9,6 +9,7 @@
 use std::rc::Rc;
 
 use lambda_library::components::display::grid::{Canvas, Path, Shape, Write};
+use lambda_library::components::display::interleaved::{Cycles, Layout};
 use lambda_library::components::display::pixel::{Binary, PixelSize};
 use lambda_library::components::display::text::{GlyphSet, PageState, TextLayout};
 use lambda_library::number::{Floating, Integer};
@@ -163,6 +164,27 @@ fn drawn(
     let run = components.display.grid.run().apply_to(canvas, store);
     run.apply_to(writes, store).term().term()
 }
+
+/// The pixels at `points`, as columns and rows, drawn on a blank
+/// interleaved display of `shape`, each pixel `cycles` cycles across.
+fn drawn_interleaved(
+    (shape, cycles): (Shape, u32),
+    points: &[(u64, u64)],
+    components: &Components,
+    store: &mut TermStore,
+) -> TermId {
+    let cycles = Cycles::new(cycles).expect("a cycle at least");
+    let layout = Layout::new(shape, cycles).expect("a pixel at least");
+    let canvas = layout.canvas(store, DEFAULT_NODE_LIMIT).expect("a small canvas");
+    let draw = components.display.interleaved.draw().apply(&canvas, store);
+    draw.apply_to(points.to_vec(), store).term().term()
+}
+
+/// The display the card on drawing draws on, and the pixels it draws, as
+/// columns and rows: a diagonal of a display two by two, each pixel two
+/// cycles across, so that its picture reads plainly.
+const DRAWING: ((Shape, u32), [(u64, u64); 2]) =
+    ((Shape { columns: 2, rows: 2 }, 2), [(0, 0), (1, 1)]);
 
 fn integers<const N: usize>(values: [i64; N]) -> [Integer; N] {
     values.map(Integer::from)
@@ -397,6 +419,13 @@ pub const EXHIBITS: &[Exhibit] = &[
         build: |components, store| drawn(&RING, 4, components, store),
     },
     Exhibit {
+        name: "display-draw",
+        description: "\"draw (0,0) and (1,1)\" on a blank interleaved display of two by two",
+        arguments: 2,
+        screen: None,
+        build: |components, store| drawn_interleaved(DRAWING.0, &DRAWING.1, components, store),
+    },
+    Exhibit {
         name: "display-text",
         description: "\"hi\" written on a display",
         arguments: 3,
@@ -468,6 +497,24 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn the_drawing_reduces_to_the_display_with_its_pixels_lit() {
+        use lambda_reduce::Fuel;
+        let StandardLibrary { mut library, components } = StandardLibrary::new();
+        let term = exhibit("display-draw").unwrap().build(&components, &mut library);
+        let normal = library.normalize(term, Fuel::steps(100_000)).unwrap();
+        let ((shape, cycles), points) = DRAWING;
+        let layout = Layout::new(shape, Cycles::new(cycles).unwrap()).unwrap();
+        let drawn = layout.drawn(&points).unwrap();
+        let expected = drawn.term(library.store_mut(), DEFAULT_NODE_LIMIT).unwrap().term();
+        assert_eq!(normal.term, expected);
+        // Its diagonal lit, the rest not.
+        use lambda_library::components::display::grid::Position;
+        for (column, row) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+            assert_eq!(drawn.get(Position { column, row }), column == row, "{column},{row}");
         }
     }
 

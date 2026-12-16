@@ -2123,7 +2123,9 @@ fn bare(before: &Tree, provenance: &Provenance) -> bool {
 /// link, which the user's draft 8 notes changed: the card, the steps, and
 /// an FNV-1a digest of every other ink of every frame, and of the light
 /// and cover of every pixel those inks paint on every frame of a picture
-/// of a few thousand pixels, one picture pixel to one pixel.
+/// of a few thousand pixels, one picture pixel to one pixel. The display
+/// card's, by the same motion, since its exhibit became the drawing of
+/// two pixels on an interleaved display.
 const PAINTED_AS_APPROVED: [(&str, usize, u64); 8] = [
     ("cards/not", 3, 0x7624_a14b_d679_16e8),
     ("cards/church-add", 6, 0xd67a_11e8_0f68_1b74),
@@ -2132,7 +2134,7 @@ const PAINTED_AS_APPROVED: [(&str, usize, u64); 8] = [
     ("cards/matrix", 2, 0x7a53_f995_c9c2_d02e),
     ("cards/softmax", 0, 0xcbf2_9ce4_8422_2325),
     ("cards/cache", 156, 0xe50c_ca53_f80e_52e1),
-    ("cards/display", 279, 0x5bcd_7cfc_35f2_dd77),
+    ("cards/display", 212, 0xa6ee_b518_850b_9acf),
 ];
 
 #[test]

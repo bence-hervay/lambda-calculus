@@ -27,10 +27,10 @@ const STROKE: f64 = 0.15;
 const ARM: (f64, f64) = (0.45, 0.1);
 /// From a bracket's stroke to the entries.
 const BRACKET_ROOM: f64 = 0.75;
-/// From one pixel of a picture to the next, and how much of that a lit
-/// pixel fills.
-const PIXEL: (f64, f64) = (0.55, 0.85);
-/// How strongly a dark pixel shows, so that the display's grid is seen.
+/// The side of a pixel of a picture: its square tiles meet edge to edge,
+/// with no gap and no outline between them.
+const PIXEL: f64 = 0.55;
+/// How strongly a dark pixel shows, so that the display's extent is seen.
 const DARK: f32 = 0.14;
 
 /// A piece of writing at a place, in characters from the top left of
@@ -185,20 +185,18 @@ impl Laid {
         if columns == 0 || !rows.iter().all(fits) {
             return None;
         }
-        let (pitch, filled) = PIXEL;
-        let gap = pitch * (1.0 - filled) / 2.0;
         let mut marks = Vec::new();
         for (row, pixels) in rows.iter().enumerate() {
             for (column, pixel) in pixels.chars().enumerate() {
-                let (left, top) = (column as f64 * pitch, row as f64 * pitch);
+                let (left, top) = (column as f64 * PIXEL, row as f64 * PIXEL);
                 marks.push(Mark::Block {
-                    from: (left + gap, top + gap),
-                    to: (left + pitch - gap, top + pitch - gap),
+                    from: (left, top),
+                    to: (left + PIXEL, top + PIXEL),
                     opacity: if pixel == 'X' { 1.0 } else { DARK },
                 });
             }
         }
-        Some(Self { width: columns as f64 * pitch, height: rows.len() as f64 * pitch, marks })
+        Some(Self { width: columns as f64 * PIXEL, height: rows.len() as f64 * PIXEL, marks })
     }
 }
 
@@ -294,15 +292,24 @@ mod tests {
     #[test]
     fn a_picture_lights_the_pixels_marked_and_shows_the_rest_dark() {
         let laid = lay("#X../.X./..X");
-        assert!((laid.width - 3.0 * PIXEL.0).abs() < 1e-12 && laid.height == laid.width);
-        let shown: Vec<f32> = laid
+        assert!((laid.width - 3.0 * PIXEL).abs() < 1e-12 && laid.height == laid.width);
+        type Tile = ((f64, f64), (f64, f64), f32);
+        let tiles: Vec<Tile> = laid
             .marks
             .iter()
             .filter_map(|mark| match mark {
-                Mark::Block { opacity, .. } => Some(*opacity),
+                Mark::Block { from, to, opacity } => Some((*from, *to, *opacity)),
                 Mark::Text { .. } => None,
             })
             .collect();
+        // Square tiles edge to edge: each ends where the next starts,
+        // across and down, and together they cover the picture.
+        for (index, &(from, to, _)) in tiles.iter().enumerate() {
+            let (column, row) = (index % 3, index / 3);
+            assert_eq!(from, (column as f64 * PIXEL, row as f64 * PIXEL));
+            assert_eq!(to, (from.0 + PIXEL, from.1 + PIXEL));
+        }
+        let shown: Vec<f32> = tiles.iter().map(|&(_, _, opacity)| opacity).collect();
         assert_eq!(shown.len(), 9);
         assert_eq!(shown.iter().filter(|&&opacity| opacity == 1.0).count(), 3);
         assert_eq!(shown[4], 1.0);
