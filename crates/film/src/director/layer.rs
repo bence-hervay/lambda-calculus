@@ -7,8 +7,8 @@ use lambda_library::components::display::pixel::Binary;
 use lambda_term::{TermId, TermStore};
 
 use super::card::{
-    Counts, Layout, Lettering, Writing, draw_parts, part_colour, replayed, risen_boxes, said_boxes,
-    said_parts, word_boxes, write_texts,
+    Counts, Layout, Lettering, Widest, Writing, draw_parts, part_colour, replayed, risen_boxes,
+    said_boxes, said_parts, word_boxes, write_texts,
 };
 use super::counter::BitLengths;
 use super::framed::{Colouring, draw_framed};
@@ -202,8 +202,9 @@ pub(super) struct LayerState {
     steps: Option<u64>,
     schedule: Option<Schedule>,
     view: Option<View>,
-    /// The most BLC bits of any state of a card's term, once known.
-    most_bits: Option<u64>,
+    /// The widest writing of the film's cards, which a card's title and
+    /// counts are scaled to.
+    pub(super) widest: Widest,
     /// Where a card's texts are gathered before they are laid on the frame,
     /// apart from its term.
     lettering: Accumulator,
@@ -238,7 +239,7 @@ const WATCHABLE_FRAMES: f64 = 8.0;
 /// `slot`, from the first to the last: what its count of bits is laid out
 /// for. It belongs to the reduction alone, not to the frame that first
 /// asks.
-fn most_bits(slot: &mut Slot) -> Result<u64, SourceError> {
+pub(super) fn most_bits(slot: &mut Slot) -> Result<u64, SourceError> {
     let total = slot.reduction.total()?;
     slot.reduction.reach(total)?;
     let mut most = 0;
@@ -312,7 +313,7 @@ impl LayerState {
             steps: None,
             schedule: None,
             view: None,
-            most_bits: None,
+            widest: Widest::default(),
             lettering: Accumulator::new(0, 0),
             key: None,
             last: Seconds::ZERO,
@@ -399,11 +400,6 @@ impl LayerState {
         }
     }
 
-    /// The most a card counts, of steps and of bits, once known.
-    fn most_counts(&self) -> Option<Counts> {
-        Some(Counts { steps: self.steps?, bits: self.most_bits? })
-    }
-
     /// The part of `rectangle` the layer's captions, `text_height` pixels
     /// high, leave free.
     fn free_of_captions(
@@ -413,7 +409,7 @@ impl LayerState {
         text_height: i64,
     ) -> ScreenRect {
         if let Some(card) = &layer.card {
-            let layout = Layout::new(card, (rectangle.width, rectangle.height), self.most_counts());
+            let layout = Layout::new(card, (rectangle.width, rectangle.height), self.widest);
             let height = rectangle.height - layout.top - layout.bottom;
             return ScreenRect { top: rectangle.top + layout.top, height, ..rectangle };
         }
@@ -516,9 +512,6 @@ impl LayerState {
                 Schedule::keyed(&keys, layer.fade, shown_for, film.rate, Some(remaining))
             };
             self.schedule = Some(schedule);
-            if layer.card.is_some() {
-                self.most_bits = Some(most_bits(slot).map_err(failed)?);
-            }
         }
         let frame = film.rate.frames_in(local.since(layer.appearance.enter));
         let schedule = self.schedule.as_ref().expect("made above");
@@ -1015,11 +1008,11 @@ impl LayerState {
         // fades in as they gather.
         let mut shown = 1.0;
         let size = (f64::from(width), f64::from(height));
-        let most = self.most_counts();
+        let widest = self.widest;
         let (risen, words) = match (&layer.card, &self.said) {
             (Some(card), Some(_)) => (
-                risen_boxes((card, most), size, &self.said_boxes, mapping),
-                word_boxes((card, most), size),
+                risen_boxes((card, widest), size, &self.said_boxes, mapping),
+                word_boxes((card, widest), size),
             ),
             _ => (Vec::new(), Vec::new()),
         };
@@ -1223,9 +1216,9 @@ impl LayerState {
                 bottom: top + (whole.bottom - whole.top) * mapping.down,
             }
         });
-        let counts = self.most_counts().map(|most| {
-            let steps = counted.max(reached).min(most.steps);
-            (Counts { steps, bits: slot.bits_of(slot.base + steps) }, most)
+        let counts = self.steps.map(|most| {
+            let steps = counted.max(reached).min(most);
+            Counts { steps, bits: slot.bits_of(slot.base + steps) }
         });
         let card_rectangle =
             ScreenRect { width: f64::from(width), height: f64::from(height), ..rectangle };
@@ -1239,6 +1232,7 @@ impl LayerState {
                 rectangle: card_rectangle,
                 opacity: (opacity, inside),
                 counts,
+                widest: self.widest,
                 tint: coded,
                 plain: film.plain,
             };
@@ -1317,6 +1311,7 @@ impl LayerState {
                 rectangle: card_rectangle,
                 opacity: (opacity, inside),
                 counts,
+                widest: self.widest,
                 tint: coded,
                 plain: film.plain,
             };

@@ -17,9 +17,10 @@ use lambda_diagram::{Layouter, PixelLimit, Style};
 use lambda_library::StandardLibrary;
 use lambda_term::{TermId, TermStore};
 
+use self::card::{Counts, Widest};
 pub use self::counter::Count;
 use self::counter::counter_tops;
-use self::layer::{LayerState, Pass, PendingCaption, Slot, caption_tops};
+use self::layer::{LayerState, Pass, PendingCaption, Slot, caption_tops, most_bits};
 use crate::colour::SrgbTable;
 use crate::motion::TreeLimit;
 use crate::raster::{Accumulator, Canvas, TextWriter};
@@ -241,6 +242,22 @@ impl Director {
                 StepStyle::Fade => CopyTint::Keep,
             };
             layers.push(LayerState::new(index, slot, marks, colours, (plain, copies)));
+        }
+        // Every card writes its title and counts at the scales at which the
+        // widest of the film's fit side by side, so each card is reduced to
+        // its end first.
+        let mut counted = Vec::new();
+        for (layer, state) in storyboard.layers.iter().zip(&layers) {
+            let Some(card) = &layer.card else { continue };
+            let failed = |error| FilmError::Source { layer: layer.name.clone(), error };
+            let slot = &mut slots[state.slot];
+            let steps = slot.reduction.total().map_err(failed)?;
+            let bits = most_bits(slot).map_err(failed)?;
+            counted.push((card, Some(Counts { steps, bits })));
+        }
+        let widest = Widest::of(counted);
+        for state in &mut layers {
+            state.widest = widest;
         }
         let size = storyboard.film.size;
         Ok(Self {
@@ -572,7 +589,9 @@ mod tests {
         let card = layer.card.as_ref().unwrap();
         let size = storyboard.film.size;
         let (width, height) = (size.width as usize, size.height as usize);
-        let layout = card::Layout::new(card, (width as f64, height as f64), None);
+        let mut director = Director::new(storyboard.clone()).unwrap();
+        let widest = director.layers[0].widest;
+        let layout = card::Layout::new(card, (width as f64, height as f64), widest);
         // The room: the free part of the card less half the camera's
         // margin; and its middle.
         let free = (height as f64 - layout.top - layout.bottom, width as f64);
@@ -582,7 +601,6 @@ mod tests {
             (0.03 * free.1, 0.97 * free.1),
         );
         let middle = ((rows.0 + rows.1) / 2.0, (columns.0 + columns.1) / 2.0);
-        let mut director = Director::new(storyboard.clone()).unwrap();
         for frame in 0..director.frames() {
             let bytes = director.draw(FrameIndex::new(frame)).unwrap();
             let (mut seen_rows, mut seen_columns) = ((usize::MAX, 0), (usize::MAX, 0));
