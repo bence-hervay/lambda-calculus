@@ -2125,16 +2125,18 @@ fn bare(before: &Tree, provenance: &Provenance) -> bool {
 /// and cover of every pixel those inks paint on every frame of a picture
 /// of a few thousand pixels, one picture pixel to one pixel. The display
 /// card's, by the same motion, since its exhibit became the drawing of an
-/// X of five pixels on an interleaved display three by three. In the
+/// X of five pixels on an interleaved display three by three; and the
+/// binary and linear algebra cards', by it too, since the user's notes on
+/// preview 4 made them 4104 − 2056 and [[2, 2], [1, 3]] × [1, 2]. In the
 /// order the cards are shown.
 const PAINTED_AS_APPROVED: [(&str, usize, u64); 8] = [
     ("cards/not", 3, 0x7624_a14b_d679_16e8),
     ("cards/church-add", 6, 0xd67a_11e8_0f68_1b74),
     ("cards/cache", 156, 0xe50c_ca53_f80e_52e1),
     ("cards/display", 121, 0x9e00_66c3_fb74_33ff),
-    ("cards/binary-add", 41, 0x17ec_f90a_3440_8270),
+    ("cards/binary-add", 465, 0x7dd4_c3fc_7082_c3bd),
     ("cards/float-add", 8, 0xabf3_8281_8f1f_2765),
-    ("cards/matrix", 2, 0x7a53_f995_c9c2_d02e),
+    ("cards/matrix", 2, 0x30bc_a140_fef3_2c96),
     ("cards/softmax", 0, 0xcbf2_9ce4_8422_2325),
 ];
 

@@ -200,6 +200,10 @@ fn drawn_interleaved(
 const DRAWING: ((Shape, u32), [(u64, u64); 5]) =
     ((Shape { columns: 3, rows: 3 }, 3), [(0, 0), (0, 2), (1, 1), (2, 0), (2, 2)]);
 
+/// The matrix and the vector the card on linear algebra multiplies, row
+/// after row, so that their product, \[6, 7\], reads plainly.
+const PRODUCT: ([[i64; 2]; 2], [i64; 2]) = ([[2, 2], [1, 3]], [1, 2]);
+
 fn integers<const N: usize>(values: [i64; N]) -> [Integer; N] {
     values.map(Integer::from)
 }
@@ -250,14 +254,15 @@ pub const EXHIBITS: &[Exhibit] = &[
         },
     },
     Exhibit {
-        name: "binary-add-large",
-        description: "2048 + 2056 in binary",
+        name: "binary-subtract",
+        description: "4104 − 2056 in binary",
         arguments: 2,
         screen: None,
         interleaved: None,
         build: |components, store| {
-            let add = components.natural.binary.add().apply_to(2048u64, store);
-            add.apply_to(2056u64, store).term().term()
+            let subtract = components.natural.binary_arithmetic.subtract();
+            let subtract = subtract.apply_to(4104u64, store);
+            subtract.apply_to(2056u64, store).term().term()
         },
     },
     Exhibit {
@@ -300,15 +305,16 @@ pub const EXHIBITS: &[Exhibit] = &[
         },
     },
     Exhibit {
-        name: "matrix-times-ones",
-        description: "[[1, 2], [3, 4]] times [1, 1]",
+        name: "matrix-product",
+        description: "the matrix of the card on linear algebra times its vector",
         arguments: 2,
         screen: None,
         interleaved: None,
         build: |components, store| {
+            let (matrix, vector) = PRODUCT;
             let apply = components.data.matrix.integer_apply::<2, 2>();
-            let apply = apply.apply_to([integers([1, 2]), integers([3, 4])], store);
-            apply.apply_to(integers([1, 1]), store).term().term()
+            let apply = apply.apply_to(matrix.map(integers), store);
+            apply.apply_to(integers(vector), store).term().term()
         },
     },
     Exhibit {
@@ -556,6 +562,24 @@ mod tests {
                 assert_eq!(drawn.get(Position { column, row }), crossed, "{column},{row}");
             }
         }
+    }
+
+    #[test]
+    fn the_cards_on_arithmetic_and_linear_algebra_reduce_to_their_results() {
+        use lambda_library::{Binary, Encoding, Natural, Signed, Vector};
+        use lambda_reduce::Fuel;
+        let StandardLibrary { mut library, components } = StandardLibrary::new();
+        let mut normal = |name: &str| {
+            let term = exhibit(name).unwrap().build(&components, &mut library);
+            library.normalize(term, Fuel::steps(100_000)).unwrap().term
+        };
+        let (difference, product) = (normal("binary-subtract"), normal("matrix-product"));
+        let store = library.store();
+        assert_eq!(Binary::decode(store, difference).unwrap(), Natural::from(2048u64));
+        let (matrix, vector) = PRODUCT;
+        let expected = matrix.map(|row| Integer::from(row[0] * vector[0] + row[1] * vector[1]));
+        assert_eq!(<Vector<Signed, 2>>::decode(store, product).unwrap(), expected);
+        assert_eq!(expected, integers([6, 7]));
     }
 
     #[test]

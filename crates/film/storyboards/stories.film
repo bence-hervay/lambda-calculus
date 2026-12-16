@@ -83,7 +83,7 @@ run stories
     page       41x2
     draw       0.5 seed 8
 
-shot cards 213.2s
+shot cards 216.1s
     counter off
 
 -- The term of the whole run comes up beneath the cards as they gather,
@@ -110,11 +110,11 @@ layer cards/whole
     region  tables hue 30
     region  tokens hue 80
     region  page hue 320
-    whiten  at 211.90s
+    whiten  at 214.80s
     camera  at 0s fit whole area 8688050,777,8688170,845 keep margin 0%
-    camera  at 202.20s fit whole squeeze margin 0% over 9.5s
+    camera  at 205.10s fit whole squeeze margin 0% over 9.5s
     follow  0s
-    appear  at 201.20s fade 1.2s
+    appear  at 204.10s fade 1.2s
 
 layer cards/not
     source  exhibit not-true
@@ -135,7 +135,7 @@ layer cards/not
     move    at 16.60s to cell 1,3 of 4x4
     replay  at 18.00s
     appear  at 0.30s fade 0.5s
-    fly     at 208.30s over 1.6s to cards/whole loop
+    fly     at 211.20s over 1.6s to cards/whole loop
 
 
 layer cards/church-add
@@ -158,7 +158,7 @@ layer cards/church-add
     move    at 34.60s to cell 2,3 of 4x4
     replay  at 36.00s
     appear  at 17.00s fade 0.5s
-    fly     at 209.50s over 1.6s to cards/whole tables
+    fly     at 212.40s over 1.6s to cards/whole tables
 
 
 layer cards/cache
@@ -182,7 +182,7 @@ layer cards/cache
     move    at 59.80s to cell 3,3 of 4x4
     replay  at 61.20s
     appear  at 35.00s fade 0.5s
-    fly     at 208.15s over 1.6s to cards/whole step
+    fly     at 211.05s over 1.6s to cards/whole step
 
 
 layer cards/display
@@ -206,14 +206,14 @@ layer cards/display
     move    at 90.60s to cell 4,3 of 4x4
     replay  at 92.00s
     appear  at 60.20s fade 0.5s
-    fly     at 210.25s over 1.6s to cards/whole page
+    fly     at 213.15s over 1.6s to cards/whole page
 
 layer cards/binary-add
-    source  exhibit binary-add-large
+    source  exhibit binary-subtract
     engine  stepper
     beat    98.70s at 0
-    beat    111.40s at all
-    beat    116.40s at all
+    beat    114.30s at all
+    beat    119.30s at all
     style   move hold 16.667% tint mix smoother
     mark    variable redex
     mark    argument argument
@@ -221,82 +221,82 @@ layer cards/binary-add
     camera  at 0s fit whole keep margin 6%
     title   "Binary arithmetic" at 91.00s
     example at 91.50s spread 92.50s rise 93.90s gather 95.90s white 97.30s
-    say     "2048" argument 1 hue value
-    say     "+" function hue operation
+    say     "4104" argument 1 hue value
+    say     "−" function hue operation
     say     "2056" argument 2 hue value
-    result  "4104" hue result at 111.70s land 113.10s
-    move    at 115.10s to cell 1,4 of 4x4
-    replay  at 116.50s
+    result  "2048" hue result at 114.60s land 116.00s
+    move    at 118.00s to cell 1,4 of 4x4
+    replay  at 119.40s
     appear  at 91.00s fade 0.5s
-    fly     at 210.10s over 1.6s to cards/whole tokens
+    fly     at 213.00s over 1.6s to cards/whole tokens
 
 
 layer cards/float-add
     source  exhibit float8-add
     engine  stepper
-    beat    123.20s at 0
-    beat    138.70s at all
-    beat    143.70s at all
+    beat    126.10s at 0
+    beat    141.60s at all
+    beat    146.60s at all
     style   move hold 16.667% tint mix smoother
     mark    variable redex
     mark    argument argument
     place   cell 1,1 of 1x2
     camera  at 0s fit whole keep margin 6%
-    title   "Floating-point arithmetic" at 115.50s
-    example at 116.00s spread 117.00s rise 118.40s gather 120.40s white 121.80s
+    title   "Floating-point arithmetic" at 118.40s
+    example at 118.90s spread 119.90s rise 121.30s gather 123.30s white 124.70s
     say     "1.5" argument 2 hue value
     say     "+" function hue operation
     say     "2.25" argument 3 hue value
-    result  "3.75" hue result at 139.00s land 140.40s
-    move    at 142.40s to cell 2,4 of 4x4
-    replay  at 143.80s
-    appear  at 115.50s fade 0.5s
-    fly     at 207.60s over 1.6s to cards/whole embedding
+    result  "3.75" hue result at 141.90s land 143.30s
+    move    at 145.30s to cell 2,4 of 4x4
+    replay  at 146.70s
+    appear  at 118.40s fade 0.5s
+    fly     at 210.50s over 1.6s to cards/whole embedding
 
 
 layer cards/matrix
-    source  exhibit matrix-times-ones
+    source  exhibit matrix-product
     engine  stepper
-    beat    150.50s at 0
-    beat    166.00s at all
-    beat    171.00s at all
+    beat    153.40s at 0
+    beat    168.90s at all
+    beat    173.90s at all
     style   move hold 16.667% tint mix smoother
     mark    variable redex
     mark    argument argument
     place   cell 1,1 of 1x2
     camera  at 0s fit whole keep margin 6%
-    title   "Linear algebra" at 142.80s
-    example at 143.30s spread 144.30s rise 145.70s gather 147.70s white 149.10s
-    say     "[1 2; 3 4]" argument 1 hue value
+    title   "Linear algebra" at 145.70s
+    example at 146.20s spread 147.20s rise 148.60s gather 150.60s white 152.00s
+    say     "[2 2; 1 3]" argument 1 hue value
     say     "×" function hue operation
-    say     "[1; 1]" argument 2 hue value
-    result  "[3; 7]" hue result at 166.30s land 167.70s
-    move    at 169.70s to cell 3,4 of 4x4
-    replay  at 171.10s
-    appear  at 142.80s fade 0.5s
-    fly     at 206.90s over 1.6s to cards/whole mlp
+    say     "[1; 2]" argument 2 hue value
+    result  "[6; 7]" hue result at 169.20s land 170.60s
+    move    at 172.60s to cell 3,4 of 4x4
+    replay  at 174.00s
+    appear  at 145.70s fade 0.5s
+    fly     at 209.80s over 1.6s to cards/whole mlp
 
 
 layer cards/softmax
     source  exhibit softmax-float8
     engine  stepper
-    beat    177.80s at 0
-    beat    197.50s at all
-    beat    202.50s at all
+    beat    180.70s at 0
+    beat    200.40s at all
+    beat    205.40s at all
     style   move hold 16.667% tint mix smoother
     mark    variable redex
     mark    argument argument
     place   cell 1,1 of 1x2
     camera  at 0s fit whole keep margin 6%
-    title   "Softmax" at 170.10s
-    example at 170.60s spread 171.60s rise 173.00s gather 175.00s white 176.40s
+    title   "Softmax" at 173.00s
+    example at 173.50s spread 174.50s rise 175.90s gather 177.90s white 179.30s
     say     "softmax" function hue operation
     say     "[0, ln 3]" argument 1 hue value
-    result  "[0.25, 0.75]" hue result at 197.80s land 199.20s
-    move    at 201.20s to cell 4,4 of 4x4
-    replay  at 202.60s
-    appear  at 170.10s fade 0.5s
-    fly     at 207.75s over 1.6s to cards/whole attention
+    result  "[0.25, 0.75]" hue result at 200.70s land 202.10s
+    move    at 204.10s to cell 4,4 of 4x4
+    replay  at 205.50s
+    appear  at 173.00s fade 0.5s
+    fly     at 210.65s over 1.6s to cards/whole attention
 
 
 shot whole 46.8s
