@@ -1,33 +1,66 @@
 //! How the counts of a term on the film are written: the beta-steps
 //! taken, and the bits of the term in binary lambda calculus; plain
 //! digits, which a space would set too far apart in a font whose every
-//! character is as wide, and the words for what is counted after them.
+//! character is as wide, in white, and the words for what is counted
+//! after them, in grey.
 
 use lambda_syntax::blc::encoded_length;
 use lambda_term::{TermId, TermStore, TermTable};
 
+use crate::colour::Rgb;
 use crate::storyboard::Corner;
 
-/// How `steps` beta-steps are counted on the film: the number and
-/// `β-reduction`, or `β-reductions` for any number but one.
-#[must_use]
-pub fn counted(steps: u64) -> String {
-    let word = if steps == 1 { "β-reduction" } else { "β-reductions" };
-    format!("{steps} {word}")
+/// A count as the film writes it: its number, in plain digits, and the
+/// words for what it counts.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Count {
+    /// The number.
+    pub number: String,
+    /// The words after it.
+    pub words: &'static str,
 }
 
-/// How `bits` bits of binary lambda calculus are counted on the film: the
-/// number and `BLC bits`, or `BLC bit` for one.
-#[must_use]
-pub fn bits_counted(bits: u64) -> String {
-    let word = if bits == 1 { "BLC bit" } else { "BLC bits" };
-    format!("{bits} {word}")
+impl Count {
+    /// `steps` beta-steps: `β-reductions`, or `β-reduction` for one.
+    #[must_use]
+    pub fn steps(steps: u64) -> Self {
+        let words = if steps == 1 { "β-reduction" } else { "β-reductions" };
+        Self { number: steps.to_string(), words }
+    }
+
+    /// `bits` bits of binary lambda calculus: `bits in BLC`, or `bit in
+    /// BLC` for one.
+    #[must_use]
+    pub fn bits(bits: u64) -> Self {
+        let words = if bits == 1 { "bit in BLC" } else { "bits in BLC" };
+        Self { number: bits.to_string(), words }
+    }
+
+    /// The whole line: the number, a space and the words.
+    #[must_use]
+    pub fn text(&self) -> String {
+        format!("{} {}", self.number, self.words)
+    }
+
+    /// How many characters the whole line is.
+    #[must_use]
+    pub fn length(&self) -> usize {
+        self.number.chars().count() + 1 + self.words.chars().count()
+    }
+
+    /// The line as parts in their colours: the number in white and the
+    /// words, after a space, in `grey`.
+    #[must_use]
+    pub fn parts(&self, grey: Rgb) -> [(String, Rgb); 2] {
+        [(self.number.clone(), Rgb::WHITE), (format!(" {}", self.words), grey)]
+    }
 }
 
 /// The tops of the two lines of the film's counter, each `height` pixels
 /// high, in `corner` of a frame `frame_height` pixels high, `margin` from
-/// its edge: the count of steps against the edge, and the count of bits
-/// beside it, further in, half a line apart; above it in a bottom corner.
+/// its edge: the count of bits above the count of steps, half a line
+/// apart, the pair against the top edge in a top corner and against the
+/// bottom edge in a bottom one. The count of steps first, then the bits.
 pub(super) fn counter_tops(
     corner: Corner,
     frame_height: i64,
@@ -35,13 +68,11 @@ pub(super) fn counter_tops(
     margin: i64,
 ) -> (i64, i64) {
     let apart = height + height / 2;
-    match corner {
-        Corner::TopLeft | Corner::TopRight => (margin, margin + apart),
-        Corner::BottomLeft | Corner::BottomRight => {
-            let steps = frame_height - margin - height;
-            (steps, steps - apart)
-        }
-    }
+    let steps = match corner {
+        Corner::TopLeft | Corner::TopRight => margin + apart,
+        Corner::BottomLeft | Corner::BottomRight => frame_height - margin - height,
+    };
+    (steps, steps - apart)
 }
 
 /// The length in bits of the binary lambda calculus of terms of one store,
@@ -73,6 +104,7 @@ mod tests {
 
     #[test]
     fn a_count_says_beta_reductions_in_plain_digits_but_of_one() {
+        let counted = |steps| Count::steps(steps).text();
         assert_eq!(counted(0), "0 β-reductions");
         assert_eq!(counted(1), "1 β-reduction");
         assert_eq!(counted(2), "2 β-reductions");
@@ -83,21 +115,36 @@ mod tests {
     }
 
     #[test]
-    fn a_count_of_bits_says_blc_bits_in_plain_digits_but_of_one() {
-        assert_eq!(bits_counted(0), "0 BLC bits");
-        assert_eq!(bits_counted(1), "1 BLC bit");
-        assert_eq!(bits_counted(13), "13 BLC bits");
-        assert_eq!(bits_counted(1737), "1737 BLC bits");
-        assert_eq!(bits_counted(24_144_899), "24144899 BLC bits");
+    fn a_count_of_bits_says_bits_in_blc_in_plain_digits_but_of_one() {
+        let counted = |bits| Count::bits(bits).text();
+        assert_eq!(counted(0), "0 bits in BLC");
+        assert_eq!(counted(1), "1 bit in BLC");
+        assert_eq!(counted(13), "13 bits in BLC");
+        assert_eq!(counted(1737), "1737 bits in BLC");
+        assert_eq!(counted(24_144_899), "24144899 bits in BLC");
     }
 
     #[test]
-    fn the_count_of_bits_stands_beside_the_count_of_steps_inside_the_frame() {
-        // On a frame 1080 high, lines 16 high, 36 from the edge.
+    fn a_count_is_its_number_in_white_and_its_words_in_grey() {
+        let grey = Rgb::grey(0.5);
+        let count = Count::bits(149_215_892);
+        let parts = count.parts(grey);
+        assert_eq!(parts[0], ("149215892".to_owned(), Rgb::WHITE));
+        assert_eq!(parts[1], (" bits in BLC".to_owned(), grey));
+        let whole: String = parts.iter().map(|(text, _)| text.as_str()).collect();
+        assert_eq!(whole, count.text());
+        assert_eq!(count.length(), whole.chars().count());
+        assert_eq!(Count::steps(1).length(), "1 β-reduction".chars().count());
+    }
+
+    #[test]
+    fn the_count_of_bits_stands_above_the_count_of_steps_inside_the_frame() {
+        // On a frame 1080 high, lines 16 high, 36 from the edge: the steps
+        // first, then the bits, above them, in every corner.
         assert_eq!(counter_tops(Corner::BottomRight, 1080, 16, 36), (1028, 1004));
         assert_eq!(counter_tops(Corner::BottomLeft, 1080, 16, 36), (1028, 1004));
-        assert_eq!(counter_tops(Corner::TopLeft, 1080, 16, 36), (36, 60));
-        assert_eq!(counter_tops(Corner::TopRight, 1080, 16, 36), (36, 60));
+        assert_eq!(counter_tops(Corner::TopLeft, 1080, 16, 36), (60, 36));
+        assert_eq!(counter_tops(Corner::TopRight, 1080, 16, 36), (60, 36));
     }
 
     #[test]

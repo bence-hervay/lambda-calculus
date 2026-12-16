@@ -374,19 +374,24 @@ impl LayerState {
                 let gap = (height / 45.0).round();
                 let cell_width =
                     (width - 2.0 * margin - gap * f64::from(columns - 1)) / f64::from(columns);
-                // Room below for the film's counter, its two lines and the
-                // half line between them, if it has one; for its margin
-                // at least.
-                let counter = storyboard
-                    .film
-                    .counter
-                    .map_or(0.0, |counter| 2.5 * f64::from(FONT_LINE * counter.scale));
-                let below = (margin + counter).max(2.0 * margin);
+                // Room for the film's counter, if it has one, on the side of
+                // its corner: its two lines, the half line between them and
+                // a gap; its margin at least.
+                let (above, below) = match storyboard.film.counter {
+                    None => (margin, margin),
+                    Some(counter) => {
+                        let band = margin + 2.5 * f64::from(FONT_LINE * counter.scale) + gap;
+                        match counter.corner {
+                            Corner::TopLeft | Corner::TopRight => (band, margin),
+                            Corner::BottomLeft | Corner::BottomRight => (margin, band),
+                        }
+                    }
+                };
                 let cell_height =
-                    (height - margin - below - gap * f64::from(rows - 1)) / f64::from(rows);
+                    (height - above - below - gap * f64::from(rows - 1)) / f64::from(rows);
                 ScreenRect {
                     left: (margin + f64::from(column) * (cell_width + gap)).round(),
-                    top: (margin + f64::from(row) * (cell_height + gap)).round(),
+                    top: (above + f64::from(row) * (cell_height + gap)).round(),
                     width: cell_width.floor(),
                     height: cell_height.floor(),
                 }
@@ -1228,6 +1233,7 @@ impl LayerState {
                 opacity: (opacity, inside),
                 counts,
                 tint: coded,
+                plain: film.plain,
             };
             write_texts(card, local, Lettering::Under, writing);
         }
@@ -1305,6 +1311,7 @@ impl LayerState {
                 opacity: (opacity, inside),
                 counts,
                 tint: coded,
+                plain: film.plain,
             };
             write_texts(card, local, Lettering::Over, writing);
         }
@@ -1547,6 +1554,34 @@ mod tests {
                      move at 4.00s to cell 1,1 of 2x2\n";
         }
         crate::storyboard::read(&text).unwrap()
+    }
+
+    #[test]
+    fn no_card_of_the_film_meets_its_counter_but_in_flight() {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("storyboards/stories.film");
+        let storyboard = crate::storyboard::read(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let film = storyboard.film;
+        let counter = film.counter.expect("the film counts");
+        assert_eq!(counter.corner, Corner::TopRight);
+        // The counter's two lines, half a line apart, its margin from the
+        // top edge, across the whole width whatever it counts.
+        let margin = (f64::from(film.size.height) / 30.0).round();
+        let bottom = margin + 2.5 * f64::from(FONT_LINE * counter.scale);
+        let mut checked = 0;
+        for layer in storyboard.layers.iter().filter(|layer| layer.card.is_some()) {
+            let length = storyboard.shots[layer.shot.0].length.get();
+            for tenth in 0..(length * 10.0) as u32 {
+                let local = Seconds::new(f64::from(tenth) / 10.0).unwrap();
+                if layer.fly.is_some_and(|flight| local.get() >= flight.at.get()) {
+                    continue;
+                }
+                let rectangle = LayerState::rectangle(layer, &storyboard, local);
+                assert!(rectangle.top > bottom, "{} at {local:?}: {rectangle:?}", layer.name);
+                checked += 1;
+            }
+        }
+        assert!(checked > 10_000);
     }
 
     #[test]

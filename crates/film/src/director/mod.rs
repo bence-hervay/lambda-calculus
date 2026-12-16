@@ -17,8 +17,8 @@ use lambda_diagram::{Layouter, PixelLimit, Style};
 use lambda_library::StandardLibrary;
 use lambda_term::{TermId, TermStore};
 
+pub use self::counter::Count;
 use self::counter::counter_tops;
-pub use self::counter::{bits_counted, counted};
 use self::layer::{LayerState, Pass, PendingCaption, Slot, caption_tops};
 use crate::colour::SrgbTable;
 use crate::motion::TreeLimit;
@@ -390,22 +390,27 @@ impl Director {
                 );
             }
             for line in &counter {
-                self.text.write(
-                    &mut self.canvas,
-                    &line.text,
-                    line.place,
-                    line.scale,
-                    crate::colour::Rgb::WHITE,
-                    film.background,
-                    line.amount,
-                );
+                // The number in white and the words after it in grey.
+                let mut left = line.place.0;
+                for (text, colour) in line.count.parts(film.plain) {
+                    self.text.write(
+                        &mut self.canvas,
+                        &text,
+                        (left, line.place.1),
+                        line.scale,
+                        colour,
+                        film.background,
+                        line.amount,
+                    );
+                    left += self.text.width(&text, line.scale);
+                }
             }
         }
         Ok(())
     }
 
     /// The lines of the counter at `time`: the count of every beta-step
-    /// shown so far, in its corner, and beside it the bits of the run's
+    /// shown so far, in its corner, and above it the bits of the run's
     /// term shown then, if one is in view.
     fn counter(&mut self, time: Seconds) -> Vec<CounterLine> {
         let film = self.storyboard.film;
@@ -427,9 +432,8 @@ impl Director {
                 Reduction::Stepped(_) | Reduction::Machine(_) => Some((None, slot.shown)),
             })
             .collect();
-        let total = total_shown(&shown);
-        let text = counted(total);
-        let width = self.text.width(&text, scale);
+        let count = Count::steps(total_shown(&shown));
+        let width = self.text.width(&count.text(), scale);
         let height = self.text.height(scale);
         let margin = i64::from(film.size.height) / 30;
         let (frame_width, frame_height) = (i64::from(film.size.width), i64::from(film.size.height));
@@ -438,7 +442,7 @@ impl Director {
             Corner::TopRight | Corner::BottomRight => frame_width - margin - width,
         };
         let (top, bits_top) = counter_tops(corner, frame_height, height, margin);
-        let mut lines = vec![CounterLine { text, place: (left, top), scale, amount: 1.0 }];
+        let mut lines = vec![CounterLine { count, place: (left, top), scale, amount: 1.0 }];
         // The run's term most in view, which the count of steps has reached.
         let local = time.since(shots[shot].start);
         let run = self
@@ -458,23 +462,23 @@ impl Director {
             .max_by(|one, other| one.1.total_cmp(&other.1));
         if let Some((slot, seen)) = run {
             let slot = &mut self.slots[slot];
-            let text = bits_counted(slot.bits_of(slot.shown));
+            let count = Count::bits(slot.bits_of(slot.shown));
             let left = match corner {
                 Corner::TopLeft | Corner::BottomLeft => margin,
                 Corner::TopRight | Corner::BottomRight => {
-                    frame_width - margin - self.text.width(&text, scale)
+                    frame_width - margin - self.text.width(&count.text(), scale)
                 }
             };
-            lines.push(CounterLine { text, place: (left, bits_top), scale, amount: seen });
+            lines.push(CounterLine { count, place: (left, bits_top), scale, amount: seen });
         }
         lines
     }
 }
 
-/// A line of the counter: its text, where it stands from its top left, its
-/// scale and how much of it shows.
+/// A line of the counter: its count, where it stands from its top left,
+/// its scale and how much of it shows.
 struct CounterLine {
-    text: String,
+    count: Count,
     place: (i64, i64),
     scale: u32,
     amount: f32,
@@ -485,7 +489,8 @@ impl CounterLine {
     /// right, as `text` writes it.
     fn rectangle(&self, text: &TextWriter) -> (i64, i64, i64, i64) {
         let (left, top) = self.place;
-        (left, top, left + text.width(&self.text, self.scale), top + text.height(self.scale))
+        let width = text.width(&self.count.text(), self.scale);
+        (left, top, left + width, top + text.height(self.scale))
     }
 }
 

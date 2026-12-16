@@ -12,14 +12,14 @@
 //! stay where they are; the words gather into the caption as the terms
 //! move together onto the base that joins them, the applications and the
 //! lines down to them, white, which fades in where it stays; the words and
-//! the term turn white; the term is reduced, its count of beta-steps in
-//! the card's bottom right corner and the bits of binary lambda calculus
-//! of the term they reach above it; it turns to the colour of the result;
+//! the term turn white; the term is reduced, the bits of binary lambda
+//! calculus of the term it has reached in the card's top right corner and
+//! its count of beta-steps below them; it turns to the colour of the result;
 //! and the result's words appear over it, in that colour, moving and
 //! shrinking to the end of the caption, after an `=`, as they fade in.
 
+use super::Count;
 use super::notation::{Laid, Mark, lay, line};
-use super::{bits_counted, counted};
 use crate::camera::LARGEST_PIXEL;
 use crate::colour::Rgb;
 use crate::motion::{Ink, Mapping, Position, Segment, Shape, Tree, paint};
@@ -42,9 +42,14 @@ pub(super) struct Counts {
 }
 
 impl Counts {
-    /// The counts as written: the steps, and the bits above them.
-    fn written(self) -> (Laid, Laid) {
-        (lay(&counted(self.steps)), lay(&bits_counted(self.bits)))
+    /// The counts as written, from the top: the bits, and the steps.
+    fn written(self) -> [Count; 2] {
+        [Count::bits(self.bits), Count::steps(self.steps)]
+    }
+
+    /// How many characters the wider of them is.
+    fn across(self) -> f64 {
+        self.written().iter().map(Count::length).max().unwrap_or(0) as f64
     }
 }
 
@@ -60,9 +65,9 @@ struct Lines {
     starts: Vec<f64>,
     /// The result.
     result: Option<Laid>,
-    /// The counts of steps and of bits at their most, written in the
-    /// card's corner.
-    counts: Option<(Laid, Laid)>,
+    /// How many characters the wider of the counts is at their most,
+    /// written in the card's corner.
+    counts: Option<f64>,
 }
 
 impl Lines {
@@ -74,7 +79,7 @@ impl Lines {
             example,
             starts,
             result: card.result.as_ref().map(|result| lay(&result.text)),
-            counts: most.map(Counts::written),
+            counts: most.map(Counts::across),
         }
     }
 
@@ -88,34 +93,15 @@ impl Lines {
         }
         (width, height)
     }
-
-    /// How much of a line of the caption's size the counts take at the
-    /// right of the caption, written as small as they may be, in the
-    /// caption's characters: the wider count at its most, its margin and a
-    /// character between.
-    fn beside_count(&self) -> f64 {
-        self.counts
-            .as_ref()
-            .map_or(0.0, |(steps, bits)| COUNT * (steps.width.max(bits.width) + COUNT_MARGIN + 1.0))
-    }
 }
 
 /// How much larger than the caption the words of the example are
 /// written while they stand apart along the bottom, at most.
 const SPREAD: f64 = 1.5;
 
-/// How large the counts may be written, at the least, against the
-/// caption: the caption leaves them room for that at its right. They are
-/// written as large as the room under the term and beside the caption
-/// allows.
-const COUNT: f64 = 0.5;
-
-/// How far the count stands from the card's bottom and right edges, in
-/// lines of its own height: as far as the film's counter stands from the
-/// edges of a frame 1080 pixels high, a thirtieth of it, for its lines 16
-/// pixels high. On a card of half that height the count is written as
-/// large as the counter, and so as far from the corner.
-const COUNT_MARGIN: f64 = 2.25;
+/// How much of the card's width the counts may take at the most: they are
+/// written as large as the caption unless that is wider.
+const COUNT_SHARE: f64 = 1.0 / 3.0;
 
 /// How far the count of bits stands above the count of steps, in lines of
 /// their height.
@@ -127,24 +113,30 @@ const RISEN: (f64, f64) = (0.85, 0.7);
 
 /// How far the title stands from the card's top edge, in lines of its own
 /// height, at least; the lowest line of the card's writing stands as far
-/// from its bottom edge, and the two as far as the larger of them.
+/// from its bottom edge, and the two as far as the larger of them. The
+/// counts stand as far from the top and right edges, and the term's room
+/// starts as far below the title, and below the counts.
 const TITLE_MARGIN: f64 = 0.45;
 
 /// Where a card's texts go in a rectangle of `width` × `height`: the
 /// scales of the title, the caption, the example written large and apart,
-/// the result written large and the count, and the bands the title and
-/// the caption take. Every card's texts are laid out by this one rule,
-/// from its title, its example, its result and its counts alone.
+/// the result written large and the counts, and the bands the title and
+/// the counts, and the caption, take. Every card's texts are laid out by
+/// this one rule, from its title, its example, its result and its counts
+/// alone.
 #[derive(Clone, Debug)]
 pub(super) struct Layout {
     width: f64,
     title: f64,
+    /// Where the title starts across: in the middle, unless that would
+    /// meet the counts.
+    title_left: f64,
     caption: f64,
     example: f64,
     spread: f64,
     result: f64,
     count: f64,
-    /// The band at the top the title takes.
+    /// The band at the top the title and the counts take.
     pub(super) top: f64,
     /// The band at the bottom the caption takes, and the edge under it.
     pub(super) bottom: f64,
@@ -171,11 +163,8 @@ impl Layout {
             (height / (GLYPH * rows * down.max(1.0))).min(wide)
         };
         let title = fit(11.0, 0.9, (title_length as f64, 1.0));
-        // The caption leaves the count its room in the corner at its
-        // right, and as much at its left as it takes in any case.
-        let beside = lines.beside_count();
-        let caption_scale = fit(15.0, 0.9, caption)
-            .min(0.95 * width / (GLYPH * (caption.0 + beside).max(f64::MIN_POSITIVE)));
+        let caption_scale =
+            fit(15.0, 0.9, caption).min(0.95 * width / (GLYPH * caption.0.max(f64::MIN_POSITIVE)));
         let top = if card.title.is_some() { GLYPH * title * 1.9 } else { 0.0 };
         let band = GLYPH * caption_scale * (caption.1 + 1.4);
         let edge = GLYPH * if card.title.is_some() { title } else { caption_scale } * TITLE_MARGIN;
@@ -199,11 +188,12 @@ impl Layout {
         let mut layout = Self {
             width,
             title,
+            title_left: 0.0,
             caption: caption_scale,
             example,
             spread,
             result,
-            count: caption_scale * COUNT,
+            count: caption_scale,
             top,
             bottom,
             edge,
@@ -222,34 +212,43 @@ impl Layout {
                 layout.title_top = margin;
             }
         }
+        layout.lay_counts(title_length as f64);
         layout.bottom = layout.bottom.min((height - layout.top).max(0.0));
-        layout.count = layout.largest_count(height);
         layout
     }
 
-    /// The largest scale the counts may be written at in a card `height`
-    /// high: clear of the term's room above them and of the caption at
-    /// their left, before its result lands and after, a character apart,
-    /// their margin from the corner a part of their size; no smaller than
-    /// the room the caption leaves them.
-    fn largest_count(&self, height: f64) -> f64 {
-        let Some((steps, bits)) = &self.lines.counts else { return self.count };
-        let across = steps.width.max(bits.width);
-        let (caption, _) = self.lines.caption();
-        let right = [(0.0, self.lines.example.width), (1.0, caption)]
-            .into_iter()
-            .map(|(landed, across)| {
-                self.caption_at(height, landed).0 + GLYPH * self.caption * across
-            })
-            .fold(0.0, f64::max);
-        let wide = (self.width - right) / (GLYPH * (across + COUNT_MARGIN + 1.0));
-        let high = self.bottom / (GLYPH * (2.0 + COUNT_LEADING + COUNT_MARGIN));
-        wide.min(high).max(self.count)
+    /// Lays the counts out in the top right corner, as far from the top
+    /// and right edges as the title from the top, as large as the caption
+    /// unless that takes more than their share of the width; the title,
+    /// `title_length` characters, in the middle, or as far left of it as
+    /// keeps it a character of the counts clear of them, and no larger
+    /// than leaves it room for that beside them; and the term's room below
+    /// both, as far below the counts as below the title.
+    fn lay_counts(&mut self, title_length: f64) {
+        self.title_left = self.centred(title_length, self.title);
+        let Some(across) = self.lines.counts else { return };
+        let margin = self.title_top;
+        self.count = self.caption.min(COUNT_SHARE * self.width / (GLYPH * across.max(1.0)));
+        let left = self.width - margin - GLYPH * self.count * across;
+        if title_length > 0.0 {
+            let clear = left - GLYPH * self.count;
+            self.title = self.title.min((clear - margin).max(0.0) / (GLYPH * title_length));
+            let width = GLYPH * self.title * title_length;
+            self.title_left = self.centred(title_length, self.title).min(clear - width);
+        }
+        let below = margin + GLYPH * self.count * (2.0 + COUNT_LEADING);
+        self.top = self.top.max(below + GLYPH * self.title * TITLE_MARGIN);
     }
 
     /// The top of the title: its margin from the card's top edge.
+    #[cfg(test)]
     const fn title_top(&self) -> f64 {
         self.title_top
+    }
+
+    /// The top left of the title.
+    const fn title_at(&self) -> (f64, f64) {
+        (self.title_left, self.title_top)
     }
 
     /// How far the caption's foot stands from the bottom edge of a card
@@ -259,21 +258,15 @@ impl Layout {
         height - (self.caption_at(height, 0.0).1 + GLYPH * self.caption * down)
     }
 
-    /// The top left of the count of steps, `laid`, in the card's bottom
-    /// right corner: its right end and its foot its margin from the
-    /// card's, so that it grows to the left as it counts.
-    fn count_at(&self, laid: &Laid, height: f64) -> (f64, f64) {
+    /// The top left of `count`, the line `line` of the counts from the
+    /// top, in the card's top right corner: its right end and the top of
+    /// the counts the title's margin from the card's edges, so that it
+    /// grows to the left as it counts, half a line below the line above.
+    fn count_at(&self, count: &Count, line: usize) -> (f64, f64) {
         let unit = GLYPH * self.count;
-        let margin = COUNT_MARGIN * unit;
-        (self.width - margin - laid.width * unit, height - margin - laid.height * unit)
-    }
-
-    /// The top left of the count of bits, `laid`, right above the count
-    /// of steps, its right end at theirs.
-    fn bits_at(&self, laid: &Laid, height: f64) -> (f64, f64) {
-        let unit = GLYPH * self.count;
-        let (left, top) = self.count_at(laid, height);
-        (left, top - (COUNT_LEADING + 1.0) * unit)
+        let margin = self.title_top;
+        let top = margin + line as f64 * (1.0 + COUNT_LEADING) * unit;
+        (self.width - margin - count.length() as f64 * unit, top)
     }
 
     /// The result at `local`: its top left, its scale and how much of it
@@ -302,22 +295,14 @@ impl Layout {
     /// The top left of the caption when its result has `landed`, from 0
     /// to 1: in the middle of its band down, and across where the example
     /// alone is in the middle, at first, and in the end where the example,
-    /// `=` and the result are, unless the count needs the room; the example
-    /// sliding from one to the other as the result lands.
+    /// `=` and the result are; the example sliding from one to the other as
+    /// the result lands.
     fn caption_at(&self, height: f64, landed: f64) -> (f64, f64) {
         let (across, down) = self.lines.caption();
         let band = self.bottom - self.edge;
         let top = height - self.bottom + (band - GLYPH * self.caption * down) / 2.0;
-        let alone = self.clear_of_count(self.lines.example.width, self.caption);
-        (mix(alone, self.clear_of_count(across, self.caption), landed), top)
-    }
-
-    /// Where a line `across` characters wide written at `scale` starts
-    /// across: in the middle, or as far left of it as keeps it clear of
-    /// the count in the corner.
-    fn clear_of_count(&self, across: f64, scale: f64) -> f64 {
-        let free = self.width - GLYPH * self.caption * self.lines.beside_count();
-        self.centred(across, scale).min(free - GLYPH * scale * across).max(0.0)
+        let alone = self.centred(self.lines.example.width, self.caption).max(0.0);
+        (mix(alone, self.centred(across, self.caption).max(0.0), landed), top)
     }
 
     /// The top left of a piece `down` lines high that starts `left`
@@ -422,6 +407,8 @@ pub(super) struct Writing<'a> {
     pub(super) tint: (Rgb, f32),
     /// The box on the layer of the term once its reduction has finished.
     pub(super) finished: Option<PictureBox>,
+    /// The grey the words of the counts are written in.
+    pub(super) plain: Rgb,
 }
 
 /// Writes `laid` with its top left at `(left, top)` on the frame, a
@@ -479,7 +466,7 @@ fn centred_on(to: PictureBox, size: (f64, f64)) -> (f64, f64) {
 /// corner; over it, the result, moving from over the term to the end of
 /// the caption.
 pub(super) fn write_texts(card: &Card, local: Seconds, lettering: Lettering, writing: Writing<'_>) {
-    let Writing { canvas, scratch, text, tempo, rectangle, opacity, counts, tint, finished } =
+    let Writing { canvas, scratch, text, tempo, rectangle, opacity, counts, tint, finished, plain } =
         writing;
     let (opacity, inside) = (opacity.0, opacity.0 * opacity.1);
     let tinted = |colour: Rgb| colour.blended(tint.0, tint.1);
@@ -491,9 +478,8 @@ pub(super) fn write_texts(card: &Card, local: Seconds, lettering: Lettering, wri
     let moved = |from: Seconds| progress(local, from, tempo.long, tempo.easing);
     let Some(beats) = card.example else {
         if let (Lettering::Under, Some((title, from))) = (lettering, &card.title) {
-            let left = layout.centred(title.chars().count() as f64, layout.title);
             let parts = [(title.as_str(), tinted(Rgb::WHITE))];
-            let place = at((left, layout.title_top()));
+            let place = at(layout.title_at());
             text.write_scaled(
                 (canvas, scratch),
                 &parts,
@@ -523,9 +509,8 @@ pub(super) fn write_texts(card: &Card, local: Seconds, lettering: Lettering, wri
         return;
     }
     if let Some((title, from)) = &card.title {
-        let left = layout.centred(title.chars().count() as f64, layout.title);
         let parts = [(title.as_str(), tinted(Rgb::WHITE))];
-        let place = at((left, layout.title_top()));
+        let place = at(layout.title_at());
         text.write_scaled((canvas, scratch), &parts, place, layout.title, fade(*from) * opacity);
     }
     let shown = fade(beats.appears) * inside;
@@ -555,15 +540,18 @@ pub(super) fn write_texts(card: &Card, local: Seconds, lettering: Lettering, wri
         write_laid((canvas, scratch, text), part, at(place), scale, (colour, shown));
     }
     if let Some((now, _)) = counts {
-        // The counts stand in the card's bottom right corner once
-        // everything has turned white, their right ends still as they
-        // grow: the steps, and the bits of the term they reach above.
-        let (steps, bits) = now.written();
-        let shown = (tinted(Rgb::WHITE), fade(beats.whitens) * inside);
-        let corner = at(layout.count_at(&steps, height));
-        write_laid((canvas, scratch, text), &steps, corner, layout.count, shown);
-        let above = at(layout.bits_at(&bits, height));
-        write_laid((canvas, scratch, text), &bits, above, layout.count, shown);
+        // The counts stand in the card's top right corner once everything
+        // has turned white, their right ends still as they grow: the bits
+        // of the term the steps reach, and the steps below them, each its
+        // number in white and its words in grey.
+        let shown = fade(beats.whitens) * inside;
+        for (line, count) in now.written().iter().enumerate() {
+            let parts = count.parts(plain);
+            let parts: Vec<(&str, Rgb)> =
+                parts.iter().map(|(words, colour)| (words.as_str(), tinted(*colour))).collect();
+            let place = at(layout.count_at(count, line));
+            text.write_scaled((canvas, scratch), &parts, place, layout.count, shown);
+        }
     }
     if card.result.is_some() {
         // The `=` fades in with the result, after the example.
@@ -1176,7 +1164,7 @@ mod tests {
     }
 
     #[test]
-    fn the_counts_stand_in_the_card_s_corner_as_large_as_their_room_clear_of_caption_and_term() {
+    fn the_counts_stand_in_the_card_s_top_right_corner_clear_of_the_title_above_the_term() {
         // The film's cards, large and in the grid: a cell of one row of
         // two, and of the grid of four by four, on a frame 1920 × 1080.
         let storyboard = stories();
@@ -1186,73 +1174,107 @@ mod tests {
                 continue;
             }
             cards += 1;
-            for size in [(1848.0, 452.0), (444.0, 214.0)] {
+            for size in [(1848.0, 440.0), (444.0, 208.0)] {
                 // The most steps of any card, softmax's, with the most bits
-                // of any, matrix's, and more of both.
-                for (steps, bits) in [(4_926, 3_700_000), (99_999, 99_999_999)] {
+                // of any, matrix's, a few of each, and more of both.
+                for (steps, bits) in [(4_926, 3_700_000), (3, 13), (99_999, 99_999_999)] {
                     let most = Counts { steps, bits };
                     let layout = Layout::new(card, size, Some(most));
-                    let (counted, bit_count) = most.written();
                     let unit = GLYPH * layout.count;
                     let named = format!("{:?} at {size:?} counting {most:?}", card.title);
-                    // The steps in the corner, its margin from the card's
-                    // edges, and the bits right above them, at the same right
-                    // end.
-                    let margin = COUNT_MARGIN * unit;
-                    let (left, top) = layout.count_at(&counted, size.1);
-                    let right = left + counted.width * unit;
-                    assert!((size.0 - right - margin).abs() < 1e-9, "{named}");
-                    assert!(
-                        (size.1 - top - counted.height * unit - margin).abs() < 1e-9,
-                        "{named}"
-                    );
-                    let (bits_left, bits_top) = layout.bits_at(&bit_count, size.1);
-                    assert!((bits_left + bit_count.width * unit - right).abs() < 1e-9, "{named}");
-                    assert!(bits_top + bit_count.height * unit < top, "{named}");
-                    let (left, top) = (left.min(bits_left), bits_top);
-                    let bottom = size.1 - margin;
-                    assert!(left > 0.0 && top > 0.0, "{named}");
-                    // Below the term's room.
-                    assert!(top >= size.1 - layout.bottom - 1e-9, "{named}");
-                    // Clear of the caption and the result written in it.
+                    // As large as the caption, unless that takes more than
+                    // their share of the width.
+                    let across = most.across();
+                    let share = COUNT_SHARE * size.0 / (GLYPH * across);
+                    assert!((layout.count - layout.caption.min(share)).abs() < 1e-9, "{named}");
+                    // The bits, then the steps, half a line below them, their
+                    // right ends and the top of the bits as far from the
+                    // card's edges as the title from the top.
+                    let margin = layout.title_top();
+                    let [bits, counted] = most.written();
+                    let (bits_left, bits_top) = layout.count_at(&bits, 0);
+                    let (left, top) = layout.count_at(&counted, 1);
+                    let right = |left: f64, count: &Count| left + count.length() as f64 * unit;
+                    assert!((right(left, &counted) - (size.0 - margin)).abs() < 1e-9, "{named}");
+                    assert!((right(bits_left, &bits) - (size.0 - margin)).abs() < 1e-9, "{named}");
+                    assert!((bits_top - margin).abs() < 1e-9, "{named}");
+                    assert!((top - bits_top - 1.5 * unit).abs() < 1e-9, "{named}");
+                    let left = left.min(bits_left);
+                    let bottom = top + unit;
+                    // The term's room below them, as far as below the
+                    // title.
+                    let gap = GLYPH * layout.title * TITLE_MARGIN;
+                    assert!(layout.top >= bottom + gap - 1e-9, "{named}");
+                    assert!(layout.top >= margin + GLYPH * layout.title + gap - 1e-9, "{named}");
+                    // The title clear of them by a character of theirs, in
+                    // the middle unless that would meet them, and inside the
+                    // card.
+                    let title = card.title.as_ref().map_or(0, |(text, _)| text.chars().count());
+                    let (title_left, title_top) = layout.title_at();
+                    let title_right = title_left + GLYPH * layout.title * title as f64;
+                    assert!(title_right + unit <= left + 1e-9, "{named}");
+                    assert!(title_left >= 0.0 && title_top == margin, "{named}");
+                    let centred = layout.centred(title as f64, layout.title);
+                    if centred + GLYPH * layout.title * title as f64 + unit <= left {
+                        assert!((title_left - centred).abs() < 1e-9, "{named}");
+                    }
+                    // The caption in the middle, and inside the card.
                     let (across, down) = layout.lines.caption();
-                    let apart =
-                        |(near, far): (f64, f64), (from, to): (f64, f64)| far <= from || to <= near;
-                    // The example alone, before the result lands, and the
-                    // whole caption after.
                     for (landed, across) in [(0.0, layout.lines.example.width), (1.0, across)] {
                         let caption = layout.caption_at(size.1, landed);
                         let caption_right = caption.0 + across * GLYPH * layout.caption;
-                        let caption_bottom = caption.1 + down * GLYPH * layout.caption;
-                        assert!(
-                            apart((caption.0, caption_right), (left, right))
-                                || apart((caption.1, caption_bottom), (top, bottom)),
-                            "{named}: the caption to {caption_right}, the counts from {left}"
-                        );
-                        assert!(caption.0 >= 0.0 && caption_right <= size.0, "{named}");
+                        assert!((caption.0 + caption_right - size.0).abs() < 1e-9, "{named}");
+                        assert!(caption.1 + down * GLYPH * layout.caption <= size.1, "{named}");
                     }
-                    // As large as that room allows: a part larger would
-                    // reach into the term's room or the caption's.
-                    let larger = Layout { count: layout.count * 1.01, ..layout.clone() };
-                    let (grown_left, _) = larger.count_at(&counted, size.1);
-                    let (grown_bits_left, grown_top) = larger.bits_at(&bit_count, size.1);
-                    let reaches_caption = [(0.0, layout.lines.example.width), (1.0, across)]
-                        .into_iter()
-                        .any(|(landed, across)| {
-                            let caption = layout.caption_at(size.1, landed);
-                            caption.0 + across * GLYPH * layout.caption + GLYPH * larger.count
-                                > grown_left.min(grown_bits_left) + 1e-9
-                        });
-                    assert!(
-                        reaches_caption || grown_top < size.1 - layout.bottom,
-                        "{named}: the counts could be larger than {}",
-                        layout.count
-                    );
-                    assert!(layout.count >= layout.caption * COUNT, "{named}");
                 }
             }
         }
         assert_eq!(cards, 8);
+    }
+
+    /// Every card of the film with the counts its reduction reaches at
+    /// the most.
+    fn cards_and_most_counts() -> Vec<(Card, Counts)> {
+        use lambda_library::StandardLibrary;
+
+        use super::super::layer::Slot;
+        use crate::source::exhibit::exhibit;
+        use crate::storyboard::SourceSpec;
+
+        let StandardLibrary { mut library, components } = StandardLibrary::new();
+        let mut cards = Vec::new();
+        for layer in &stories().layers {
+            let (Some(card), SourceSpec::Exhibit { name, engine }) = (&layer.card, &layer.source)
+            else {
+                continue;
+            };
+            let applied = exhibit(name).unwrap().linked(&components, &mut library);
+            let reduced = super::super::reduction(library.store().clone(), applied.term, *engine);
+            let mut slot = Slot::new(reduced.unwrap(), (None, None), TreeLimit::DEFAULT);
+            let steps = slot.reduction.total().unwrap();
+            slot.reduction.reach(steps).unwrap();
+            let bits = (0..=steps).map(|state| slot.bits_of(state)).max().unwrap();
+            cards.push((card.clone(), Counts { steps, bits }));
+        }
+        cards
+    }
+
+    #[test]
+    fn on_the_large_card_the_counts_are_as_large_as_the_caption_and_every_title_near_the_middle() {
+        let cards = cards_and_most_counts();
+        assert_eq!(cards.len(), 8);
+        for (card, most) in cards {
+            let layout = Layout::new(&card, (1848.0, 440.0), Some(most));
+            let named = format!("{:?} counting {most:?}", card.title);
+            assert!((layout.count - layout.caption).abs() < 1e-9, "{named}");
+            let title = card.title.as_ref().map_or(0, |(text, _)| text.chars().count()) as f64;
+            let (title_left, _) = layout.title_at();
+            let centred = layout.centred(title, layout.title);
+            // In the middle, or a long one within a tenth of the width of
+            // it, and as large as the others'.
+            assert!((title_left - centred).abs() <= 1848.0 / 10.0, "{named}: {title_left}");
+            assert!((layout.title - 5.0).abs() < 1e-9, "{named}: {}", layout.title);
+        }
     }
 
     #[test]
@@ -1270,7 +1292,7 @@ mod tests {
                 result: card.result.clone(),
                 ..Card::default()
             };
-            for size in [(1848.0, 452.0), (444.0, 214.0)] {
+            for size in [(1848.0, 440.0), (444.0, 208.0)] {
                 for most in [None, Some(Counts { steps: 4_926, bits: 3_700_000 })] {
                     let laid = |card: &Card| format!("{:?}", Layout::new(card, size, most));
                     assert_eq!(laid(card), laid(&words), "{:?} at {size:?}", card.title);
@@ -1473,7 +1495,7 @@ mod tests {
                 continue;
             }
             cards += 1;
-            for size in [(1848.0, 452.0), (444.0, 214.0)] {
+            for size in [(1848.0, 440.0), (444.0, 208.0)] {
                 let most = Counts { steps: 4_926, bits: 3_700_000 };
                 let layout = Layout::new(card, size, Some(most));
                 let margin = layout.title_top();
