@@ -248,15 +248,27 @@ pub fn centred(
     (view, (across, down))
 }
 
+/// The most by which a camera that settles lets the size it fits change
+/// at once, from one frame to the next, as a factor: a picture whose size
+/// changes by no more is fitted as it is on every frame, and only what a
+/// change goes beyond it by is eased. A run's term changes its height by
+/// up to about fourteen times from one frame to the next many times a
+/// second as it is reduced, its shape staying much the same; filled on
+/// every frame, its shape stays steady on the screen, where a camera that
+/// eased those changes would hold it small after each and grow it back.
+pub const FOLLOWED_AT_ONCE: f64 = 16.0;
+
 /// The size a camera fits on a frame of a picture whose size can change
-/// at once from one frame to the next, so that its view never jumps: on
-/// each axis, the largest, over the frames `around` it, each given by how
-/// many frames away it is and its size, of that frame's size blended
-/// towards `own`, the frame's own, by a constant ratio, by a smootherstep
-/// of how far away it is, wholly at `window` frames and beyond. Never less
-/// than `own`, so that nothing of the picture is cut off: after the size
-/// shrinks at once, the camera settles on it over the window; before it
-/// grows at once, the camera starts to widen a window ahead.
+/// at once from one frame to the next, so that its view never jumps by
+/// more than [`FOLLOWED_AT_ONCE`]: on each axis, the largest, over the
+/// frames `around` it, each given by how many frames away it is and its
+/// size, of `own`, the frame's own size, times what that frame's size is
+/// greater than `own` by beyond [`FOLLOWED_AT_ONCE`], as a ratio, to the
+/// power of a smootherstep of how near it is, none at `window` frames and
+/// beyond. Never less than `own`, so that nothing of the picture is cut
+/// off: after the size shrinks at once by more than that, the camera
+/// follows that much at once and settles on the rest over the window;
+/// before it grows by more, the camera starts to widen a window ahead.
 #[must_use]
 pub fn settled(own: (f64, f64), around: &[(u32, (f64, f64))], window: u32) -> (f64, f64) {
     if window == 0 {
@@ -264,7 +276,8 @@ pub fn settled(own: (f64, f64), around: &[(u32, (f64, f64))], window: u32) -> (f
     }
     let blended = |own: f64, other: f64, distance: u32| {
         let near = 1.0 - Easing::Smoother.apply(f64::from(distance) / f64::from(window));
-        own.max(1.0) * (other.max(1.0) / own.max(1.0)).powf(near)
+        let beyond = (other.max(1.0) / own.max(1.0) / FOLLOWED_AT_ONCE).max(1.0);
+        own.max(1.0) * beyond.powf(near)
     };
     around.iter().fold(own, |(width, height), &(distance, (across, down))| {
         (width.max(blended(own.0, across, distance)), height.max(blended(own.1, down, distance)))
@@ -541,30 +554,43 @@ mod tests {
     }
 
     #[test]
-    fn a_settled_size_shrinks_over_its_window_after_the_picture_does_and_never_cuts_it() {
-        // 16 times as wide and 4 times as high until frame 0.
-        let size = |frame: i64| if frame < 0 { (1600.0, 400.0) } else { (100.0, 100.0) };
+    fn a_settled_size_follows_a_change_within_its_factor_at_once_and_settles_on_the_rest() {
+        // As wide and 16 times its factor wide, and 4 times its factor
+        // high, until frame 0.
+        let at_once = FOLLOWED_AT_ONCE;
+        let before = (100.0 * 16.0 * at_once, 100.0 * 4.0 * at_once);
+        let size = |frame: i64| if frame < 0 { before } else { (100.0, 100.0) };
         for stride in [1, 3, 7] {
             let window = 60;
             let sizes = settling(size, -120..=120, (window, stride));
             // As the picture is, before it shrinks and a window after.
-            assert!(sizes[..120].iter().all(|&shown| shown == (1600.0, 400.0)), "{stride}");
+            assert!(sizes[..120].iter().all(|&shown| shown == before), "{stride}");
             assert!(sizes[180..].iter().all(|&shown| shown == (100.0, 100.0)), "{stride}");
-            for (frame, pair) in (-119..=120).zip(sizes.windows(2)) {
-                let (before, after) = (pair[0], pair[1]);
+            // As it shrinks, by its factor at once, and by little more as
+            // the last frame known before it is a stride back at most.
+            let first = sizes[120];
+            let lag = 1.0 - Easing::Smoother.apply(stride as f64 / f64::from(window));
+            for (whole, eased, shown) in [(16.0_f64, before.0, first.0), (4.0, before.1, first.1)] {
+                let most = at_once * whole.powf(1.0 - lag);
+                assert!(eased / shown <= most + 1e-9, "{stride}: {shown}");
+                assert!(eased / shown >= at_once - 1e-9, "{stride}: {shown}");
+            }
+            for (frame, pair) in (1..=120).zip(sizes[120..].windows(2)) {
+                let (earlier, later) = (pair[0], pair[1]);
                 // Never less than the picture, and never growing.
                 let own = size(frame);
-                assert!(after.0 >= own.0 && after.1 >= own.1, "{stride}: {frame}");
-                assert!(after.0 <= before.0 && after.1 <= before.1, "{stride}: {frame}");
+                assert!(later.0 >= own.0 && later.1 >= own.1, "{stride}: {frame}");
+                assert!(later.0 <= earlier.0 && later.1 <= earlier.1, "{stride}: {frame}");
                 // From frame to frame by no more than the steepest part of
                 // a smootherstep over the window allows, by a ratio.
-                for (ratio, step) in [(16.0_f64, before.0 / after.0), (4.0, before.1 / after.1)] {
+                for (ratio, step) in [(16.0_f64, earlier.0 / later.0), (4.0, earlier.1 / later.1)] {
                     let steepest = 1.875 / f64::from(window) * ratio.ln();
                     assert!(step.ln() <= steepest + 1e-9, "{stride}: {frame}: {step}");
                 }
             }
             // On the way, as the last frame known before it shrank says:
-            // by a constant ratio, a smootherstep of the way there.
+            // what is beyond the factor, by a constant ratio, a
+            // smootherstep of the way there.
             for frame in [10_i32, 30, 50] {
                 let distance = f64::from(frame) + stride as f64;
                 let near = 1.0 - Easing::Smoother.apply(distance / f64::from(window));
@@ -577,18 +603,35 @@ mod tests {
     }
 
     #[test]
-    fn a_settled_size_widens_over_its_window_before_the_picture_grows() {
-        let size = |frame: i64| if frame < 0 { (100.0, 100.0) } else { (100.0, 900.0) };
+    fn a_settled_size_widens_over_its_window_before_the_picture_grows_beyond_its_factor() {
+        let after = 9.0 * FOLLOWED_AT_ONCE * 100.0;
+        let size = |frame: i64| if frame < 0 { (100.0, 100.0) } else { (100.0, after) };
         let window = 45;
         let sizes = settling(size, -90..=90, (window, 1));
         assert!(sizes[..45].iter().all(|&shown| shown == (100.0, 100.0)));
-        assert!(sizes[90..].iter().all(|&shown| shown == (100.0, 900.0)));
-        for pair in sizes.windows(2) {
+        assert!(sizes[90..].iter().all(|&shown| shown == (100.0, after)));
+        for (frame, pair) in (-89..=90).zip(sizes.windows(2)) {
             assert!(pair[1].1 >= pair[0].1 && pair[1].0 == 100.0);
+            // Smoothly, but for the factor followed at once as it grows.
             let steepest = 1.875 / f64::from(window) * 9.0_f64.ln();
-            assert!((pair[1].1 / pair[0].1).ln() <= steepest + 1e-9);
+            let most = if frame == 0 { FOLLOWED_AT_ONCE.ln() + steepest } else { steepest } + 1e-9;
+            assert!((pair[1].1 / pair[0].1).ln() <= most, "{frame}");
         }
         // With no window, the picture's own size on every frame.
         assert_eq!(settled((10.0, 20.0), &[(1, (500.0, 500.0))], 0), (10.0, 20.0));
+    }
+
+    #[test]
+    fn a_settled_size_is_the_picture_s_own_while_it_changes_within_its_factor() {
+        // A height that rises and falls by up to fourteen times from one
+        // frame to the next, as a run's term does, and a width that drifts.
+        let size = |frame: i64| {
+            let height = [5.0e4, 7.0e5, 1.2e5, 3.0e5, 5.5e4, 6.0e5][frame.rem_euclid(6) as usize];
+            (4.0e7 + 1.0e5 * frame as f64, height)
+        };
+        let sizes = settling(size, 0..=120, (54, 6));
+        for (frame, shown) in (0..=120).zip(sizes) {
+            assert_eq!(shown, size(frame), "{frame}");
+        }
     }
 }

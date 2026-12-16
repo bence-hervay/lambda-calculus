@@ -304,9 +304,12 @@ shot whole 46.8s
 
 -- Beats are times of the shot; a layer that appears later starts at the
 -- beat of its appearance. The run's term fills the screen on every frame,
--- stretched across and down, white on black; where its size changes at
--- once, the camera settles on it over 0.9 s, after it shrinks and before
--- it grows, never cutting it. It runs to its first token
+-- stretched across and down, white on black, so that its shape stays
+-- steady as its height rises and falls many times a second; where its
+-- size changes at once by more than sixteen times, the camera follows
+-- sixteen times of it at once and settles on the rest over 0.9 s, after
+-- it shrinks and before it grows, never cutting it. It runs to its first
+-- token
 -- on one smootherstep, slow at the start and as the token is written, and
 -- holds there while the camera goes in, at one scale across and down,
 -- towards the bottom left corner of the grid of the page's display in the
