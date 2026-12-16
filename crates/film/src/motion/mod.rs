@@ -13,8 +13,9 @@
 //! root, its leftmost line down to the link, but for the link's row,
 //! goes whole to a unit under the copy's lowest line across, only
 //! shrinking from below, or, for a copy that is a bare variable, as far
-//! down as the occurrence it replaces, whose length it keeps. The occurrence's line stays in its column and its
-//! top comes down onto the copy's foot, so that the two end as one line.
+//! down as the occurrence it replaces, whose length it keeps. The
+//! occurrence's line stays in its column and its top comes down onto the
+//! copy's foot, so that the two end as one line.
 //! The variable itself is its line down to the top edge of the line
 //! across it meets, where its bottom stays as that line goes, and it
 //! shrinks to nothing where the copy's foot comes onto that line; the
@@ -23,10 +24,9 @@
 //! half way between the occurrences, and each piece goes with the top of
 //! its occurrence as a T, in its colours, its arms shrinking to nothing
 //! as the copy lands; if `x` does not occur, the line shrinks to its left
-//! end and fades. The link of the application shrinks towards its left
-//! end, to a unit past the line the function hangs from, wherever that
-//! goes, and fades as it shrinks; an argument that no copy is made of
-//! fades where it is ([`pairs`]). Every position, length, colour and fade
+//! end and fades. The link of the application, drawn beside the line the
+//! function hangs from, and an argument that no copy is made of fade
+//! where they are ([`pairs`]). Every position, length, colour and fade
 //! goes by the one easing of the step's [`Timing`], over the same part of
 //! the step: a step lasts a fixed time, and everything in it starts and
 //! ends together, however far it goes. A step's colours come and go in phases:

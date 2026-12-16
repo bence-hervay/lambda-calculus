@@ -15,7 +15,8 @@
 -- filling less than an eighth of the room's width or height, when it is
 -- stretched to fill that much; its middle on the room's, still from when
 -- its last step lands; and over every text but the result in flight. In a
--- step, an argument no copy is made of slides right as it fades. Every
+-- step, the link and an argument no copy is made of stay where they are
+-- as they fade. Every
 -- reduction is one smoothstep from its white start to its white end, slow
 -- at either end and quickest in the middle, a few seconds longer for
 -- thousands of steps than for a few; every step in it holds a sixth of its
@@ -42,15 +43,14 @@ film 1920x1080 60fps
     tempo      smooth 0.5s 1.2s
 
 -- The substitution's colours, the same in every step of every card: the
--- argument in blue, the variable in red, its binder and each occurrence
--- down to the top edge of the line across it meets, and the application's
--- link in yellow, which turns back to white as it shrinks. Every step
+-- argument in blue, and the variable in red, its binder and each
+-- occurrence down to the top edge of the line across it meets. Every step
 -- lights up from white before it moves, the copies land half blue and half
 -- red, in purple, and it goes back to white before the next step lights
 -- up. The words of the cards and their terms: every value in one blue,
 -- every operation in red, and every result in green.
 palette
-    variable 0  argument 220  link 55
+    variable 0  argument 220
     value 215  operation 0  result 120
 
 run stories
@@ -93,7 +93,6 @@ layer cards/not
     style   move hold 16.667% tint mix smoother
     mark    variable redex
     mark    argument argument
-    mark    link link
     place   cell 1,1 of 1x2
     camera  at 0s fit whole keep margin 6%
     title   "Boolean logic" at 0.30s
@@ -115,7 +114,6 @@ layer cards/church-add
     style   move hold 16.667% tint mix smoother
     mark    variable redex
     mark    argument argument
-    mark    link link
     place   cell 1,1 of 1x2
     camera  at 0s fit whole keep margin 6%
     title   "Church numerals" at 18.20s
@@ -138,7 +136,6 @@ layer cards/binary-add
     style   move hold 16.667% tint mix smoother
     mark    variable redex
     mark    argument argument
-    mark    link link
     place   cell 1,1 of 1x2
     camera  at 0s fit whole keep margin 6%
     title   "Binary arithmetic" at 37.40s
@@ -161,7 +158,6 @@ layer cards/float-add
     style   move hold 16.667% tint mix smoother
     mark    variable redex
     mark    argument argument
-    mark    link link
     place   cell 1,1 of 1x2
     camera  at 0s fit whole keep margin 6%
     title   "Floating-point arithmetic" at 64.00s
@@ -184,7 +180,6 @@ layer cards/matrix
     style   move hold 16.667% tint mix smoother
     mark    variable redex
     mark    argument argument
-    mark    link link
     place   cell 1,1 of 1x2
     camera  at 0s fit whole keep margin 6%
     title   "Linear algebra" at 92.50s
@@ -207,7 +202,6 @@ layer cards/softmax
     style   move hold 16.667% tint mix smoother
     mark    variable redex
     mark    argument argument
-    mark    link link
     place   cell 1,1 of 1x2
     camera  at 0s fit whole keep margin 6%
     title   "Softmax" at 121.00s
@@ -229,7 +223,6 @@ layer cards/cache
     style   move hold 16.667% tint mix smoother
     mark    variable redex
     mark    argument argument
-    mark    link link
     place   cell 1,1 of 1x2
     camera  at 0s fit whole keep margin 6%
     title   "Key-Value cache" at 153.70s
@@ -252,7 +245,6 @@ layer cards/display
     style   move hold 16.667% tint mix smoother
     mark    variable redex
     mark    argument argument
-    mark    link link
     place   cell 1,1 of 1x2
     camera  at 0s fit whole keep margin 6%
     title   "Display" at 180.10s

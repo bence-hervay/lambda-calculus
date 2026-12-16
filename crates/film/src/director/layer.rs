@@ -1496,7 +1496,6 @@ fn lit_pixels(store: &TermStore, term: TermId, ribbon: Ribbon) -> Option<Vec<boo
 mod tests {
     use super::*;
     use crate::director::Director;
-    use crate::motion::Segment;
     use crate::storyboard::Fit;
     use crate::time::FrameIndex;
 
@@ -1554,7 +1553,7 @@ mod tests {
     fn a_card_s_steps_are_drawn_line_for_line_as_a_close_up_draws_them() {
         let mut card = Director::new(not_true(true)).unwrap();
         let mut close_up = Director::new(not_true(false)).unwrap();
-        let mut slid = 0;
+        let mut stayed = 0;
         for frame in 0..150 {
             let index = FrameIndex::new(frame);
             card.draw(index).unwrap();
@@ -1566,27 +1565,24 @@ mod tests {
             assert!(!inks.is_empty(), "frame {frame}");
             assert_eq!(inks, &close_up.layers[0].inks, "frame {frame}");
             // In the last step, `true` is applied to nothing that uses it:
-            // it slides right by its width as it fades.
-            slid += inks
+            // it stays where it is as it fades, as the link does, and the
+            // binder of the variable that does not occur shrinks to its
+            // start.
+            let fading: Vec<_> = inks
                 .iter()
-                .filter(|ink| ink.progress > 0.0 && ink.progress < 1.0)
-                .filter(|ink| {
-                    let by = ink.to.ends().0.0 - ink.from.ends().0.0;
-                    by >= 1.0 && ink.to == ink.from.moved_right(by)
-                })
+                .filter(|ink| ink.opacity < 1.0 && ink.progress < 1.0)
                 .filter(|ink| (f64::from(ink.opacity) - (1.0 - ink.progress)).abs() < 1e-6)
-                .filter(|ink| match (ink.segment(), ink.from) {
-                    (Segment::Down { column, .. }, Segment::Down { column: from, .. }) => {
-                        column > from
-                    }
-                    (Segment::Across { left, .. }, Segment::Across { left: from, .. }) => {
-                        left > from
-                    }
-                    _ => false,
-                })
-                .count();
+                .collect();
+            for ink in &fading {
+                assert!(
+                    ink.to == ink.from || ink.to == ink.from.shrunk_to_start(),
+                    "frame {frame}: {ink:?}"
+                );
+            }
+            stayed += fading.iter().filter(|ink| ink.to == ink.from).count();
         }
-        assert!(slid > 0);
+        // The link and the two lines of `true` at least, on some frames.
+        assert!(stayed >= 3);
     }
 
     #[test]

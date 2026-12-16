@@ -7,7 +7,7 @@ film 1920x1080 60fps
     counter    bottom-right
 
 palette
-    variable 0  argument 220  link 55
+    variable 0  argument 220
 
 shot showcase 10s
 
@@ -17,7 +17,6 @@ layer showcase/not-true
     style   move hold 25% tint mix smoother
     mark    variable redex
     mark    argument argument
-    mark    link link
     steps   fill smooth over 5s
     tint    0
     place   cell 1,1 of 4x3
@@ -32,7 +31,6 @@ layer showcase/church-multiply
     style   move hold 25% tint mix smoother
     mark    variable redex
     mark    argument argument
-    mark    link link
     steps   fill smooth over 5s
     tint    28
     place   cell 2,1 of 4x3

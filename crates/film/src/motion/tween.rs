@@ -27,7 +27,7 @@ pub struct StepColours {
     /// The redex's abstraction, its binder's line.
     pub binder: Option<Rgb>,
     /// The redex's application, its link: plain if it has none. It
-    /// turns back to its colour at rest as it shrinks.
+    /// turns back to its colour at rest as it fades.
     pub link: Option<Rgb>,
     /// The argument and its copies.
     pub argument: Option<Rgb>,
@@ -276,7 +276,7 @@ impl Moving {
     fn changing(&self) -> bool {
         let comes_or_goes = match self.pairing {
             Pairing::Copied { copy } => copy > 0,
-            Pairing::Cap { .. } | Pairing::Shrinks | Pairing::FadesOut => true,
+            Pairing::Cap { .. } | Pairing::Shrinks | Pairing::Link | Pairing::FadesOut => true,
             Pairing::Same | Pairing::Occurrence | Pairing::Extension => false,
         };
         let colours = [self.lit, self.becomes, self.rests];
@@ -293,10 +293,10 @@ impl Moving {
 /// direction, so that it moves and lengthens or shortens along itself as
 /// it goes ([`pairs`] says what becomes what). The copies of the argument
 /// all start on the argument, where one is drawn until they part; the
-/// redex's line goes with its occurrences as Ts in their colours, its link
-/// shrinks and fades, turning back to its colour at rest, and an argument nothing is made of fades where it
-/// is, every one of them as far as the morph has gone, so that all of them
-/// end together. Its colours come and go in phases: at rest
+/// redex's line goes with its occurrences as Ts in their colours, and its
+/// link and an argument nothing is made of fade where they are, the link
+/// turning back to its colour at rest, every one of them as far as the
+/// morph has gone, so that all of them end together. Its colours come and go in phases: at rest
 /// as the step starts, the step's parts light up while nothing moves; they
 /// keep their colours as the lines move, turning as they land, the copies
 /// into theirs; and with nothing moving they go back to rest, which is
@@ -337,6 +337,7 @@ impl Layer {
             | Pairing::Extension
             | Pairing::Cap { .. }
             | Pairing::Shrinks
+            | Pairing::Link
             | Pairing::FadesOut => Self::Worked,
             Pairing::Copied { .. } => Self::Substituted,
         }
@@ -363,6 +364,7 @@ impl Order {
             | Pairing::Occurrence
             | Pairing::Extension
             | Pairing::Shrinks
+            | Pairing::Link
             | Pairing::FadesOut => 0,
         };
         Self {
@@ -452,8 +454,8 @@ impl Tween {
                 };
                 let lengthening = pair.pairing == Pairing::Extension;
                 // The redex's link turns back to the colour it rests in as
-                // it shrinks.
-                let link = pair.pairing == Pairing::Shrinks && pair.before == provenance.redex();
+                // it fades.
+                let link = pair.pairing == Pairing::Link;
                 let (was, lit, becomes, rests) = if carried {
                     // Each line rests in the colour of where it comes from,
                     // and an occurrence ends in the colour of the line of
@@ -608,12 +610,13 @@ impl Tween {
                 | Pairing::Occurrence
                 | Pairing::Extension
                 | Pairing::Shrinks
+                | Pairing::Link
                 | Pairing::FadesOut => false,
             };
-            // What shrinks fades as it shrinks, and an argument that goes
-            // as it goes.
+            // What shrinks fades as it shrinks, and the link and an
+            // argument that goes as the step goes.
             let opacity = match stroke.pairing {
-                Pairing::Shrinks | Pairing::FadesOut => 1.0 - progress,
+                Pairing::Shrinks | Pairing::Link | Pairing::FadesOut => 1.0 - progress,
                 Pairing::Same
                 | Pairing::Copied { .. }
                 | Pairing::Occurrence
