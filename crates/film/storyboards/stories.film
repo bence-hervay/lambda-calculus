@@ -5,25 +5,25 @@
 -- own and over the words; the words gathered into the caption as the terms
 -- move together, each term's root stretching down to the link of the
 -- application that joins it, the links white and fading in where they
--- stay; all of it turned white; the reduction, its count of beta-reductions
--- in the card's top right corner and below it the bits in BLC of the term
--- it has reached, each number in white, its thousands parted by commas,
--- and its words in grey, the numbers ending at one column and the words
--- starting at another, as far from the card's top and right edges as the
--- title from the top, as
--- large as the caption, the title clear of them and the term's room below
--- them; the result turned green, and its words moving and shrinking from
--- over it to the end of the caption as they fade in, the example sliding
--- over so that the whole caption ends in the middle, a display's picture
--- as square tiles edge to edge, its lit pixels in the result's colour and
--- the rest faint. A card's term is drawn on every frame in
--- the middle of its room, as large as fits at one scale across and down,
--- but stretched across to an eighth of the room's width and down to a
--- quarter of its height where it would fill less; still from when its last
--- step lands; and over every text but the result in flight. In a step, the link fades as it goes with the copy that lands
--- on the leftmost occurrence, on that copy's foot and on the line the
--- function hangs from; an argument no copy is made of slides right by its
--- width as it fades, the link with it. Every reduction is one
+-- stay; all of it turned white; the reduction, its count of
+-- beta-reductions in the card's top right corner and below it the bits in
+-- BLC of the term it has reached, each number in white, its thousands
+-- parted by commas, and its words in grey, the numbers ending at one
+-- column and the words starting at another, as far from the card's top and
+-- right edges as the title from the top, as large as the caption, the
+-- title clear of them and the term's room below them; the result turned
+-- green, and its words moving and shrinking from over it to the end of the
+-- caption as they fade in, the example sliding over so that the whole
+-- caption ends in the middle, a display's picture as square tiles edge to
+-- edge, its lit pixels in the result's colour and the rest faint. A card's
+-- term is drawn on every frame in the middle of its room, as large as fits
+-- at one scale across and down, but stretched across to an eighth of the
+-- room's width and down to a quarter of its height where it would fill
+-- less; still from when its last step lands; and over every text but the
+-- result in flight. In a step, the link fades as it goes with the copy
+-- that lands on the leftmost occurrence, on that copy's foot and on the
+-- line the function hangs from; an argument no copy is made of slides
+-- right by its width as it fades, the link with it. Every reduction is one
 -- smootherstep from its white start to its white end, slow at either end
 -- and quickest in the middle, a few seconds longer for thousands of steps
 -- than for a few; every step in it holds a sixth of its time around one
@@ -33,24 +33,25 @@
 -- run comes up behind them, seen close at one scale across and down, and
 -- the camera goes out from there to the whole term filling the screen as
 -- the cards fly onto the regions where their kind of work is done, each as
--- it comes into view; once the last has landed its colours turn white.
--- The run goes to its
--- first token on one smootherstep, every application bound one after another
--- and reduced by the machine; the token is written into the page's display
--- in the term, and the camera goes in towards the display's bottom left
--- corner, where its lines show it is a diagram, and on without stopping to its first
--- line of text, its grid of lines at about their actual size. The lines
--- give way slowly to their average over blocks of a cycle's side, the
--- display's whole diagram, then the blocks slowly take on the display's
--- contrast, an unlit pixel at three eighths and a lit one at five eighths,
--- so that its text shows, the display moves to its inset, rising to black
--- and white as it goes, and the rest of the text goes quickly onto it. The display card's term,
--- once it has become its display, goes the same way, the part below its
--- pixels included, before its picture is taken out as square tiles.
--- While the cards are shown each counts its own reduction, the large
--- card in its corner, and the film shows no counter of its own; a card's
--- counts fade out as it moves into the grid, where only its title is
--- written, as large as the longest title fits a cell. Once the run is
+-- it comes into view; once the last has landed its colours turn white. The
+-- run goes to its first token on one smootherstep, every application bound
+-- one after another and reduced by the machine; the token is written into
+-- the page's display in the term, and the camera goes in towards the
+-- display's bottom left corner, where its lines show it is a diagram, and
+-- on without stopping to its first line of text, its grid of lines at
+-- about their actual size. The lines give way slowly to their average over
+-- blocks of a cycle's side, the display's whole diagram, then the blocks
+-- slowly take on the display's contrast, an unlit pixel at three eighths
+-- and a lit one at five eighths, so that its text shows, the display moves
+-- to its inset, rising to black and white as it goes, and the rest of the
+-- text goes quickly onto it, held for reading before the page first
+-- scrolls; from "One day" on, the whole frame fades to black. The display
+-- card's term, once it has become its display, goes the same way, the part
+-- below its pixels included, before its picture is taken out as square
+-- tiles. While the cards are shown each counts its own reduction, the
+-- large card in its corner, and the film shows no counter of its own; a
+-- card's counts fade out as it moves into the grid, where only its title
+-- is written, as large as the longest title fits a cell. Once the run is
 -- shown, the film's counter fades in at the top right: the run's count of
 -- beta-reductions, and below it the bits in BLC of its term as it is
 -- shown, on black laid half over what is beneath them.
@@ -76,12 +77,12 @@ run stories
     model      ~/untrusted-models/stories260K/stories260K.bin
     tokenizer  ~/untrusted-models/stories260K/tok512.bin
     prompt     "Once upon a time,"
-    tokens     24
+    tokens     40
     window     64,8
     page       41x2
-    draw       0.8 seed 7
+    draw       0.5 seed 8
 
-shot cards 222.5s
+shot cards 213.2s
     counter off
 
 -- The term of the whole run comes up beneath the cards as they gather,
@@ -108,18 +109,18 @@ layer cards/whole
     region  tables hue 30
     region  tokens hue 80
     region  page hue 320
-    whiten  at 221.20s
+    whiten  at 211.90s
     camera  at 0s fit whole area 8688050,777,8688170,845 keep margin 0%
-    camera  at 211.50s fit whole squeeze margin 0% over 9.5s
+    camera  at 202.20s fit whole squeeze margin 0% over 9.5s
     follow  0s
-    appear  at 210.50s fade 1.2s
+    appear  at 201.20s fade 1.2s
 
 layer cards/not
     source  exhibit not-true
     engine  stepper
     beat    8.00s at 0
     beat    12.90s at all
-    beat    18.60s at all
+    beat    17.90s at all
     style   move hold 16.667% tint mix smoother
     mark    variable redex
     mark    argument argument
@@ -130,174 +131,175 @@ layer cards/not
     say     "not" function hue operation
     say     "true" argument 1 hue value
     result  "false" hue result at 13.20s land 14.60s
-    move    at 17.30s to cell 1,3 of 4x4
-    replay  at 18.70s
+    move    at 16.60s to cell 1,3 of 4x4
+    replay  at 18.00s
     appear  at 0.30s fade 0.5s
-    fly     at 217.60s over 1.6s to cards/whole loop
+    fly     at 208.30s over 1.6s to cards/whole loop
 
 
 layer cards/church-add
     source  exhibit church-add
     engine  stepper
-    beat    25.90s at 0
-    beat    32.10s at all
-    beat    37.80s at all
+    beat    24.70s at 0
+    beat    30.90s at all
+    beat    35.90s at all
     style   move hold 16.667% tint mix smoother
     mark    variable redex
     mark    argument argument
     place   cell 1,1 of 1x2
     camera  at 0s fit whole keep margin 6%
-    title   "Church numerals" at 18.20s
-    example at 18.70s spread 19.70s rise 21.10s gather 23.10s white 24.50s
+    title   "Church numerals" at 17.00s
+    example at 17.50s spread 18.50s rise 19.90s gather 21.90s white 23.30s
     say     "3" argument 1 hue value
     say     "+" function hue operation
     say     "5" argument 2 hue value
-    result  "8" hue result at 32.40s land 33.80s
-    move    at 36.50s to cell 2,3 of 4x4
-    replay  at 37.90s
-    appear  at 18.20s fade 0.5s
-    fly     at 218.80s over 1.6s to cards/whole tables
+    result  "8" hue result at 31.20s land 32.60s
+    move    at 34.60s to cell 2,3 of 4x4
+    replay  at 36.00s
+    appear  at 17.00s fade 0.5s
+    fly     at 209.50s over 1.6s to cards/whole tables
 
 
 layer cards/cache
     source  exhibit cache-push
     engine  stepper
-    beat    45.10s at 0
-    beat    58.50s at all
-    beat    64.20s at all
+    beat    42.70s at 0
+    beat    56.10s at all
+    beat    61.10s at all
     style   move hold 16.667% tint mix smoother
     mark    variable redex
     mark    argument argument
     place   cell 1,1 of 1x2
     camera  at 0s fit whole keep margin 6%
-    title   "Key-Value cache" at 37.40s
-    example at 37.90s spread 38.90s rise 40.30s gather 42.30s white 43.70s
+    title   "Key-Value cache" at 35.00s
+    example at 35.50s spread 36.50s rise 37.90s gather 39.90s white 41.30s
     say     "{[1,2]→[3,4]}" argument 1 hue value
     say     "push" function hue operation
     say     "[5,6]→" argument 2 hue value
     say     "[7,8]" argument 3 hue value
-    result  "{[1,2]→[3,4], [5,6]→[7,8]}" hue result at 58.80s land 60.20s
-    move    at 62.90s to cell 3,3 of 4x4
-    replay  at 64.30s
-    appear  at 37.40s fade 0.5s
-    fly     at 217.45s over 1.6s to cards/whole step
+    result  "{[1,2]→[3,4], [5,6]→[7,8]}" hue result at 56.40s land 57.80s
+    move    at 59.80s to cell 3,3 of 4x4
+    replay  at 61.20s
+    appear  at 35.00s fade 0.5s
+    fly     at 208.15s over 1.6s to cards/whole step
 
 
 layer cards/display
     source  exhibit display-draw
     engine  stepper
-    beat    71.50s at 0
-    beat    87.90s at all
-    beat    95.50s at all
+    beat    67.90s at 0
+    beat    84.30s at all
+    beat    91.90s at all
     style   move hold 16.667% tint mix smoother
     mark    variable redex
     mark    argument argument
     place   cell 1,1 of 1x2
     camera  at 0s fit whole keep margin 6%
-    title   "Display" at 63.80s
-    example at 64.30s spread 65.30s rise 66.70s gather 68.70s white 70.10s
+    title   "Display" at 60.20s
+    example at 60.70s spread 61.70s rise 63.10s gather 65.10s white 66.50s
     say     "Draw" function hue operation
     say     "(0,0), (0,2), (1,1), (2,0), (2,2)" argument 2 hue value
-    average at 88.10s over 1.5s
-    stretch at 89.60s over 2.0s
-    result  "#X.X/.X./X.X" hue result at 91.70s land 92.80s
-    move    at 94.20s to cell 4,3 of 4x4
-    replay  at 95.60s
-    appear  at 63.80s fade 0.5s
-    fly     at 219.55s over 1.6s to cards/whole page
+    average at 84.50s over 1.5s
+    stretch at 86.00s over 2.0s
+    result  "#X.X/.X./X.X" hue result at 88.10s land 89.20s
+    move    at 90.60s to cell 4,3 of 4x4
+    replay  at 92.00s
+    appear  at 60.20s fade 0.5s
+    fly     at 210.25s over 1.6s to cards/whole page
 
 layer cards/binary-add
     source  exhibit binary-add-large
     engine  stepper
-    beat    102.80s at 0
-    beat    115.50s at all
-    beat    122.10s at all
+    beat    98.70s at 0
+    beat    111.40s at all
+    beat    116.40s at all
     style   move hold 16.667% tint mix smoother
     mark    variable redex
     mark    argument argument
     place   cell 1,1 of 1x2
     camera  at 0s fit whole keep margin 6%
-    title   "Binary arithmetic" at 95.10s
-    example at 95.60s spread 96.60s rise 98.00s gather 100.00s white 101.40s
+    title   "Binary arithmetic" at 91.00s
+    example at 91.50s spread 92.50s rise 93.90s gather 95.90s white 97.30s
     say     "2048" argument 1 hue value
     say     "+" function hue operation
     say     "2056" argument 2 hue value
-    result  "4104" hue result at 115.80s land 117.20s
-    move    at 120.80s to cell 1,4 of 4x4
-    replay  at 122.20s
-    appear  at 95.10s fade 0.5s
-    fly     at 219.40s over 1.6s to cards/whole tokens
+    result  "4104" hue result at 111.70s land 113.10s
+    move    at 115.10s to cell 1,4 of 4x4
+    replay  at 116.50s
+    appear  at 91.00s fade 0.5s
+    fly     at 210.10s over 1.6s to cards/whole tokens
 
 
 layer cards/float-add
     source  exhibit float8-add
     engine  stepper
-    beat    129.40s at 0
-    beat    144.90s at all
-    beat    150.60s at all
+    beat    123.20s at 0
+    beat    138.70s at all
+    beat    143.70s at all
     style   move hold 16.667% tint mix smoother
     mark    variable redex
     mark    argument argument
     place   cell 1,1 of 1x2
     camera  at 0s fit whole keep margin 6%
-    title   "Floating-point arithmetic" at 121.70s
-    example at 122.20s spread 123.20s rise 124.60s gather 126.60s white 128.00s
+    title   "Floating-point arithmetic" at 115.50s
+    example at 116.00s spread 117.00s rise 118.40s gather 120.40s white 121.80s
     say     "1.5" argument 2 hue value
     say     "+" function hue operation
     say     "2.25" argument 3 hue value
-    result  "3.75" hue result at 145.20s land 146.60s
-    move    at 149.30s to cell 2,4 of 4x4
-    replay  at 150.70s
-    appear  at 121.70s fade 0.5s
-    fly     at 216.90s over 1.6s to cards/whole embedding
+    result  "3.75" hue result at 139.00s land 140.40s
+    move    at 142.40s to cell 2,4 of 4x4
+    replay  at 143.80s
+    appear  at 115.50s fade 0.5s
+    fly     at 207.60s over 1.6s to cards/whole embedding
 
 
 layer cards/matrix
     source  exhibit matrix-times-ones
     engine  stepper
-    beat    157.90s at 0
-    beat    173.40s at all
-    beat    179.10s at all
+    beat    150.50s at 0
+    beat    166.00s at all
+    beat    171.00s at all
     style   move hold 16.667% tint mix smoother
     mark    variable redex
     mark    argument argument
     place   cell 1,1 of 1x2
     camera  at 0s fit whole keep margin 6%
-    title   "Linear algebra" at 150.20s
-    example at 150.70s spread 151.70s rise 153.10s gather 155.10s white 156.50s
+    title   "Linear algebra" at 142.80s
+    example at 143.30s spread 144.30s rise 145.70s gather 147.70s white 149.10s
     say     "[1 2; 3 4]" argument 1 hue value
     say     "×" function hue operation
     say     "[1; 1]" argument 2 hue value
-    result  "[3; 7]" hue result at 173.70s land 175.10s
-    move    at 177.80s to cell 3,4 of 4x4
-    replay  at 179.20s
-    appear  at 150.20s fade 0.5s
-    fly     at 216.20s over 1.6s to cards/whole mlp
+    result  "[3; 7]" hue result at 166.30s land 167.70s
+    move    at 169.70s to cell 3,4 of 4x4
+    replay  at 171.10s
+    appear  at 142.80s fade 0.5s
+    fly     at 206.90s over 1.6s to cards/whole mlp
 
 
 layer cards/softmax
     source  exhibit softmax-float8
     engine  stepper
-    beat    186.40s at 0
-    beat    206.10s at all
-    beat    211.80s at all
+    beat    177.80s at 0
+    beat    197.50s at all
+    beat    202.50s at all
     style   move hold 16.667% tint mix smoother
     mark    variable redex
     mark    argument argument
     place   cell 1,1 of 1x2
     camera  at 0s fit whole keep margin 6%
-    title   "Softmax" at 178.70s
-    example at 179.20s spread 180.20s rise 181.60s gather 183.60s white 185.00s
+    title   "Softmax" at 170.10s
+    example at 170.60s spread 171.60s rise 173.00s gather 175.00s white 176.40s
     say     "softmax" function hue operation
     say     "[0, ln 3]" argument 1 hue value
-    result  "[0.25, 0.75]" hue result at 206.40s land 207.80s
-    move    at 210.50s to cell 4,4 of 4x4
-    replay  at 211.90s
-    appear  at 178.70s fade 0.5s
-    fly     at 217.05s over 1.6s to cards/whole attention
+    result  "[0.25, 0.75]" hue result at 197.80s land 199.20s
+    move    at 201.20s to cell 4,4 of 4x4
+    replay  at 202.60s
+    appear  at 170.10s fade 0.5s
+    fly     at 207.75s over 1.6s to cards/whole attention
 
 
-shot whole 39.0s
+shot whole 46.8s
+    fade out at 43.51s
 
 -- Beats are times of the shot; a layer that appears later starts at the
 -- beat of its appearance. The run's term fills the screen on every frame,
@@ -324,14 +326,20 @@ shot whole 39.0s
 -- five eighths, so that the text shows; and straight on it moves to its
 -- inset at the bottom left, four pixels of the screen a pixel of the
 -- display, rising as it goes to full contrast, an unlit pixel black and a
--- lit one white, as the camera on the run goes back to the whole term. The run then writes
--- the rest of its text, each token in green fading to white.
+-- lit one white, as the camera on the run goes back to the whole term. The
+-- run then writes the rest of its text, each token in green fading to
+-- white, and holds once its first two lines are full, before the page
+-- scrolls, so that they can be read; and from the token that starts "One
+-- day" the whole frame fades to black, the run writing on to "Timmy's mom
+-- saw" as it goes, black on the film's last frame as on its first.
 layer whole/run
     source  run stories
     beat    0s    at 0
     beat    19.4s at end display_interleaved_append 2
     beat    32.4s at end display_interleaved_append 2
-    beat    38.0s at all
+    beat    38.2s at end display_interleaved_append 18
+    beat    39.7s at end display_interleaved_append 18
+    beat    46.0s at all
     tint    #ffffff
     camera  at 0s fit whole squeeze margin 0%
     camera  at 19.6s fit display area -90,1232,486,1556 keep margin 0% over 4s
@@ -345,7 +353,9 @@ layer whole/page
     beat    0s    at 0
     beat    19.4s at end display_interleaved_append 2
     beat    32.4s at end display_interleaved_append 2
-    beat    38.0s at all
+    beat    38.2s at end display_interleaved_append 18
+    beat    39.7s at end display_interleaved_append 18
+    beat    46.0s at all
     tint    #ffffff
     border  #ffffff
     new     hue result fade 1.5s
