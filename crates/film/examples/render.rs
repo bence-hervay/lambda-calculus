@@ -6,6 +6,7 @@
 //! cargo run --release -p lambda-film --example render -- STORYBOARD OUT.mp4 --frames 300..600
 //! cargo run --release -p lambda-film --example render -- STORYBOARD --stills 0,90,180 DIRECTORY
 //! cargo run --release -p lambda-film --example render -- STORYBOARD OUT.mp4 --smaller 2 --rate 20
+//! cargo run --release -p lambda-film --example render -- STORYBOARD OUT.mp4 --larger 2
 //! ```
 //!
 //! `--frames A..B` makes frames `A` to `B − 1` only, having sought frame
@@ -15,8 +16,9 @@
 //! `--stills` writes the frames listed as `frame-NNNNNN.png` into a
 //! directory, seeking each. `--smaller N` previews the film at a fraction
 //! of its size, every size fixed in pixels divided by `N` exactly, and
-//! `--rate R` at `R` frames a second, every time kept in seconds; frames
-//! are counted at the rate drawn. `--saved-runs DIRECTORY` reads each run
+//! `--larger N` renders it at a multiple of its size, every such size
+//! multiplied by `N`, but not both; `--rate R` at `R` frames a second,
+//! every time kept in seconds; frames are counted at the rate drawn. `--saved-runs DIRECTORY` reads each run
 //! from its saved copy there, if the same program saved it from the same
 //! files, and saves it there once made. Options come in any order after
 //! the storyboard, and any other word is refused.
@@ -29,24 +31,36 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use lambda_film::output::{VideoOptions, VideoWriter, write_png};
-use lambda_film::storyboard::{FrameSize, PreviewOptions};
+use lambda_film::storyboard::{EnlargeOptions, FrameSize, PreviewOptions};
 use lambda_film::time::{FrameIndex, FrameRate};
 use lambda_film::{Director, DirectorOptions, read};
 
 const USAGE: &str = "usage: render STORYBOARD (OUT.mp4 [--frames A..B] | --stills N,N,… DIRECTORY) \
-                     [--smaller N] [--rate R] [--saved-runs DIRECTORY]";
+                     [--smaller N | --larger N] [--rate R] [--saved-runs DIRECTORY]";
 
 /// What the command line asks for.
 struct Request<'a> {
     storyboard: &'a str,
     output: Output<'a>,
     frames: Option<(u32, u32)>,
-    smaller: Option<NonZeroU32>,
+    size: Size,
     rate: Option<FrameRate>,
     saved_runs: Option<&'a Path>,
 }
 
+/// What size the film is drawn at.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Size {
+    /// Its own.
+    Own,
+    /// Its own divided by so much.
+    Smaller(NonZeroU32),
+    /// Its own multiplied by so much.
+    Larger(NonZeroU32),
+}
+
 /// Where the frames go.
+#[derive(Debug)]
 enum Output<'a> {
     Video(&'a str),
     Stills { list: &'a str, directory: &'a str },
@@ -55,8 +69,9 @@ enum Output<'a> {
 fn parse(arguments: &[String]) -> Result<Request<'_>, String> {
     let mut words = arguments.iter().map(String::as_str);
     let storyboard = words.next().ok_or(USAGE)?;
-    let (mut video, mut stills, mut frames, mut smaller, mut rate, mut saved_runs) =
-        (None, None, None, None, None, None);
+    let (mut video, mut stills, mut frames, mut rate, mut saved_runs) =
+        (None, None, None, None, None);
+    let mut size = Size::Own;
     let count = |text: &str, what: &str| {
         text.parse::<u32>().map_err(|_| format!("not {what}: {text}\n{USAGE}"))
     };
@@ -73,9 +88,17 @@ fn parse(arguments: &[String]) -> Result<Request<'_>, String> {
                 let directory = value("a directory")?;
                 stills = Some((list, directory));
             }
-            "--smaller" => {
-                let divisor = count(value("a divisor")?, "a divisor")?;
-                smaller = Some(NonZeroU32::new(divisor).ok_or("--smaller 0 makes nothing")?);
+            "--smaller" | "--larger" => {
+                let factor = count(value("a factor")?, "a factor")?;
+                let factor =
+                    NonZeroU32::new(factor).ok_or(format!("{word} 0 makes nothing\n{USAGE}"))?;
+                size = match (size, word) {
+                    (Size::Own, "--smaller") => Size::Smaller(factor),
+                    (Size::Own, _) => Size::Larger(factor),
+                    (Size::Smaller(_) | Size::Larger(_), _) => {
+                        return Err(format!("one of --smaller and --larger, once\n{USAGE}"));
+                    }
+                };
             }
             "--rate" => {
                 let frames = count(value("frames a second")?, "frames a second")?;
@@ -96,7 +119,7 @@ fn parse(arguments: &[String]) -> Result<Request<'_>, String> {
         (None, Some(_), Some(_)) => return Err(format!("--frames is for a video\n{USAGE}")),
         (Some(_), Some(_), _) | (None, None, _) => return Err(USAGE.into()),
     };
-    Ok(Request { storyboard, output, frames, smaller, rate, saved_runs })
+    Ok(Request { storyboard, output, frames, size, rate, saved_runs })
 }
 
 fn run(arguments: &[String]) -> Result<(), String> {
@@ -104,9 +127,17 @@ fn run(arguments: &[String]) -> Result<(), String> {
     let path = request.storyboard;
     let text = std::fs::read_to_string(path).map_err(|error| format!("{path}: {error}"))?;
     let mut storyboard = read(&text).map_err(|error| format!("{path}:{}", error.render(&text)))?;
-    if request.smaller.is_some() || request.rate.is_some() {
+    if let Size::Larger(factor) = request.size {
+        let options = EnlargeOptions { factor };
+        storyboard = storyboard.enlarged(options).map_err(|error| error.to_string())?;
+    }
+    let divisor = match request.size {
+        Size::Smaller(divisor) => Some(divisor),
+        Size::Own | Size::Larger(_) => None,
+    };
+    if divisor.is_some() || request.rate.is_some() {
         let options = PreviewOptions {
-            divisor: request.smaller.unwrap_or(NonZeroU32::MIN),
+            divisor: divisor.unwrap_or(NonZeroU32::MIN),
             rate: request.rate.unwrap_or(storyboard.film.rate),
         };
         storyboard = storyboard.previewed(options).map_err(|error| error.to_string())?;
@@ -196,5 +227,34 @@ fn main() -> ExitCode {
             eprintln!("{message}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parsed(line: &str) -> Result<Size, String> {
+        let arguments: Vec<String> = line.split(' ').map(str::to_owned).collect();
+        parse(&arguments).map(|request| request.size)
+    }
+
+    #[test]
+    fn a_film_is_drawn_smaller_or_larger_by_a_whole_factor_but_not_both() {
+        let two = NonZeroU32::new(2).unwrap();
+        assert_eq!(parsed("a.film out.mp4"), Ok(Size::Own));
+        assert_eq!(parsed("a.film out.mp4 --smaller 2"), Ok(Size::Smaller(two)));
+        assert_eq!(parsed("a.film out.mp4 --larger 2 --rate 30"), Ok(Size::Larger(two)));
+        for refused in [
+            "a.film out.mp4 --larger 0",
+            "a.film out.mp4 --smaller 0",
+            "a.film out.mp4 --larger -1",
+            "a.film out.mp4 --larger",
+            "a.film out.mp4 --smaller 2 --larger 2",
+            "a.film out.mp4 --larger 2 --larger 3",
+        ] {
+            assert!(parsed(refused).is_err(), "{refused}");
+        }
+        assert!(parsed("a.film out.mp4 --larger 0").unwrap_err().starts_with("--larger 0 makes"));
     }
 }

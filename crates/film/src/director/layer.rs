@@ -1429,7 +1429,7 @@ impl LayerState {
             // behind shows through a layer that is fading in.
             let near = (corner.0 + ground.near.0, corner.1 + ground.near.1);
             let far = (corner.0 + ground.far.0, corner.1 + ground.far.1);
-            let border = 2;
+            let border = i64::from(film.border_width);
             let (left, top) = (near.0 - border, near.1 - border);
             let (right, bottom) = (far.0 + border, far.1 + border);
             for (from, to) in [

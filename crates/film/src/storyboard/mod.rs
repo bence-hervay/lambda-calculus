@@ -97,5 +97,5 @@ pub use self::model::{
     RunView, RunWindow, Said, Shot, ShotCounter, ShotIndex, SourceSpec, StandsFor, StepStyle,
     StepsSpec, Storyboard, Stretch, Tempo, Tone, Turn,
 };
-pub use self::preview::{PreviewError, PreviewOptions};
+pub use self::preview::{EnlargeError, EnlargeOptions, PreviewError, PreviewOptions};
 pub use self::read::read;

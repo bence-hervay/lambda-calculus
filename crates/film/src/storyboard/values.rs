@@ -214,14 +214,22 @@ pub(crate) fn rate(word: &Word<'_>) -> Result<f64, StoryboardError> {
     amount(word, "a number such as 0.5, 2k or 3M")
 }
 
-/// The size of a frame: `1920x1080`, each side from 16 to 16384.
+/// The longest side a frame may have, in pixels.
+pub(crate) const MOST_FRAME_SIDE: u32 = 16_384;
+
+/// The most pixels a side a pixel of the font may be drawn.
+pub(crate) const MOST_TEXT_SCALE: u32 = 16;
+
+/// The size of a frame: `1920x1080`, each side from 16 to
+/// [`MOST_FRAME_SIDE`].
 pub(crate) fn frame_size(word: &Word<'_>) -> Result<FrameSize, StoryboardError> {
     const WHAT: &str = "a size such as 1920x1080";
     let text = bare(word, WHAT)?;
     let (width, height) = text.split_once('x').ok_or_else(|| expected(WHAT, word))?;
     let side = |side: &str| side.parse::<u32>().map_err(|_| expected(WHAT, word));
     let (width, height) = (side(width)?, side(height)?);
-    if !(16..=16384).contains(&width) || !(16..=16384).contains(&height) {
+    let sides = 16..=MOST_FRAME_SIDE;
+    if !sides.contains(&width) || !sides.contains(&height) {
         return Err(out_of_range("each side of a frame", "from 16 to 16384 pixels", word));
     }
     if width % 2 != 0 || height % 2 != 0 {

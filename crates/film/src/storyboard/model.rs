@@ -77,6 +77,9 @@ pub struct Film {
     pub plain: Rgb,
     /// How many pixels a side a pixel of the font is drawn.
     pub text_scale: u32,
+    /// How many pixels wide the thin frame around a layer that does not
+    /// fill the screen is drawn: 2, made smaller or larger with the film.
+    pub border_width: u32,
     /// Where the count of every beta-step shown so far is written, and
     /// how large, if anywhere.
     pub counter: Option<Counter>,

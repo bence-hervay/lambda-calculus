@@ -17,8 +17,8 @@ use super::model::{
     Storyboard, Stretch, Tempo, Tone, Turn,
 };
 use super::values::{
-    Arguments, bare, colour, count, factor, frame_rate, frame_size, hue, name, named, percent,
-    quoted, rate, seconds, time_range,
+    Arguments, MOST_TEXT_SCALE, bare, colour, count, factor, frame_rate, frame_size, hue, name,
+    named, percent, quoted, rate, seconds, time_range,
 };
 use super::words::{Word, lines, words};
 use crate::colour::Rgb;
@@ -132,6 +132,7 @@ fn read_film(entry: &Entry<'_>) -> Result<Film, StoryboardError> {
         background: Rgb::from_srgb8(6, 6, 10),
         plain: Rgb::grey(0.62),
         text_scale: 3,
+        border_width: 2,
         counter: None,
         tempo: Tempo::DEFAULT,
     };
@@ -192,7 +193,7 @@ fn read_film(entry: &Entry<'_>) -> Result<Film, StoryboardError> {
 /// of the font is drawn, from 1 to 16.
 fn text_scale(word: &Word<'_>, what: &'static str) -> Result<u32, StoryboardError> {
     let scale = count(word)?;
-    if !(1..=16).contains(&scale) {
+    if !(1..=u64::from(MOST_TEXT_SCALE)).contains(&scale) {
         return Err(error(
             StoryboardErrorKind::OutOfRange {
                 what,

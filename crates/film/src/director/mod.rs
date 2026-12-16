@@ -1073,6 +1073,48 @@ mod tests {
     }
 
     #[test]
+    fn a_film_made_larger_draws_its_counter_as_the_same_pixel_art_in_larger_pixels() {
+        use crate::storyboard::{EnlargeOptions, FrameSize};
+        // A frame whose height is thirty times a whole number either way,
+        // so that the counter's margin is too, and a counter small enough
+        // to stand in its corner beside the term, not over it.
+        let mut storyboard = two_shots();
+        storyboard.film.size = FrameSize { width: 320, height: 240 };
+        let counter = storyboard.film.counter.expect("counted");
+        storyboard.film.counter = Some(Counter { scale: 1, ..counter });
+        let factor = std::num::NonZeroU32::new(2).unwrap();
+        let larger = storyboard.clone().enlarged(EnlargeOptions { factor }).unwrap();
+        let rate = storyboard.film.rate;
+        let frame = FrameIndex::new(rate.frames_in(storyboard.shots[1].start) + 3);
+        let draw = |storyboard: Storyboard| {
+            let mut director = Director::new(storyboard).unwrap();
+            director.seek(frame).unwrap();
+            let bytes = director.draw(frame).unwrap().to_vec();
+            (bytes, director)
+        };
+        let ((small, mut director), (large, _)) = (draw(storyboard), draw(larger));
+        let lines = director.counter(rate.time(frame));
+        let (left, top, right, bottom) = backdrop(&lines, &director.text).unwrap();
+        // Wherever the counter stands, on black over nothing, each pixel of
+        // the larger frame is the pixel of the frame at its own size that
+        // it is part of: its text the same pixel art in larger pixels.
+        let pixel = |bytes: &[u8], width: i64, (column, row): (i64, i64)| {
+            let index = usize::try_from((row * width + column) * 3).unwrap();
+            [bytes[index], bytes[index + 1], bytes[index + 2]]
+        };
+        let mut shades = std::collections::BTreeSet::new();
+        for row in 2 * top..2 * bottom {
+            for column in 2 * left..2 * right {
+                let own = pixel(&small, 320, (column / 2, row / 2));
+                assert_eq!(pixel(&large, 640, (column, row)), own, "{column},{row}");
+                shades.insert(own);
+            }
+        }
+        // And it is text: black, the plain colour and white at least.
+        assert!(shades.len() >= 3, "{shades:?}");
+    }
+
+    #[test]
     fn the_counter_stands_on_black_laid_half_over_what_is_beneath_it() {
         let mut storyboard = two_shots();
         storyboard.film.background = crate::colour::Rgb::WHITE;

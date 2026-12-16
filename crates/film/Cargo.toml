@@ -15,5 +15,9 @@ lambda-syntax.workspace = true
 lambda-term.workspace = true
 png.workspace = true
 
+[[example]]
+name = "render"
+test = true
+
 [lints]
 workspace = true
