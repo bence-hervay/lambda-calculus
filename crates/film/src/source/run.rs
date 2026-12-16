@@ -834,25 +834,41 @@ impl Blocks {
         (f64::from(self.shape.columns) * side, f64::from(self.shape.rows) * side)
     }
 
-    /// Every block of the whole diagram: its place among the grid's
-    /// blocks, if it is one, and its box in pixels of the diagram from the
-    /// grid's top left, cut to the diagram, with how it is lit.
-    pub fn boxes(&self) -> impl Iterator<Item = (Option<usize>, (f64, f64, f64, f64), BlockLevel)> {
+    /// Every block of the whole diagram: where it lies against the grid,
+    /// and its box in pixels of the diagram from the grid's top left, cut
+    /// to the diagram, with how it is lit.
+    pub fn boxes(&self) -> impl Iterator<Item = (BlockPlace, (f64, f64, f64, f64), BlockLevel)> {
         let side = f64::from(self.side);
         let (left, top, right, bottom) = self.bounds;
         self.diagram.iter().enumerate().map(move |(index, &level)| {
             let index = u32::try_from(index).expect("a diagram's blocks");
             let (column, row) = (index % self.whole.columns, index / self.whole.columns);
-            let grid_row = row.checked_sub(self.above).filter(|&row| row < self.shape.rows);
-            let in_grid = grid_row
-                .filter(|_| column < self.shape.columns)
-                .map(|row| (row * self.shape.columns + column) as usize);
+            let place = match row.checked_sub(self.above) {
+                _ if column >= self.shape.columns => BlockPlace::Around,
+                None => BlockPlace::Around,
+                Some(row) if row < self.shape.rows => {
+                    BlockPlace::Grid((row * self.shape.columns + column) as usize)
+                }
+                Some(_) => BlockPlace::Below,
+            };
             let (x, y) =
                 (f64::from(column) * side, (f64::from(row) - f64::from(self.above)) * side);
             let cut = (x.max(left), y.max(top), (x + side).min(right), (y + side).min(bottom));
-            (in_grid, cut, level)
+            (place, cut, level)
         })
     }
+}
+
+/// Where a block of a display's diagram lies against the display's grid.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum BlockPlace {
+    /// On the grid: its place among the grid's blocks, row after row.
+    Grid(usize),
+    /// Below the grid, under its columns: the band of the diagram beneath
+    /// its pixels.
+    Below,
+    /// Above the grid, where the line of its binder runs, or to its right.
+    Around,
 }
 
 /// A page of a run: the empty page is 0, and each append shown makes the
@@ -1225,7 +1241,10 @@ mod tests {
         // those around it, which cover the diagram and are cut to it.
         let grid: Vec<BlockLevel> = blocks
             .boxes()
-            .filter_map(|(index, _, level)| index.map(|index| (index, level)))
+            .filter_map(|(place, _, level)| match place {
+                BlockPlace::Grid(index) => Some((index, level)),
+                BlockPlace::Below | BlockPlace::Around => None,
+            })
             .enumerate()
             .map(|(order, (index, level))| {
                 assert_eq!(order, index);
@@ -1241,9 +1260,20 @@ mod tests {
         let area: f64 = blocks.boxes().map(|(_, (l, t, r, b), _)| (r - l) * (b - t)).sum();
         assert_eq!(area, (right - left) * (bottom - top));
         // Above the grid, the line of its binder alone: far fainter than
-        // an unlit pixel, so shown black.
-        let first = blocks.boxes().next().unwrap().2;
+        // an unlit pixel, so shown black; and every block is above the
+        // grid or right of it, on it or below it.
+        let (place, _, first) = blocks.boxes().next().unwrap();
+        assert_eq!(place, BlockPlace::Around);
         assert_eq!((first.calibrated(), first.full()), (0.0, 0.0));
+        let count = |wanted: fn(BlockPlace) -> bool| {
+            blocks.boxes().filter(|&(place, _, _)| wanted(place)).count()
+        };
+        let whole = blocks.whole;
+        let below = (whole.rows - blocks.above - blocks.shape.rows) * blocks.shape.columns;
+        assert_eq!(count(|place| place == BlockPlace::Below), below as usize);
+        let around = blocks.above * whole.columns
+            + (whole.rows - blocks.above) * (whole.columns - blocks.shape.columns);
+        assert_eq!(count(|place| place == BlockPlace::Around), around as usize);
     }
 
     #[test]

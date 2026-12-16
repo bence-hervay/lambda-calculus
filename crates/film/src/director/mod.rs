@@ -728,9 +728,11 @@ mod tests {
 
     #[test]
     fn a_card_s_display_is_averaged_and_stretched_to_three_and_five_eighths_and_left_as_tiles() {
+        // Large enough that the line above the grid, two pixels of the
+        // diagram high, is drawn over whole pixels of the frame.
         let board = |contrast: &str| {
             crate::storyboard::read(&format!(
-                "film 384x216 30fps\n    background #000000\n    plain #ffffff\n\
+                "film 1152x648 30fps\n    background #000000\n    plain #ffffff\n\
                  shot a 5s\nlayer a/card\n    source exhibit display-draw\n    engine stepper\n    \
                  beat 0.2s at 0\n    beat 1.2s at all smooth\n    \
                  style move hold 25% tint keep smooth\n    \
@@ -749,9 +751,12 @@ mod tests {
         let shape = layout.shape();
         let origin = layout.display_origin();
         let origin = (f64::from(origin.column.get()), f64::from(origin.row.get()));
+        let dimensions = layout.dimensions();
+        let dimensions = (dimensions.width.get(), dimensions.height.get());
         // The middle of the first block of each pixel of the display, its
-        // green read at a frame, and whether the drawing lit it; and the
-        // green of the first block below the grid.
+        // green read at a frame, and whether the drawing lit it; the green
+        // of the first block below the grid; and the greens just above the
+        // grid's first block and just right of its last.
         let read = |director: &mut Director, frame: u32| {
             director.seek(FrameIndex::new(frame)).unwrap();
             let bytes = director.draw(FrameIndex::new(frame)).unwrap().to_vec();
@@ -770,33 +775,71 @@ mod tests {
                 })
                 .collect();
             assert_eq!(pixels.len(), 9);
-            let rows = f64::from(shape.rows);
+            let (columns, rows) = (f64::from(shape.columns), f64::from(shape.rows));
             let below = green((origin.0 + 0.5 * cycle, origin.1 + rows * cycles * cycle + 4.0));
-            (pixels, below)
+            // The brightest pixel of the frame above the grid, over its
+            // columns, and of the diagram right of it, a pixel of the
+            // frame clear of their edges.
+            let (grid_right, edge) = (origin.0 + columns * cycles * cycle, 1.0 / across);
+            let (diagram_right, diagram_bottom) =
+                (f64::from(dimensions.0), f64::from(dimensions.1));
+            let (mut above, mut right) = (0, 0);
+            for row in 0..height {
+                for column in 0..width {
+                    let x = view.left + column as f64 / across;
+                    let y = view.top + row as f64 / down;
+                    let value = bytes[(row * width + column) * 3 + 1];
+                    if x > origin.0 + edge
+                        && x < grid_right - edge
+                        && y > edge
+                        && y < origin.1 - edge
+                    {
+                        above = above.max(value);
+                    }
+                    if x > grid_right + edge
+                        && x < diagram_right - edge
+                        && y > edge
+                        && y < diagram_bottom - edge
+                    {
+                        right = right.max(value);
+                    }
+                }
+            }
+            (pixels, below, (above, right))
         };
         let near = |value: u8, share: f64| (f64::from(value) - share * 255.0).abs() <= 2.0;
         let mut director = Director::new(storyboard).unwrap();
+        // Before it is averaged, the line of its binder runs above the
+        // grid, and more of the diagram right of it.
+        let (_, _, (above, right)) = read(&mut director, 40);
+        assert!(above > 0 && right > 0, "{above} {right}");
         // Averaged, each block as bright as the share of it its lines
-        // light, a lit pixel's a little more than an unlit one's.
-        for (value, lit) in read(&mut director, 57).0 {
+        // light, a lit pixel's a little more than an unlit one's; and
+        // nothing above the grid or right of it, not even the binder's line
+        // averaged.
+        let (pixels, below, beside) = read(&mut director, 57);
+        for (value, lit) in pixels {
             let density = layout.block_density(lit);
             let share = density.lit as f64 / density.area as f64;
             assert!(near(value, share), "averaged: {value}, {share}");
         }
+        assert!(below > 0, "below the grid: {below}");
+        assert_eq!(beside, (0, 0));
         // Stretched, at the display's calibration, the part below the grid
         // in proportion.
-        let (pixels, below) = read(&mut director, 78);
+        let (pixels, below, beside) = read(&mut director, 78);
         for (value, lit) in pixels {
             assert!(near(value, if lit { 0.625 } else { 0.375 }), "stretched: {value}, {lit}");
         }
         assert!(below > 0, "below the grid: {below}");
+        assert_eq!(beside, (0, 0));
         // Turned to the result's green, the grid alone, as tiles: nothing
         // around it.
-        let (pixels, below) = read(&mut director, 119);
+        let (pixels, below, beside) = read(&mut director, 119);
         for (value, lit) in pixels {
             assert!(near(value, if lit { 0.625 } else { 0.375 }), "turned: {value}, {lit}");
         }
-        assert_eq!(below, 0);
+        assert_eq!((below, beside), (0, (0, 0)));
         // Risen to full contrast once stretched: an unlit pixel black and a
         // lit one at full, white and then green.
         let mut director = Director::new(board("    contrast at 2.5s over 0.1s\n")).unwrap();

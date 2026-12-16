@@ -24,7 +24,7 @@ use crate::motion::{Ink, Mapping, Part, StepColours, Timing, TreeLimit, outline,
 use crate::picture::{Label, Picture, PictureBox};
 use crate::raster::{Accumulator, Canvas, ScreenRect, TextWriter};
 use crate::schedule::{Key, Moment, Schedule};
-use crate::source::{Blocks, PageNumber, Reduction, Ribbon, RunTerm, SourceError};
+use crate::source::{BlockPlace, Blocks, PageNumber, Reduction, Ribbon, RunTerm, SourceError};
 use crate::storyboard::{
     CameraKey, CameraTarget, CaptionPosition, CopyTint, Corner, Layer, MarkRule, Motion, Newest,
     Outcome, Place, RunRegion, ShotIndex, StepStyle, Storyboard,
@@ -271,13 +271,13 @@ fn block_edge(at: f64, (start, scale): (f64, f64), whole: bool) -> f64 {
 /// `mapping` maps, each block cut to the diagram, `stretched` of the way
 /// from the share of it that its lines light to the brightness its
 /// calibration shows it at, and from there `contrasted` of the way to the
-/// brightness full contrast shows it at, in the colour `hue` gives the
-/// grid's block of that place, or `None` for one around the grid.
+/// brightness full contrast shows it at, in the colour `hue` gives a block
+/// of its place.
 fn lay_blocks(
     blocks: &Blocks,
     (mapping, origin): (Mapping, (f64, f64)),
     (stretched, contrasted, cover): (f64, f64, f32),
-    hue: impl Fn(Option<usize>) -> Rgb,
+    hue: impl Fn(BlockPlace) -> Rgb,
     accumulator: &mut Accumulator,
 ) {
     if cover <= 0.0 {
@@ -286,7 +286,7 @@ fn lay_blocks(
     let (layer_width, layer_height) =
         (f64::from(accumulator.width()), f64::from(accumulator.height()));
     let whole = f64::from(blocks.side) * mapping.across.min(mapping.down) >= 1.0;
-    for (index, (left, top, right, bottom), level) in blocks.boxes() {
+    for (place, (left, top, right, bottom), level) in blocks.boxes() {
         let (left, right) = (
             block_edge(origin.0 + left, (mapping.left, mapping.across), whole),
             block_edge(origin.0 + right, (mapping.left, mapping.across), whole),
@@ -304,7 +304,7 @@ fn lay_blocks(
         let density = level.density();
         let calibrated = density + (level.calibrated() - density) * stretched;
         let shown = calibrated + (level.full() - calibrated) * contrasted;
-        let colour = hue(index).scaled(shown as f32);
+        let colour = hue(place).scaled(shown as f32);
         accumulator.over_rectangle((left, top), (right, bottom), colour, cover);
     }
 }
@@ -1265,9 +1265,9 @@ impl LayerState {
                     (to * (1.0 - back)) as f32
                 });
                 let blocks = page.current().1;
-                let hue = |index: Option<usize>| {
-                    let hue = match (&lighting, index) {
-                        (Some((writers, colours)), Some(index)) => {
+                let hue = |place: BlockPlace| {
+                    let hue = match (&lighting, place) {
+                        (Some((writers, colours)), BlockPlace::Grid(index)) => {
                             colours.get(writers[index].index()).copied().unwrap_or(plain)
                         }
                         _ => plain,
@@ -1304,9 +1304,11 @@ impl LayerState {
         }
         // The display a card's term has become is laid over by its blocks,
         // each as bright as the share of it its lines light, and then
-        // stretched to the display's calibration; as it turns to the colour
-        // of its result, the blocks around its grid fade to black, leaving
-        // the grid's alone, its pixels as square tiles.
+        // stretched to the display's calibration, but for those above its
+        // grid and right of it, which are black, so that only its pixels
+        // and the band beneath them show; as it turns to the colour of its
+        // result, the band fades to black too, leaving the grid's blocks
+        // alone, its pixels as square tiles.
         if let (Some(blocks), Some(average), Some(layout), Some(steps)) =
             (&self.averaged, layer.average, slot.interleaved, self.steps)
             && state >= slot.base + steps
@@ -1323,7 +1325,11 @@ impl LayerState {
                 (plain.blended(result.colour, turned), turned)
             });
             let around = hue.scaled(1.0 - turned);
-            let hue = |index: Option<usize>| if index.is_some() { hue } else { around };
+            let hue = |place: BlockPlace| match place {
+                BlockPlace::Grid(_) => hue,
+                BlockPlace::Below => around,
+                BlockPlace::Around => Rgb::BLACK,
+            };
             let origin = layout.display_origin();
             let origin = (f64::from(origin.column.get()), f64::from(origin.row.get()));
             let levels = (stretched, contrasted, averaged);
