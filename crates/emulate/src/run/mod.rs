@@ -16,6 +16,10 @@
 //! ([`RunInput`]), are kept with its journal, and a run with another
 //! policy [replays](Runner::replay) them and checks it is the same run.
 //!
+//! A run that shows its text is [saved](saved) with its journal under a
+//! key that digests its inputs and the program, so that a later process
+//! finds it again instead of making it again.
+//!
 //! [`Staged`]: lambda_library::evaluation::Staged
 
 mod inputs;
@@ -23,6 +27,7 @@ pub mod journal;
 pub mod pages;
 mod policy;
 mod runner;
+pub mod saved;
 #[cfg(test)]
 mod tests;
 pub mod timelapse;

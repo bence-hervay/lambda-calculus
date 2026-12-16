@@ -154,7 +154,7 @@ fn a_value_passed_many_times_is_kept_once_and_comes_from_the_entry_that_made_it(
 
 /// The products and the heads descended into, their dot products
 /// compared, every sum of the stream reduced, the rest native.
-fn heads_and_rows_compared(component: &ComponentIdentity) -> Stage {
+pub(crate) fn heads_and_rows_compared(component: &ComponentIdentity) -> Stage {
     match component.name {
         "model_llama_apply" | "model_llama_attend" => Stage::Descend,
         "accumulator_dot" | "integer_matrix_row_apply" => Stage::Compare,
@@ -343,7 +343,7 @@ fn a_value_longer_than_the_journal_keeps_is_its_failure() {
 }
 
 /// `test_prepare x`: `x`, after two beta-steps of its own.
-struct Delayed;
+pub(crate) struct Delayed;
 
 impl Preparation for Delayed {
     const NAME: &'static str = "test_prepare";
@@ -351,7 +351,7 @@ impl Preparation for Delayed {
 }
 
 /// `integer_add p y` with `p` prepared by [`Delayed`].
-struct AddPrepared;
+pub(crate) struct AddPrepared;
 
 impl Component for AddPrepared {
     const NAME: &'static str = "integer_add";
@@ -364,7 +364,7 @@ impl Component for AddPrepared {
 }
 
 /// The standard library with the preparation [`Delayed`] defined.
-fn library_with_a_preparation() -> Library {
+pub(crate) fn library_with_a_preparation() -> Library {
     let StandardLibrary { mut library, .. } = StandardLibrary::new();
     library.define(Delayed::NAME, "λx. (λy. y) ((λy. y) x)").expect("a definition");
     library

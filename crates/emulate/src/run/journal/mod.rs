@@ -95,6 +95,7 @@
 
 mod chain;
 mod entry;
+mod file;
 mod held;
 mod record;
 #[cfg(test)]
@@ -123,6 +124,7 @@ pub use self::chain::Chain;
 pub use self::entry::{
     Argument, Arguments, ComponentId, Cost, DefinitionId, Entry, EntryIndex, KeptId, NameId, Source,
 };
+pub use self::file::JournalFileError;
 pub use self::held::{HeldError, HeldTable};
 use self::record::Recorder;
 pub use self::track::{Interval, Part, Role, Tracked};

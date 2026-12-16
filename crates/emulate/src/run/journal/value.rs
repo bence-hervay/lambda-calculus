@@ -30,15 +30,24 @@ impl ValueId {
     pub const fn index(self) -> usize {
         self.0 as usize
     }
+
+    /// The handle of place `index`: one read back from a journal file.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `index` is 2³² or more, more values than a journal holds.
+    pub(super) fn new(index: usize) -> Self {
+        Self(u32::try_from(index).expect("fewer than 2^32 values"))
+    }
 }
 
 /// A list of signed numbers, each in `width` bits of two's complement,
 /// packed into words from the lowest bit up.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub(crate) struct PackedSigned {
-    width: u32,
-    count: usize,
-    words: Vec<u64>,
+    pub(super) width: u32,
+    pub(super) count: usize,
+    pub(super) words: Vec<u64>,
 }
 
 impl PackedSigned {
@@ -97,15 +106,15 @@ impl PackedSigned {
 /// each kept as its bits, `precision + exponent` of them.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub(crate) struct PackedFloats {
-    precision: u32,
-    exponent: u32,
-    count: usize,
-    words: Vec<u64>,
+    pub(super) precision: u32,
+    pub(super) exponent: u32,
+    pub(super) count: usize,
+    pub(super) words: Vec<u64>,
 }
 
 /// The formats a list of floating-point numbers is packed in: precision
 /// and exponent bits.
-const PACKED_FORMATS: [(u32, u32); 3] = [(8, 8), (24, 8), (53, 11)];
+pub(super) const PACKED_FORMATS: [(u32, u32); 3] = [(8, 8), (24, 8), (53, 11)];
 
 impl PackedFloats {
     /// `numbers`, packed.
@@ -201,7 +210,7 @@ impl Packed {
 
 /// How the term of a value is written.
 #[derive(Clone, PartialEq, Eq, Debug)]
-enum Written {
+pub(super) enum Written {
     /// In binary lambda calculus, as a tree: the shorter for a term that
     /// shares little, every node in a few bits.
     Tree(Bits),
@@ -249,7 +258,7 @@ impl Written {
 
 /// How a value is kept.
 #[derive(Clone, PartialEq, Eq, Debug)]
-enum Form {
+pub(super) enum Form {
     /// Its canonical term, written the shorter way, and the term's digest.
     Term {
         /// The digest.
@@ -278,8 +287,8 @@ enum Form {
 /// written as a tree or as its graph, or a list of numbers packed.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct StoredValue {
-    form: Form,
-    producer: Option<EntryIndex>,
+    pub(super) form: Form,
+    pub(super) producer: Option<EntryIndex>,
 }
 
 impl StoredValue {
@@ -358,7 +367,7 @@ impl StoredValue {
 /// packed list by a hash of its words and then compared.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Values {
-    stored: Vec<StoredValue>,
+    pub(super) stored: Vec<StoredValue>,
     by_digest: HashMap<TermDigest, ValueId>,
     by_packed: HashMap<u64, Vec<ValueId>>,
     bits: u64,
@@ -420,6 +429,34 @@ impl Values {
         let value = self.push(Form::Packed(packed));
         self.by_packed.entry(hash).or_default().push(value);
         value
+    }
+
+    /// The values `stored`, in order, each found by its digest or its
+    /// words as if it had been interned: a journal's values read back.
+    pub(super) fn from_stored(stored: Vec<StoredValue>) -> Self {
+        let mut values = Self::default();
+        for value in stored {
+            let place =
+                ValueId(u32::try_from(values.stored.len()).expect("fewer than 2^32 values"));
+            match &value.form {
+                Form::Term { digest, .. } | Form::Replayed { digest, .. } => {
+                    values.by_digest.entry(*digest).or_insert(place);
+                }
+                Form::Packed(packed) => {
+                    let mut hasher = DefaultHasher::new();
+                    packed.hash(&mut hasher);
+                    values.by_packed.entry(hasher.finish()).or_default().push(place);
+                }
+            }
+            values.bits += value.stored_bits();
+            values.stored.push(value);
+        }
+        values
+    }
+
+    /// The values, in order.
+    pub(super) fn stored(&self) -> &[StoredValue] {
+        &self.stored
     }
 
     /// `form` kept as a new value.
