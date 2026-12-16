@@ -487,6 +487,18 @@ impl Director {
                     left += self.text.width(&text, line.scale);
                 }
             }
+            // A shot that fades out takes the whole frame to black by its
+            // end.
+            let shots = &self.storyboard.shots;
+            let shot = &shots[shots.iter().rposition(|shot| shot.start <= time).unwrap_or(0)];
+            if let Some(fade) = shot.fade_out {
+                let local = time.since(shot.start);
+                let over = shot.length.since(fade.at);
+                let faded = progress(local, fade.at, over, fade.easing) as f32;
+                let size = self.canvas.size();
+                let corner = (i64::from(size.width), i64::from(size.height));
+                self.canvas.blend_rectangle((0, 0), corner, crate::colour::Rgb::BLACK, faded);
+            }
         }
         Ok(())
     }
@@ -1051,6 +1063,32 @@ mod tests {
         assert!(darkened > 0 && kept > 0);
         // No lines, no backdrop.
         assert_eq!(backdrop(&[], &director.text), None);
+    }
+
+    #[test]
+    fn a_shot_that_fades_out_is_black_on_its_last_frame_and_untouched_before_its_fade() {
+        let plain = two_shots();
+        let mut fading = plain.clone();
+        let at = Seconds::new(1.0).unwrap();
+        fading.shots[1].fade_out =
+            Some(crate::storyboard::FadeOut { at, easing: crate::time::Easing::Smoother });
+        let rate = plain.film.rate;
+        let start = rate.frames_in(plain.shots[1].start);
+        let frames = Director::new(plain.clone()).unwrap().frames();
+        let draw = |storyboard: &Storyboard, frame: u32| {
+            let mut director = Director::new(storyboard.clone()).unwrap();
+            director.seek(FrameIndex::new(frame)).unwrap();
+            director.draw(FrameIndex::new(frame)).unwrap().to_vec()
+        };
+        let light = |bytes: &[u8]| bytes.iter().map(|&byte| u64::from(byte)).sum::<u64>();
+        // Before its fade, as it would be; half way, darker; on its last
+        // frame, black.
+        let before = start + rate.frames_in(at) - 2;
+        assert_eq!(draw(&fading, before), draw(&plain, before));
+        let half = start + rate.frames_in(Seconds::new(1.5).unwrap());
+        let (faded, unfaded) = (light(&draw(&fading, half)), light(&draw(&plain, half)));
+        assert!(0 < faded && faded < unfaded, "{faded} of {unfaded}");
+        assert!(draw(&fading, frames - 1).iter().all(|&byte| byte <= 1));
     }
 
     #[test]

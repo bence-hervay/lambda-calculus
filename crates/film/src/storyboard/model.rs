@@ -232,8 +232,20 @@ pub struct Shot {
     pub length: Seconds,
     /// Where the film's counter stands while it lasts.
     pub counter: ShotCounter,
+    /// How the whole frame fades to black by its end, if it does.
+    pub fade_out: Option<FadeOut>,
     /// Where the storyboard declares it.
     pub span: Span,
+}
+
+/// The whole frame of a shot, every layer and the counter, fading to
+/// black from a time of the shot to its end.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct FadeOut {
+    /// When it starts, from the start of the shot.
+    pub at: Seconds,
+    /// How it speeds up and slows down.
+    pub easing: Easing,
 }
 
 /// Where a shot shows the film's counter.

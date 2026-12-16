@@ -36,7 +36,7 @@
 //! |--------------------|------------------------------------------------------------|
 //! | `film SIZE RATE`   | first: the frame and its rate; `background`, `plain` (the colour of unmarked lines), `font unscii-8 scale N`, `counter CORNER [scale N]` (the beta-steps the shot in view has shown so far and below them the bits in BLC of the run's term shown, each number in white, its thousands parted by commas, and its words in the plain colour, the numbers ending at one column and the words starting at another, at the font's scale unless it gives one), `tempo EASING SHORT LONG` (how every text and card moves, and every easing a layer does not name; how long a fade takes and how long a move) |
 //! | `palette`          | names and hues, in degrees, as pairs: `softmax 190`        |
-//! | `shot NAME LENGTH` | a stretch of the film; shots follow one another; `counter CORNER` moves the film's counter to that corner while it lasts, `counter off` hides it, a grid of cells then taking its band, and the next shot that shows it fades it in |
+//! | `shot NAME LENGTH` | a stretch of the film; shots follow one another; `counter CORNER` moves the film's counter to that corner while it lasts, `counter off` hides it, a grid of cells then taking its band, and the next shot that shows it fades it in; `fade out at TIME [EASING]`, the film's easing unless given, fades the whole frame, every layer and the counter, to black from that time of the shot to its end |
 //! | `layer SHOT/NAME`  | a rectangle of the screen during a shot                    |
 //! | `run NAME`         | a model's run, made once and shown by layers: `model FILE`, `tokenizer FILE` (llama2.c's), `prompt "TEXT"`, `tokens COUNT`, `window WIDTH,KEEP`, `page CxR`, `policy POLICY`, `draw TEMPERATURE [seed COUNT]` |
 //!
@@ -90,8 +90,8 @@ mod words;
 pub use self::error::{StoryboardError, StoryboardErrorKind};
 pub use self::model::{
     Appearance, Average, Beat, BeatPosition, Beats, CameraKey, CameraTarget, Caption,
-    CaptionPosition, Card, Contrast, CopyTint, Corner, Counter, Engine, Fade, Film, Fit, Flight,
-    FrameSize, Layer, LayerIndex, MarkRule, MarkSpec, Motion, Move, Newest, Outcome, Pace,
+    CaptionPosition, Card, Contrast, CopyTint, Corner, Counter, Engine, Fade, FadeOut, Film, Fit,
+    Flight, FrameSize, Layer, LayerIndex, MarkRule, MarkSpec, Motion, Move, Newest, Outcome, Pace,
     PageCells, Palette, Place, Replay, RunDrawing, RunIndex, RunRegion, RunSpec, RunView,
     RunWindow, Said, Shot, ShotCounter, ShotIndex, SourceSpec, StandsFor, StepStyle, StepsSpec,
     Storyboard, Stretch, Tempo, Tone, Turn,

@@ -9,10 +9,10 @@ use lambda_syntax::entries::{Entry, entries};
 use super::error::{StoryboardError, StoryboardErrorKind};
 use super::model::{
     Appearance, Average, Beat, BeatPosition, Beats, CameraKey, CameraTarget, Caption,
-    CaptionPosition, Card, Contrast, CopyTint, Corner, Counter, Engine, Fade, Film, Fit, Flight,
-    Layer, LayerIndex, MarkRule, MarkSpec, Motion, Move, Newest, Outcome, Pace, PageCells, Palette,
-    Place, Replay, RunDrawing, RunIndex, RunRegion, RunSpec, RunView, RunWindow, Said, Shot,
-    ShotCounter, ShotIndex, SourceSpec, StandsFor, StepStyle, StepsSpec, Storyboard, Stretch,
+    CaptionPosition, Card, Contrast, CopyTint, Corner, Counter, Engine, Fade, FadeOut, Film, Fit,
+    Flight, Layer, LayerIndex, MarkRule, MarkSpec, Motion, Move, Newest, Outcome, Pace, PageCells,
+    Palette, Place, Replay, RunDrawing, RunIndex, RunRegion, RunSpec, RunView, RunWindow, Said,
+    Shot, ShotCounter, ShotIndex, SourceSpec, StandsFor, StepStyle, StepsSpec, Storyboard, Stretch,
     Tempo, Tone, Turn,
 };
 use super::values::{
@@ -249,6 +249,7 @@ fn read_shot(
     }
     arguments.finish()?;
     let mut counter = ShotCounter::Film;
+    let mut fade_out = None;
     for (line, end) in directives(entry)? {
         let mut arguments = Arguments::new(&line[1..], end);
         match &*line[0].text {
@@ -259,6 +260,32 @@ fn read_shot(
                     ShotCounter::At(named::<Corner>(arguments.word("a corner")?)?)
                 };
             }
+            "fade" => {
+                if fade_out.is_some() {
+                    return Err(error(StoryboardErrorKind::Repeated("fade"), line[0].span));
+                }
+                if !arguments.keyword("out") {
+                    return Err(error(StoryboardErrorKind::Missing("out"), end));
+                }
+                if !arguments.keyword("at") {
+                    return Err(error(StoryboardErrorKind::Missing("at"), end));
+                }
+                let word = arguments.word("a time")?;
+                let at = seconds(word)?;
+                if at >= length {
+                    return Err(error(
+                        StoryboardErrorKind::OutOfRange {
+                            what: "when a shot fades out",
+                            range: "before its end",
+                            found: word.text.to_string(),
+                        },
+                        word.span,
+                    ));
+                }
+                let easing =
+                    arguments.optional_name::<Easing>().unwrap_or(storyboard.film.tempo.easing);
+                fade_out = Some(FadeOut { at, easing });
+            }
             _ => return Err(unknown_directive("shot", &line[0])),
         }
         arguments.finish()?;
@@ -268,6 +295,7 @@ fn read_shot(
         start: storyboard.length(),
         length,
         counter,
+        fade_out,
         span: entry.head().span(),
     })
 }
