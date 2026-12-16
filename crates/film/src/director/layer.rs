@@ -1102,10 +1102,9 @@ impl LayerState {
                     progress(local, stretch.at, stretch.over, stretch.easing)
                 });
                 let turned = layer.turn.map_or(0.0, |turn| {
-                    let to = progress(local, turn.at, turn.over, Easing::Smooth);
-                    let back = turn
-                        .back
-                        .map_or(0.0, |(at, over)| progress(local, at, over, Easing::Smooth));
+                    let to = progress(local, turn.at, turn.over, turn.easing);
+                    let back =
+                        turn.back.map_or(0.0, |(at, over)| progress(local, at, over, turn.easing));
                     (to * (1.0 - back)) as f32
                 });
                 let blocks = page.current().1;
@@ -1166,9 +1165,12 @@ impl LayerState {
                 }
             }
         }
-        let opacity =
-            presence(real, layer.appearance.enter, layer.appearance.leave, layer.appearance.fade)
-                * flown.map_or(1.0, landed);
+        let opacity = presence(
+            real,
+            (layer.appearance.enter, layer.appearance.leave),
+            layer.appearance.fade,
+            film.tempo.easing,
+        ) * flown.map_or(1.0, landed);
         // A card that flies onto a region of a run turns to the region's
         // colour before it takes off, and carries it there.
         let coded = layer
@@ -1250,7 +1252,7 @@ impl LayerState {
         for (index, caption) in layer.captions.iter().enumerate() {
             let fade = Seconds::new(0.35).expect("a time");
             let leave = Seconds::new((caption.to.get() - fade.get()).max(caption.from.get()));
-            let amount = presence(real, caption.from, leave, fade) * opacity;
+            let amount = presence(real, (caption.from, leave), fade, film.tempo.easing) * opacity;
             if amount <= 0.0 {
                 continue;
             }

@@ -302,7 +302,7 @@ pub struct Stretch {
 }
 
 /// A page's display turned to a colour, every block of it as bright as it
-/// was, on a smoothstep, and perhaps back to the layer's own.
+/// was, and perhaps back to the layer's own.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Turn {
     /// The colour.
@@ -313,6 +313,8 @@ pub struct Turn {
     pub over: Seconds,
     /// When it starts to turn back and how long that takes, if it does.
     pub back: Option<(Seconds, Seconds)>,
+    /// How it speeds up and slows down, both ways.
+    pub easing: Easing,
 }
 
 /// How a page shows each piece of text as it is written: lit in a colour

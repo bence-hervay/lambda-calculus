@@ -303,6 +303,8 @@ fn read_layer(
     arguments: &mut Arguments<'_, '_>,
     storyboard: &Storyboard,
 ) -> Result<Layer, StoryboardError> {
+    // Every easing a layer does not name is the film's.
+    let tempo = storyboard.film.tempo;
     let word = arguments.word("the layer's shot and name, as shot/name")?;
     let full_name = bare(word, "shot/name")?;
     let (shot_name, layer_name) = full_name.split_once('/').ok_or_else(|| {
@@ -468,7 +470,9 @@ fn read_layer(
                     _ => return Err(unknown_directive("engine", kind)),
                 }
             }
-            "steps" => parts.steps = Some((read_steps(&mut arguments)?, directive.span)),
+            "steps" => {
+                parts.steps = Some((read_steps(&mut arguments, tempo.easing)?, directive.span));
+            }
             "beat" => {
                 let word = arguments.word("the time of the beat")?;
                 let at = within(word, seconds(word)?)?;
@@ -497,7 +501,7 @@ fn read_layer(
                     let double = positive(arguments.word("the time the rate doubles in")?)?;
                     Pace::Exponential { first, double }
                 } else {
-                    Pace::Eased(arguments.optional_name().unwrap_or(Easing::Smooth))
+                    Pace::Eased(arguments.optional_name().unwrap_or(tempo.easing))
                 };
                 parts.beats.push(Beat { at, position, pace });
             }
@@ -661,7 +665,7 @@ fn read_layer(
                 parts.marks.push(mark.0);
             }
             "camera" => {
-                let key = read_camera(&mut arguments, &within)?;
+                let key = read_camera(&mut arguments, &within, tempo.easing)?;
                 if matches!(key.target, TargetWords::Display) {
                     parts.display_camera.get_or_insert(directive.span);
                 }
@@ -908,7 +912,7 @@ fn read_layer(
                     return Err(error(StoryboardErrorKind::Repeated("stretch"), directive.span));
                 }
                 let ((at, _), over) = read_at_over(&mut arguments, &within, end)?;
-                let easing = arguments.optional_name::<Easing>().unwrap_or(Easing::Smooth);
+                let easing = arguments.optional_name::<Easing>().unwrap_or(tempo.easing);
                 parts.stretch = Some((Stretch { at, over, easing }, directive.span));
             }
             "turn" => {
@@ -933,7 +937,8 @@ fn read_layer(
                 } else {
                     None
                 };
-                parts.turn = Some((Turn { colour, at, over, back }, directive.span));
+                let easing = arguments.optional_name::<Easing>().unwrap_or(tempo.easing);
+                parts.turn = Some((Turn { colour, at, over, back, easing }, directive.span));
             }
             "new" => {
                 if parts.newest.is_some() {
@@ -988,7 +993,7 @@ fn read_layer(
                         word.span,
                     ));
                 }
-                let easing = arguments.optional_name::<Easing>().unwrap_or(Easing::Smooth);
+                let easing = arguments.optional_name::<Easing>().unwrap_or(tempo.easing);
                 let flight = Flight { at, over, to: LayerIndex(to), region, easing };
                 parts.fly = Some((flight, directive.span));
             }
@@ -1171,7 +1176,7 @@ fn read_layer(
             target: CameraTarget::Whole,
             fit: Fit::Keep,
             margin: 0.05,
-            easing: Easing::Smooth,
+            easing: tempo.easing,
             over: Seconds::ZERO,
         });
     }
@@ -1398,7 +1403,10 @@ fn read_beat_position(arguments: &mut Arguments<'_, '_>) -> Result<BeatPosition,
     })
 }
 
-fn read_steps(arguments: &mut Arguments<'_, '_>) -> Result<StepsSpec, StoryboardError> {
+fn read_steps(
+    arguments: &mut Arguments<'_, '_>,
+    eased: Easing,
+) -> Result<StepsSpec, StoryboardError> {
     let kind = arguments.word("each, per-frame, ramp, fill or hold")?;
     Ok(match bare(kind, "each, per-frame, ramp, fill or hold")? {
         "each" => {
@@ -1424,7 +1432,7 @@ fn read_steps(arguments: &mut Arguments<'_, '_>) -> Result<StepsSpec, Storyboard
             StepsSpec::Ramp { from, to, easing }
         }
         "fill" => {
-            let easing = arguments.optional_name().unwrap_or(Easing::Smooth);
+            let easing = arguments.optional_name().unwrap_or(eased);
             let over = if arguments.keyword("over") {
                 Some(seconds(arguments.word("a time")?)?)
             } else {
@@ -1669,6 +1677,7 @@ enum TargetWords {
 fn read_camera(
     arguments: &mut Arguments<'_, '_>,
     within: &dyn Fn(&Word<'_>, Seconds) -> Result<Seconds, StoryboardError>,
+    easing: Easing,
 ) -> Result<CameraWords, StoryboardError> {
     if !arguments.keyword("at") {
         let word = arguments.word("at")?;
@@ -1710,14 +1719,8 @@ fn read_camera(
         }
         _ => return Err(unknown_directive("camera", kind)),
     };
-    let mut camera = CameraWords {
-        at,
-        target,
-        fit: Fit::Keep,
-        margin: 0.05,
-        easing: Easing::Smooth,
-        over: Seconds::ZERO,
-    };
+    let mut camera =
+        CameraWords { at, target, fit: Fit::Keep, margin: 0.05, easing, over: Seconds::ZERO };
     while let Some(word) = arguments.peek() {
         if arguments.keyword("keep") {
             camera.fit = Fit::Keep;

@@ -358,7 +358,12 @@ impl Director {
             };
             // A layer not in view is gone through, not drawn.
             let appearance = &layer.appearance;
-            let seen = presence(local, appearance.enter, appearance.leave, appearance.fade) > 0.0;
+            let seen = presence(
+                local,
+                (appearance.enter, appearance.leave),
+                appearance.fade,
+                film.tempo.easing,
+            ) > 0.0;
             let pass = match going {
                 Going::Draw if seen => Pass::Draw,
                 // A card's camera is where its frame puts it, whatever
@@ -456,7 +461,8 @@ impl Director {
             })
             .map(|(layer, state)| {
                 let appearance = &layer.appearance;
-                (state.slot, presence(local, appearance.enter, appearance.leave, appearance.fade))
+                let range = (appearance.enter, appearance.leave);
+                (state.slot, presence(local, range, appearance.fade, film.tempo.easing))
             })
             .filter(|&(_, seen)| seen > 0.0)
             .max_by(|one, other| one.1.total_cmp(&other.1));
@@ -514,14 +520,19 @@ fn total_shown(shown: &[(Option<usize>, u64)]) -> u64 {
     runs.iter().fold(total, |total, &(_, steps)| total.saturating_add(steps))
 }
 
-fn presence(now: Seconds, enter: Seconds, leave: Option<Seconds>, fade: Seconds) -> f32 {
+fn presence(
+    now: Seconds,
+    (enter, leave): (Seconds, Option<Seconds>),
+    fade: Seconds,
+    easing: crate::time::Easing,
+) -> f32 {
     let ramp = |from: Seconds| {
         if now < from {
             0.0
         } else if fade.get() <= 0.0 {
             1.0
         } else {
-            crate::time::Easing::Smooth.apply((now.get() - from.get()) / fade.get())
+            easing.apply((now.get() - from.get()) / fade.get())
         }
     };
     let leaving = leave.map_or(0.0, ramp);
@@ -753,10 +764,14 @@ mod tests {
 
     #[test]
     fn presence_fades_in_and_out() {
+        use crate::time::Easing;
         let second = |value| Seconds::new(value).unwrap();
-        assert_eq!(presence(second(0.5), second(1.0), None, second(1.0)), 0.0);
-        assert_eq!(presence(second(1.5), second(1.0), None, second(1.0)), 0.5);
-        assert_eq!(presence(second(3.0), second(1.0), Some(second(2.5)), second(1.0)), 0.5);
-        assert_eq!(presence(second(1.0), second(1.0), None, Seconds::ZERO), 1.0);
+        assert_eq!(presence(second(0.5), (second(1.0), None), second(1.0), Easing::Smooth), 0.0);
+        assert_eq!(presence(second(1.5), (second(1.0), None), second(1.0), Easing::Smooth), 0.5);
+        assert_eq!(
+            presence(second(3.0), (second(1.0), Some(second(2.5))), second(1.0), Easing::Smooth),
+            0.5
+        );
+        assert_eq!(presence(second(1.0), (second(1.0), None), Seconds::ZERO, Easing::Smooth), 1.0);
     }
 }

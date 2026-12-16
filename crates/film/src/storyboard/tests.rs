@@ -572,7 +572,7 @@ fn a_page_s_display_is_stretched_and_turned_where_a_camera_on_the_run_s_term_fin
     let board = read(&format!(
         "{FILM}{run}{shot}{term}    camera at 1s fit display actual over 0.5s\n\
          {page}    camera at 0s fit whole actual\n    camera at 1s fit whole top 50% margin 4%\n    stretch at 2s over 1.5s linear\n    \
-         turn hue 120 at 2.5s over 0.5s back at 3s over 1s\n"
+         turn hue 120 at 2.5s over 0.5s back at 3s over 1s smoother\n"
     ))
     .unwrap();
     assert_eq!(board.layers[0].cameras[0].target, CameraTarget::Display);
@@ -591,17 +591,19 @@ fn a_page_s_display_is_stretched_and_turned_where_a_camera_on_the_run_s_term_fin
             colour: green,
             at: time(2.5),
             over: time(0.5),
-            back: Some((time(3.0), time(1.0)))
+            back: Some((time(3.0), time(1.0))),
+            easing: Easing::Smoother,
         })
     );
-    // A stretch is a smoothstep unless it says otherwise, and a turn need
-    // not turn back.
+    // A stretch and a turn go on the film's easing unless they say
+    // otherwise, and a turn need not turn back.
     let board = read(&format!(
         "{FILM}{run}{shot}{page}    stretch at 2s over 1s\n    turn #00ff00 at 1s over 1s\n"
     ))
     .unwrap();
-    assert_eq!(board.layers[0].stretch.map(|stretch| stretch.easing), Some(Easing::Smooth));
-    assert_eq!(board.layers[0].turn.and_then(|turn| turn.back), None);
+    let easing = board.film.tempo.easing;
+    assert_eq!(board.layers[0].stretch.map(|stretch| stretch.easing), Some(easing));
+    assert_eq!(board.layers[0].turn.map(|turn| (turn.back, turn.easing)), Some((None, easing)));
     // Malformed: twice, without their times, past the shot, turning back
     // before it has turned, or of what is not a page; a display looked for
     // where there is none.
@@ -1061,7 +1063,7 @@ fn every_storyboard_of_the_crate_reads() {
 }
 
 #[test]
-fn a_close_up_holds_three_quarters_of_a_second_and_a_card_reduces_in_one_smoothstep() {
+fn a_close_up_holds_three_quarters_of_a_second_and_a_card_reduces_in_one_smootherstep() {
     let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("storyboards");
     let board = |name: &str| read(&std::fs::read_to_string(directory.join(name)).unwrap()).unwrap();
     let hold = |layer: &Layer| match layer.style {
@@ -1073,8 +1075,8 @@ fn a_close_up_holds_three_quarters_of_a_second_and_a_card_reduces_in_one_smooths
     let StepsSpec::Each(step) = close_up.steps else { panic!("a step every so often") };
     let (part, easing) = hold(close_up);
     assert_eq!((step.get(), part * step.get(), easing), (3.0, 0.75, Easing::Smoother));
-    // Every card: its reduction one smoothstep from its first state to its
-    // last, every step in it holding a sixth of its time around one
+    // Every card: its reduction one smootherstep from its first state to
+    // its last, every step in it holding a sixth of its time around one
     // smootherstep morph.
     let stories = board("stories.film");
     let mut cards = 0;
@@ -1084,13 +1086,52 @@ fn a_close_up_holds_three_quarters_of_a_second_and_a_card_reduces_in_one_smooths
             continue;
         };
         assert_eq!(layer.beats[at - 1].position, BeatPosition::Steps(0), "{}", layer.name);
-        assert_eq!(layer.beats[at].pace, Pace::Eased(Easing::Smooth), "{}", layer.name);
+        assert_eq!(layer.beats[at].pace, Pace::Eased(Easing::Smoother), "{}", layer.name);
         let (part, easing) = hold(layer);
         assert_eq!(easing, Easing::Smoother, "{}", layer.name);
         assert!((part - 1.0 / 6.0).abs() < 1e-4, "{}", layer.name);
         cards += 1;
     }
     assert_eq!(cards, 8);
+}
+
+#[test]
+fn every_easing_a_storyboard_does_not_name_is_its_film_s() {
+    // A film whose tempo is a smootherstep: its beats, cameras, flights,
+    // stretches, turns and steps that fill their time go on it.
+    let film = "film 320x180 30fps\n    tempo smoother 0.5s 1.2s\n";
+    let board = read(&format!(
+        "{film}shot a 10s\nlayer a/one\n    source term \"(λx. x) (λy. y)\"\n    \
+         beat 1s at 0\n    beat 2s at all\n    camera at 0s fit whole\n    \
+         camera at 1s fit whole over 1s\n\
+         layer a/two\n    source term \"(λx. x) (λy. y)\"\n    steps fill\n"
+    ))
+    .unwrap();
+    let one = &board.layers[0];
+    assert_eq!(one.beats[1].pace, Pace::Eased(Easing::Smoother));
+    assert!(one.cameras.iter().all(|key| key.easing == Easing::Smoother));
+    let StepsSpec::Fill { easing, .. } = board.layers[1].steps else { panic!("fills") };
+    assert_eq!(easing, Easing::Smoother);
+    assert_eq!(board.layers[1].cameras[0].easing, Easing::Smoother);
+    // The film's own storyboard names no other easing for anything it
+    // eases.
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("storyboards/stories.film");
+    let stories = read(&std::fs::read_to_string(path).unwrap()).unwrap();
+    assert_eq!(stories.film.tempo.easing, Easing::Smoother);
+    for layer in &stories.layers {
+        for beat in &layer.beats {
+            if let Pace::Eased(easing) = beat.pace {
+                assert_eq!(easing, Easing::Smoother, "{}", layer.name);
+            }
+        }
+        assert!(layer.cameras.iter().all(|key| key.easing == Easing::Smoother), "{}", layer.name);
+        let named = [
+            layer.fly.map(|flight| flight.easing),
+            layer.stretch.map(|stretch| stretch.easing),
+            layer.turn.map(|turn| turn.easing),
+        ];
+        assert!(named.into_iter().flatten().all(|easing| easing == Easing::Smoother));
+    }
 }
 
 #[test]

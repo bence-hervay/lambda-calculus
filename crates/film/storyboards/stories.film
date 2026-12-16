@@ -21,16 +21,16 @@
 -- the room across and down alike, as it does from its reduction on; still
 -- from when its last step lands; and over every text but the result in
 -- flight. In a step, the link and an argument no copy is made of stay
--- where they are as they fade. Every reduction is one smoothstep from its
+-- where they are as they fade. Every reduction is one smootherstep from its
 -- white start to its white end, slow at either end and quickest in the
 -- middle, a few seconds longer for thousands of steps than for a few;
 -- every step in it holds a sixth of its time around one smootherstep
--- morph. Every other motion is a smoothstep. Each card then sits small in
+-- morph. Every other motion is a smootherstep. Each card then sits small in
 -- the grid below and replays all of it over and over, fading out and in
 -- again, while the next is introduced. The cards then fly onto the regions
 -- of the term of the whole run where their kind of work is done, the term
 -- filling the screen, and its colours turn white. The run goes to its
--- first token on one smoothstep, every application bound one after another
+-- first token on one smootherstep, every application bound one after another
 -- and reduced by the machine; the camera glides into the page's display in
 -- the term, to its grid of lines at their actual size, as the token is
 -- written into it. The lines give way to their average over blocks of a
@@ -45,7 +45,7 @@ film 1920x1080 60fps
     plain      #8a8aa0
     font       unscii-8 scale 2
     counter    top-right scale 4
-    tempo      smooth 0.5s 1.2s
+    tempo      smoother 0.5s 1.2s
 
 -- The substitution's colours, the same in every step of every card: the
 -- argument in blue, and the variable in red, its binder and each
@@ -93,7 +93,7 @@ layer cards/not
     source  exhibit not-true
     engine  stepper
     beat    8.00s at 0
-    beat    12.90s at all smooth
+    beat    12.90s at all
     beat    18.60s at all
     style   move hold 16.667% tint mix smoother
     mark    variable redex
@@ -108,13 +108,13 @@ layer cards/not
     move    at 17.30s to cell 1,3 of 4x4
     replay  at 18.70s
     appear  at 0.30s fade 0.5s
-    fly     at 211.60s over 1.6s to cards/whole loop smooth
+    fly     at 211.60s over 1.6s to cards/whole loop
 
 layer cards/church-add
     source  exhibit church-add
     engine  stepper
     beat    25.90s at 0
-    beat    32.10s at all smooth
+    beat    32.10s at all
     beat    37.80s at all
     style   move hold 16.667% tint mix smoother
     mark    variable redex
@@ -130,13 +130,13 @@ layer cards/church-add
     move    at 36.50s to cell 2,3 of 4x4
     replay  at 37.90s
     appear  at 18.20s fade 0.5s
-    fly     at 211.72s over 1.6s to cards/whole tables smooth
+    fly     at 211.72s over 1.6s to cards/whole tables
 
 layer cards/binary-add
     source  exhibit binary-add-large
     engine  stepper
     beat    45.10s at 0
-    beat    57.80s at all smooth
+    beat    57.80s at all
     beat    64.40s at all
     style   move hold 16.667% tint mix smoother
     mark    variable redex
@@ -152,13 +152,13 @@ layer cards/binary-add
     move    at 63.10s to cell 3,3 of 4x4
     replay  at 64.50s
     appear  at 37.40s fade 0.5s
-    fly     at 211.84s over 1.6s to cards/whole tokens smooth
+    fly     at 211.84s over 1.6s to cards/whole tokens
 
 layer cards/float-add
     source  exhibit float8-add
     engine  stepper
     beat    71.70s at 0
-    beat    87.20s at all smooth
+    beat    87.20s at all
     beat    92.90s at all
     style   move hold 16.667% tint mix smoother
     mark    variable redex
@@ -174,13 +174,13 @@ layer cards/float-add
     move    at 91.60s to cell 4,3 of 4x4
     replay  at 93.00s
     appear  at 64.00s fade 0.5s
-    fly     at 211.96s over 1.6s to cards/whole embedding smooth
+    fly     at 211.96s over 1.6s to cards/whole embedding
 
 layer cards/matrix
     source  exhibit matrix-times-ones
     engine  stepper
     beat    100.20s at 0
-    beat    115.70s at all smooth
+    beat    115.70s at all
     beat    121.40s at all
     style   move hold 16.667% tint mix smoother
     mark    variable redex
@@ -196,13 +196,13 @@ layer cards/matrix
     move    at 120.10s to cell 1,4 of 4x4
     replay  at 121.50s
     appear  at 92.50s fade 0.5s
-    fly     at 212.08s over 1.6s to cards/whole mlp smooth
+    fly     at 212.08s over 1.6s to cards/whole mlp
 
 layer cards/softmax
     source  exhibit softmax-float8
     engine  stepper
     beat    128.70s at 0
-    beat    148.40s at all smooth
+    beat    148.40s at all
     beat    154.10s at all
     style   move hold 16.667% tint mix smoother
     mark    variable redex
@@ -217,13 +217,13 @@ layer cards/softmax
     move    at 152.80s to cell 2,4 of 4x4
     replay  at 154.20s
     appear  at 121.00s fade 0.5s
-    fly     at 212.20s over 1.6s to cards/whole attention smooth
+    fly     at 212.20s over 1.6s to cards/whole attention
 
 layer cards/cache
     source  exhibit cache-push
     engine  stepper
     beat    161.40s at 0
-    beat    174.80s at all smooth
+    beat    174.80s at all
     beat    180.50s at all
     style   move hold 16.667% tint mix smoother
     mark    variable redex
@@ -240,13 +240,13 @@ layer cards/cache
     move    at 179.20s to cell 3,4 of 4x4
     replay  at 180.60s
     appear  at 153.70s fade 0.5s
-    fly     at 212.32s over 1.6s to cards/whole step smooth
+    fly     at 212.32s over 1.6s to cards/whole step
 
 layer cards/display
     source  exhibit display-ring-deep
     engine  stepper
     beat    187.80s at 0
-    beat    202.10s at all smooth
+    beat    202.10s at all
     style   move hold 16.667% tint mix smoother
     mark    variable redex
     mark    argument argument
@@ -260,7 +260,7 @@ layer cards/display
     result  "#.XXX./X...X/X...X/X...X/.XXX." hue result at 202.40s unfold 203.80s land 205.70s
     move    at 208.40s to cell 4,4 of 4x4
     appear  at 180.10s fade 0.5s
-    fly     at 212.44s over 1.6s to cards/whole page smooth
+    fly     at 212.44s over 1.6s to cards/whole page
 
 shot whole 34s
 
@@ -268,13 +268,13 @@ shot whole 34s
 -- beat of its appearance. The run's term fills the screen on every frame,
 -- stretched across and down, white on black once its regions, named
 -- while they are coloured, have turned white. It runs to its first token
--- on one smoothstep, slow at the start and as the token is written, and
+-- on one smootherstep, slow at the start and as the token is written, and
 -- holds there while the camera glides into the grid of the page's display
 -- in the term, until the first line of its text fills the screen's
 -- height, from the grid's left edge, a pixel of the display 110 pixels of
 -- the screen. The page's layer lies on that grid, pixel for pixel: it
 -- shows the display averaged over blocks of a pixel's side, counted on
--- the term's graph; each step from there is a smoothstep. The lines give
+-- the term's graph; each step from there is a smootherstep. The lines give
 -- way to the blocks, each as bright as the share of it they light, nearly
 -- the same for every pixel, and the term around them fades; the blocks
 -- take on the display's fixed calibration, the count of an unlit pixel's
@@ -286,9 +286,9 @@ shot whole 34s
 layer whole/run
     source  run stories
     beat    0s    at 0
-    beat    19.4s at end display_interleaved_append 2 smooth
+    beat    19.4s at end display_interleaved_append 2
     beat    27.4s at end display_interleaved_append 2
-    beat    33s   at all smooth
+    beat    33s   at all
     tint    #ffffff
     region  embedding hue 130
     region  attention hue 230
@@ -313,9 +313,9 @@ layer whole/run
 layer whole/page
     source  page stories
     beat    0s    at 0
-    beat    19.4s at end display_interleaved_append 2 smooth
+    beat    19.4s at end display_interleaved_append 2
     beat    27.4s at end display_interleaved_append 2
-    beat    33s   at all smooth
+    beat    33s   at all
     tint    #ffffff
     border  #ffffff
     new     hue result fade 1.5s
