@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use lambda_library::components::display::interleaved::Cycles;
 use lambda_reduce::{CopiedValues, Strategy};
 use lambda_syntax::Span;
 use lambda_syntax::entries::{Entry, entries};
@@ -1373,6 +1374,7 @@ fn read_run(
         tokens: 8,
         window: RunWindow { width: 64, keep: 32 },
         page: PageCells { columns: 32, rows: 4 },
+        cycles: Cycles::ONE,
         policy: RUN_POLICY.to_owned(),
         drawing: None,
     };
@@ -1380,7 +1382,17 @@ fn read_run(
     for (line, end) in directives(entry)? {
         let directive = &line[0];
         let mut arguments = Arguments::new(&line[1..], end);
-        let known = ["model", "tokenizer", "prompt", "tokens", "window", "page", "policy", "draw"];
+        let known = [
+            "model",
+            "tokenizer",
+            "prompt",
+            "tokens",
+            "window",
+            "page",
+            "cycles",
+            "policy",
+            "draw",
+        ];
         let Some(&kind) = known.iter().find(|&&known| known == &*directive.text) else {
             return Err(unknown_directive("run", directive));
         };
@@ -1440,6 +1452,24 @@ fn read_run(
                     ));
                 }
                 run.page = PageCells { columns, rows };
+            }
+            "cycles" => {
+                let word = arguments.word("the cycles across a pixel of the display")?;
+                let cycles = count(word)?;
+                run.cycles = match u32::try_from(cycles).ok().filter(|cycles| *cycles <= 16) {
+                    Some(cycles) => Cycles::new(cycles).ok(),
+                    None => None,
+                }
+                .ok_or_else(|| {
+                    error(
+                        StoryboardErrorKind::OutOfRange {
+                            what: "the cycles across a pixel of a run's display",
+                            range: "from 1 to 16",
+                            found: word.text.to_string(),
+                        },
+                        word.span,
+                    )
+                })?;
             }
             "policy" => {
                 let word = arguments.word("a policy")?;

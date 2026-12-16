@@ -1,3 +1,4 @@
+use lambda_library::components::display::interleaved::Cycles;
 use lambda_reduce::Strategy;
 use lambda_syntax::Location;
 
@@ -511,14 +512,16 @@ fn a_run_is_read_with_its_defaults_and_shown_by_layers() {
     assert_eq!((spec.prompt.as_str(), spec.tokens), ("", 8));
     assert_eq!(spec.window, RunWindow { width: 64, keep: 32 });
     assert_eq!(spec.page, PageCells { columns: 32, rows: 4 });
+    assert_eq!(spec.cycles, Cycles::ONE);
     assert_eq!(spec.drawing, None);
     assert_eq!(board.layers[0].source, SourceSpec::Run { run: RunIndex(0), view: RunView::Term });
     assert_eq!(board.layers[1].source, SourceSpec::Run { run: RunIndex(0), view: RunView::Page });
 
     let given = format!(
-        "{FILM}{run}    prompt \"Once upon a time\"\n    tokens 12\n    window 128,64\n    page 24x6\n    policy reduce\n    draw 0.8 seed 7\n{layers}"
+        "{FILM}{run}    prompt \"Once upon a time\"\n    tokens 12\n    window 128,64\n    page 24x6\n    cycles 4\n    policy reduce\n    draw 0.8 seed 7\n{layers}"
     );
     let spec = &read(&given).unwrap().runs[0];
+    assert_eq!(spec.cycles, Cycles::new(4).unwrap());
     assert_eq!((spec.prompt.as_str(), spec.tokens), ("Once upon a time", 12));
     assert_eq!(spec.window, RunWindow { width: 128, keep: 64 });
     assert_eq!(spec.page, PageCells { columns: 24, rows: 6 });
@@ -544,6 +547,27 @@ fn a_malformed_run_is_refused_where_it_goes_wrong() {
         with("page 0x4").0,
         StoryboardErrorKind::OutOfRange { what: "the sides of a page", .. }
     ));
+    for cycles in ["0", "17", "5000000000"] {
+        assert!(
+            matches!(
+                with(&format!("cycles {cycles}")).0,
+                StoryboardErrorKind::OutOfRange {
+                    what: "the cycles across a pixel of a run's display",
+                    ..
+                }
+            ),
+            "{cycles}"
+        );
+    }
+    assert_eq!(with("cycles 2.5").1, Location::new(5, 12));
+    assert_eq!(
+        with("cycles").0,
+        StoryboardErrorKind::Missing("the cycles across a pixel of the display")
+    );
+    assert_eq!(
+        with("cycles 2\n    cycles 3"),
+        (StoryboardErrorKind::Repeated("cycles"), Location::new(6, 5))
+    );
     assert!(matches!(with("policy sometimes").0, StoryboardErrorKind::Unexpected(_)));
     assert!(matches!(
         with("draw 0").0,

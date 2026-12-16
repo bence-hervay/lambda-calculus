@@ -38,7 +38,7 @@
 //! | `palette`          | names and hues, in degrees, as pairs: `softmax 190`        |
 //! | `shot NAME LENGTH` | a stretch of the film; shots follow one another; `counter CORNER` moves the film's counter to that corner while it lasts, `counter off` hides it, a grid of cells then taking its band, and the next shot that shows it fades it in; `fade out at TIME [EASING]`, the film's easing unless given, fades the whole frame, every layer and the counter, to black from that time of the shot to its end |
 //! | `layer SHOT/NAME`  | a rectangle of the screen during a shot                    |
-//! | `run NAME`         | a model's run, made once and shown by layers: `model FILE`, `tokenizer FILE` (llama2.c's), `prompt "TEXT"`, `tokens COUNT`, `window WIDTH,KEEP`, `page CxR`, `policy POLICY`, `draw TEMPERATURE [seed COUNT]` |
+//! | `run NAME`         | a model's run, made once and shown by layers: `model FILE`, `tokenizer FILE` (llama2.c's), `prompt "TEXT"`, `tokens COUNT`, `window WIDTH,KEEP`, `page CxR`, `cycles COUNT` (from 1 to 16, the cycles across a pixel of the page's display, 1 unless given), `policy POLICY`, `draw TEMPERATURE [seed COUNT]` |
 //!
 //! | directive of a layer | forms |
 //! |----------------------|-------|

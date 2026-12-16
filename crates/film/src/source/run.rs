@@ -38,7 +38,7 @@ use lambda_library::components::control::generate::HeldShow;
 use lambda_library::components::control::sample::{LengthLimit, SamplingTable, TableOptions};
 use lambda_library::components::display::grid::Shape;
 use lambda_library::components::display::interleaved::{
-    Cycles, InterleavedPage, InterleavedPageState, InterleavedSink, InterleavedText, Layout,
+    InterleavedPage, InterleavedPageState, InterleavedSink, InterleavedText, Layout,
     OFF_BRIGHTNESS, ON_BRIGHTNESS,
 };
 use lambda_library::components::model::llama::components::{HeldSamplingTable, Sample};
@@ -253,7 +253,7 @@ impl RecordedRun {
         };
         let seed = spec.drawing.map_or(0, |drawing| drawing.seed);
         let cells = Shape { columns: spec.page.columns, rows: spec.page.rows };
-        let terminal = printable_interleaved(cells, Cycles::ONE)
+        let terminal = printable_interleaved(cells, spec.cycles)
             .map_err(|error| failed(RunStage::Hold)(&error))?;
         let show = hold_interleaved_show(&mut library, held_vocabulary, &terminal, TERMINAL_NODES)
             .map_err(|error| failed(RunStage::Hold)(&error))?;
@@ -1194,6 +1194,7 @@ fn component_region(component: &str) -> Option<RunRegion> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lambda_library::components::display::interleaved::Cycles;
 
     #[test]
     fn a_display_s_blocks_hold_its_pixels_densities_and_show_them_lit_as_its_bits_are() {
@@ -1274,6 +1275,37 @@ mod tests {
         let around = blocks.above * whole.columns
             + (whole.rows - blocks.above) * (whole.columns - blocks.shape.columns);
         assert_eq!(count(|place| place == BlockPlace::Around), around as usize);
+    }
+
+    #[test]
+    fn a_display_of_several_cycles_a_pixel_has_as_many_blocks_a_side_each_its_pixel_s() {
+        let cycles = Cycles::new(2).unwrap();
+        let terminal = printable_interleaved(Shape { columns: 2, rows: 1 }, cycles).unwrap();
+        let page = InterleavedPageState::empty(&terminal).appended(&terminal, b"a!").unwrap();
+        let mut store = TermStore::new();
+        let term = InterleavedPage::encode(&page, &mut store).term();
+        let layout = terminal.layout();
+        let mut layouter = Layouter::new(Style::Standard);
+        let blocks = page_blocks(&mut layouter, &store, term, layout).unwrap();
+        // Blocks of a cycle's side, two of them across a pixel and two
+        // down, the grid as large as the display's.
+        let shape = layout.shape();
+        assert_eq!(blocks.side, layout.cycle_side().0);
+        assert_eq!(blocks.shape, Shape { columns: 2 * shape.columns, rows: 2 * shape.rows });
+        assert_eq!(blocks.size(), {
+            let grid = layout.display_dimensions();
+            (f64::from(grid.width.get()), f64::from(grid.height.get()))
+        });
+        // Each holds exactly its pixel's count.
+        let bits = page.bits();
+        let columns = blocks.shape.columns as usize;
+        for (index, level) in blocks.levels.iter().enumerate() {
+            let (column, row) = (index % columns, index / columns);
+            let bit = bits.bits()[row / 2 * shape.columns as usize + column / 2];
+            let density = layout.block_density(bit);
+            assert_eq!((level.lit, level.area), (density.lit.into(), density.area.into()));
+            assert_eq!(level.is_lit(), bit);
+        }
     }
 
     #[test]

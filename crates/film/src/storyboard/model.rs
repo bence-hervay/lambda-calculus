@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 
+use lambda_library::components::display::interleaved::Cycles;
 use lambda_reduce::{CopiedValues, Strategy};
 use lambda_syntax::Span;
 use lambda_term::option::named_option;
@@ -167,6 +168,10 @@ pub struct RunSpec {
     pub window: RunWindow,
     /// The cells of the page it writes on.
     pub page: PageCells,
+    /// The cycles across a pixel of the display its page is drawn on,
+    /// `S`: more make the display's pixels larger in its term, and the
+    /// term larger.
+    pub cycles: Cycles,
     /// What the run reduces, computes natively or descends into, as
     /// lambda-emulate reads a policy. The term of the run is the same
     /// whatever it says; the policy says how finely the run is journaled.
