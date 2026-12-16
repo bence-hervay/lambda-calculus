@@ -19,6 +19,7 @@
 //! shrinking to the end of the caption, after an `=`, as they fade in.
 
 use super::Count;
+use super::counter::Columns;
 use super::notation::{Laid, Mark, lay, line};
 use crate::camera::LARGEST_PIXEL;
 use crate::colour::Rgb;
@@ -47,9 +48,9 @@ impl Counts {
         [Count::steps(self.steps), Count::bits(self.bits)]
     }
 
-    /// How many characters the wider of them is.
+    /// How many characters across they are, set in their columns.
     fn across(self) -> usize {
-        self.written().iter().map(Count::length).max().unwrap_or(0)
+        Columns::of(&self.written()).across()
     }
 }
 
@@ -322,14 +323,16 @@ impl Layout {
     }
 
     /// The top left of `count`, the line `line` of the counts from the
-    /// top, in the card's top right corner: its right end and the top of
-    /// the counts the title's margin from the card's edges, so that it
-    /// grows to the left as it counts, half a line below the line above.
-    fn count_at(&self, count: &Count, line: usize) -> (f64, f64) {
+    /// top, set in `columns`, in the card's top right corner: the right end
+    /// of the counts and their top the title's margin from the card's
+    /// edges, so that every number grows to the left as it counts, its
+    /// words still, half a line below the line above.
+    fn count_at(&self, columns: Columns, count: &Count, line: usize) -> (f64, f64) {
         let unit = GLYPH * self.count;
         let margin = self.title_top;
         let top = margin + line as f64 * (1.0 + COUNT_LEADING) * unit;
-        (self.width - margin - count.length() as f64 * unit, top)
+        let left = self.width - margin - columns.across() as f64 * unit;
+        (left + columns.start(count) as f64 * unit, top)
     }
 
     /// The result at `local`: its top left, its scale and how much of it
@@ -617,15 +620,18 @@ pub(super) fn write_texts(card: &Card, local: Seconds, lettering: Lettering, wri
     }
     if let Some(now) = counts {
         // The counts stand in the card's top right corner once everything
-        // has turned white, their right ends still as they grow: the steps,
-        // and below them the bits of the term the steps reach, each its
-        // number in white and its words in grey.
+        // has turned white, their words still as the numbers grow: the
+        // steps, and below them the bits of the term the steps reach, each
+        // its number in white and its words in grey, the numbers ending at
+        // one column.
         let shown = fade(beats.whitens) * inside * lines.counting as f32;
-        for (line, count) in now.written().iter().enumerate().filter(|_| lines.counts.is_some()) {
+        let written = now.written();
+        let columns = Columns::of(&written);
+        for (line, count) in written.iter().enumerate().filter(|_| lines.counts.is_some()) {
             let parts = count.parts(plain);
             let parts: Vec<(&str, Rgb)> =
                 parts.iter().map(|(words, colour)| (words.as_str(), tinted(*colour))).collect();
-            let place = at(layout.count_at(count, line));
+            let place = at(layout.count_at(columns, count, line));
             text.write_scaled((canvas, scratch), &parts, place, layout.count, shown);
         }
     }
@@ -1297,15 +1303,23 @@ mod tests {
                     assert!(longest + unit <= counts_left + 1e-6, "{named}");
                     assert!(shrunk == 1.0 || longest + unit >= counts_left - 0.1 * unit, "{named}");
                     // The steps, then the bits, half a line below them,
-                    // their right ends and the top of the steps as far from
-                    // the card's edges as the title from the top.
-                    let [counted, bits] = Counts { steps: 4_926, bits: 3_700_000 }.written();
+                    // the end of the steps and the top of them as far from
+                    // the card's edges as the title from the top; the
+                    // numbers ending at one column, and the bits' words,
+                    // a character shorter, a character short of the end.
+                    let written = Counts { steps: 4_926, bits: 3_700_000 }.written();
+                    let columns = Columns::of(&written);
+                    let [counted, bits] = written;
                     assert_eq!(counted, Count::steps(4_926), "{named}");
-                    let (left, top) = layout.count_at(&counted, 0);
-                    let (bits_left, bits_top) = layout.count_at(&bits, 1);
+                    let (left, top) = layout.count_at(columns, &counted, 0);
+                    let (bits_left, bits_top) = layout.count_at(columns, &bits, 1);
                     let right = |left: f64, count: &Count| left + count.length() as f64 * unit;
+                    let number = |left: f64, count: &Count| {
+                        left + count.number.chars().count() as f64 * unit
+                    };
                     assert!((right(left, &counted) - room).abs() < 1e-9, "{named}");
-                    assert!((right(bits_left, &bits) - room).abs() < 1e-9, "{named}");
+                    assert!((right(bits_left, &bits) + unit - room).abs() < 1e-9, "{named}");
+                    assert!((number(left, &counted) - number(bits_left, &bits)).abs() < 1e-9);
                     assert!((top - margin).abs() < 1e-9, "{named}");
                     assert!((bits_top - top - 1.5 * unit).abs() < 1e-9, "{named}");
                     let bottom = bits_top + unit;

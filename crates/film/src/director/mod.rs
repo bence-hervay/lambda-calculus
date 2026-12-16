@@ -19,7 +19,7 @@ use lambda_term::{TermId, TermStore};
 
 use self::card::{Counts, Widest};
 pub use self::counter::Count;
-use self::counter::counter_tops;
+use self::counter::{Columns, counter_left, counter_tops};
 use self::layer::{LayerState, Pass, PendingCaption, Slot, caption_tops, most_bits};
 use crate::colour::SrgbTable;
 use crate::motion::TreeLimit;
@@ -31,8 +31,8 @@ use crate::source::{
     RunTermOptions, SourceError, StepLimit, SteppedTerm, read_term,
 };
 use crate::storyboard::{
-    CopyTint, Corner, Counter, Engine, LayerIndex, MarkRule, RunIndex, RunView, ShotIndex,
-    SourceSpec, StepStyle, Storyboard,
+    CopyTint, Counter, Engine, LayerIndex, MarkRule, RunIndex, RunView, ShotIndex, SourceSpec,
+    StepStyle, Storyboard,
 };
 use crate::time::{FrameIndex, Seconds, progress};
 
@@ -529,17 +529,7 @@ impl Director {
                 Reduction::Stepped(_) | Reduction::Machine(_) => Some((None, slot.shown)),
             })
             .collect();
-        let count = Count::steps(total_shown(&shown));
-        let width = self.text.width(&count.text(), scale);
-        let height = self.text.height(scale);
-        let margin = i64::from(film.size.height) / 30;
-        let (frame_width, frame_height) = (i64::from(film.size.width), i64::from(film.size.height));
-        let left = match corner {
-            Corner::TopLeft | Corner::BottomLeft => margin,
-            Corner::TopRight | Corner::BottomRight => frame_width - margin - width,
-        };
-        let (top, bits_top) = counter_tops(corner, frame_height, height, margin);
-        let mut lines = vec![CounterLine { count, place: (left, top), scale, amount: shown_in }];
+        let steps = Count::steps(total_shown(&shown));
         // The run's term most in view, which the count of steps has reached.
         let run = self
             .storyboard
@@ -557,17 +547,29 @@ impl Director {
             })
             .filter(|&(_, seen)| seen > 0.0)
             .max_by(|one, other| one.1.total_cmp(&other.1));
-        if let Some((slot, seen)) = run {
+        let bits = run.map(|(slot, seen)| {
             let slot = &mut self.slots[slot];
-            let count = Count::bits(slot.bits_of(slot.shown));
-            let left = match corner {
-                Corner::TopLeft | Corner::BottomLeft => margin,
-                Corner::TopRight | Corner::BottomRight => {
-                    frame_width - margin - self.text.width(&count.text(), scale)
-                }
-            };
-            let amount = seen * shown_in;
-            lines.push(CounterLine { count, place: (left, bits_top), scale, amount });
+            (Count::bits(slot.bits_of(slot.shown)), seen * shown_in)
+        });
+        // The lines set in their columns, the block in the corner.
+        let counts: Vec<Count> = std::iter::once(steps.clone())
+            .chain(bits.iter().map(|(count, _)| count.clone()))
+            .collect();
+        let columns = Columns::of(&counts);
+        let character = self.text.width("0", scale);
+        let across = i64::try_from(columns.across()).unwrap_or(i64::MAX / 2) * character;
+        let margin = i64::from(film.size.height) / 30;
+        let (frame_width, frame_height) = (i64::from(film.size.width), i64::from(film.size.height));
+        let block = counter_left(corner, frame_width, across, margin);
+        let left = |count: &Count| {
+            block + i64::try_from(columns.start(count)).unwrap_or(i64::MAX / 2) * character
+        };
+        let (top, bits_top) = counter_tops(corner, frame_height, self.text.height(scale), margin);
+        let place = (left(&steps), top);
+        let mut lines = vec![CounterLine { count: steps, place, scale, amount: shown_in }];
+        if let Some((count, amount)) = bits {
+            let place = (left(&count), bits_top);
+            lines.push(CounterLine { count, place, scale, amount });
         }
         lines
     }

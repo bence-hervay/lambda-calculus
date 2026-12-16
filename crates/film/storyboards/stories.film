@@ -7,8 +7,10 @@
 -- application that joins it, the links white and fading in where they
 -- stay; all of it turned white; the reduction, its count of beta-reductions
 -- in the card's top right corner and below it the bits in BLC of the term
--- it has reached, each number in white and its words in grey, as far from
--- the card's top and right edges as the title from the top, as
+-- it has reached, each number in white, its thousands parted by commas,
+-- and its words in grey, the numbers ending at one column and the words
+-- starting at another, as far from the card's top and right edges as the
+-- title from the top, as
 -- large as the caption, the title clear of them and the term's room below
 -- them; the result turned green, and its words moving and shrinking from
 -- over it to the end of the caption as they fade in, the example sliding

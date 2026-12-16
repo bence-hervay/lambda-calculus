@@ -34,7 +34,7 @@
 //!
 //! | entry              | says                                                       |
 //! |--------------------|------------------------------------------------------------|
-//! | `film SIZE RATE`   | first: the frame and its rate; `background`, `plain` (the colour of unmarked lines), `font unscii-8 scale N`, `counter CORNER [scale N]` (the beta-steps the shot in view has shown so far and below them the bits in BLC of the run's term shown, each number in white and its words in the plain colour, at the font's scale unless it gives one), `tempo EASING SHORT LONG` (how every text and card moves, and every easing a layer does not name; how long a fade takes and how long a move) |
+//! | `film SIZE RATE`   | first: the frame and its rate; `background`, `plain` (the colour of unmarked lines), `font unscii-8 scale N`, `counter CORNER [scale N]` (the beta-steps the shot in view has shown so far and below them the bits in BLC of the run's term shown, each number in white, its thousands parted by commas, and its words in the plain colour, the numbers ending at one column and the words starting at another, at the font's scale unless it gives one), `tempo EASING SHORT LONG` (how every text and card moves, and every easing a layer does not name; how long a fade takes and how long a move) |
 //! | `palette`          | names and hues, in degrees, as pairs: `softmax 190`        |
 //! | `shot NAME LENGTH` | a stretch of the film; shots follow one another; `counter CORNER` moves the film's counter to that corner while it lasts, `counter off` hides it, a grid of cells then taking its band, and the next shot that shows it fades it in |
 //! | `layer SHOT/NAME`  | a rectangle of the screen during a shot                    |
