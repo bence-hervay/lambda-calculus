@@ -61,11 +61,11 @@ use clap::Args;
 use lambda_emulate::TokenId;
 use lambda_emulate::bitnet::{BitNetForward, BitNetModel, StreamStage};
 use lambda_emulate::memory::Resident;
+use lambda_emulate::sampling::first_greatest;
 use lambda_library::typed::{List, Signed};
 use lambda_library::{Encoding, Integer};
 use lambda_term::TermStore;
 
-use super::compare::best;
 use super::reading::{case_names, read_ids, with_model};
 use super::threads::run_on_threads;
 use crate::failure::{Failure, refused};
@@ -340,7 +340,7 @@ fn positions(
                 }
             })
             .map_err(|error| error.to_string())?;
-        let best = best(scores);
+        let best = first_greatest(scores);
         let second = scores
             .iter()
             .enumerate()

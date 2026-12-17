@@ -7,6 +7,7 @@ use clap::Args;
 use lambda_emulate::bitnet::{BitNetForward, BitNetModel, Float, StreamStage, library};
 use lambda_emulate::float::argmax;
 use lambda_emulate::memory::Resident;
+use lambda_emulate::sampling::first_greatest;
 use lambda_emulate::{Shape, TokenId};
 
 use lambda_library::Floating;
@@ -72,17 +73,6 @@ fn largest_difference(ours: &[f64], theirs: &[f64]) -> f64 {
     ours.iter().zip(theirs).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max)
 }
 
-/// The first greatest entry.
-pub fn best(scores: &[f64]) -> usize {
-    let mut best = 0;
-    for (index, &score) in scores.iter().enumerate() {
-        if score > scores[best] {
-            best = index;
-        }
-    }
-    best
-}
-
 /// What one format gives on one case.
 struct Outcome {
     /// The scores at every position compared: the prompt's, then the
@@ -141,7 +131,7 @@ fn run_case<F: Float>(
             let started = Instant::now();
             let (token, candidates) = classify(normalised);
             outcome.classifying += started.elapsed().as_secs_f64();
-            outcome.classified += usize::from(token == best(scores));
+            outcome.classified += usize::from(token == first_greatest(scores));
             outcome.candidates.push(candidates);
         }
     };
@@ -167,13 +157,13 @@ fn run_case<F: Float>(
         classified(&mut outcome, &normalised, &scores);
         let theirs = &case.prompt_scores[position];
         outcome.prompt_largest = outcome.prompt_largest.max(largest_difference(&scores, theirs));
-        if best(&scores) == best(theirs) {
+        if first_greatest(&scores) == first_greatest(theirs) {
             outcome.best_prompt += 1;
         } else {
             outcome.disagreements.push(format!(
                 "prompt position {position}: {} where the reference has {}",
-                best(&scores),
-                best(theirs)
+                first_greatest(&scores),
+                first_greatest(theirs)
             ));
         }
         outcome.scores.push(scores);
@@ -194,16 +184,16 @@ fn run_case<F: Float>(
         let scores = &outcome.scores[outcome.scores.len() - 1];
         let theirs = &case.step_scores[step];
         outcome.steps_largest = outcome.steps_largest.max(largest_difference(scores, theirs));
-        if best(scores) == best(theirs) {
+        if first_greatest(scores) == first_greatest(theirs) {
             outcome.best_steps += 1;
         } else {
             outcome.disagreements.push(format!(
                 "step {step}: {} where the reference has {}",
-                best(scores),
-                best(theirs)
+                first_greatest(scores),
+                first_greatest(theirs)
             ));
         }
-        if best(scores) == case.generated[step].index() {
+        if first_greatest(scores) == case.generated[step].index() {
             outcome.best_generated += 1;
         }
     }
@@ -418,7 +408,7 @@ fn report(model: &BitNetModel<'_>, cases: &[Case], options: &Compare) -> Result<
                 let (ours, theirs) = (&single.scores[position], &double.scores[position]);
                 gaps.push(largest_difference(ours, theirs));
                 let narrowed: Vec<f32> = ours.iter().map(|&x| x as f32).collect();
-                if argmax(&narrowed) == Some(best(theirs)) {
+                if argmax(&narrowed) == Some(first_greatest(theirs)) {
                     same += 1;
                 }
             }

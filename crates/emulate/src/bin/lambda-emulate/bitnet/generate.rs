@@ -7,9 +7,9 @@ use std::time::Instant;
 use clap::Args;
 use lambda_emulate::TokenId;
 use lambda_emulate::bitnet::{BitNetForward, BitNetModel, Float};
+use lambda_emulate::sampling::first_greatest;
 use lambda_library::components::text::pipeline::Pipeline;
 
-use super::compare::best;
 use super::format::Format;
 use super::reading::{encode, read_config, read_pipeline, read_prompt, with_model};
 use crate::failure::Failure;
@@ -100,7 +100,9 @@ fn run<F: Float>(
             .iter()
             .map(|x| x.to_f64())
             .collect();
-        token = TokenId::new(u32::try_from(best(&scores)).map_err(|error| error.to_string())?);
+        token = TokenId::new(
+            u32::try_from(first_greatest(&scores)).map_err(|error| error.to_string())?,
+        );
         if ends.contains(&token) {
             text.finish()?;
             return Ok(prompt.len() + generated);
