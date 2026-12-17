@@ -53,6 +53,8 @@ impl Geometry {
             // the term's last band.
             Style::Standard => first_band + whole.height,
             // Nothing hangs below the lowest link or line, one band higher.
+            // The sum is at least 1: a term of height 0 is a bare variable,
+            // which is open, so `first_band` is at least 1.
             Style::Alternative => first_band + whole.height - 1,
         };
         let vertical_lines = (placer.stems.iter().enumerate())
