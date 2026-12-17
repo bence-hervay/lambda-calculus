@@ -9,7 +9,7 @@
 //! The algorithm is the usual one with a table (as in P. T. P. Tang,
 //! "Table-driven implementation of the exponential function in IEEE
 //! floating-point arithmetic", ACM TOMS 15(2), 1989, with a larger table and
-//! a shorter polynomial): write `x = (64·1024·m + j)·ln2/1024 + r`, so that
+//! a shorter polynomial): write `x = (1024·m + j)·ln2/1024 + r`, so that
 //! `eˣ = 2^m · 2^(j/1024) · eʳ` with `|r| ≤ ln2/2048`, take `2^(j/1024)` from
 //! a table and `eʳ` as `1 + r`. In order, for `|x| < 128`:
 //!
