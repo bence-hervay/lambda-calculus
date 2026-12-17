@@ -79,8 +79,8 @@ palette
 -- The run's files are those of karpathy/tinyllamas on Hugging Face,
 -- stories260K/stories260K.bin and stories260K/tok512.bin, llama2.c's
 -- smallest model and its tokenizer, kept in a directory of models as they
--- are named there: render finds them under --models DIRECTORY, or
--- $LAMBDA_MODELS.
+-- are named there: lambda-film finds them under --models DIRECTORY, or
+-- $LAMBDA_MODELS, or models.
 run stories
     model      stories260K/stories260K.bin
     tokenizer  stories260K/tok512.bin

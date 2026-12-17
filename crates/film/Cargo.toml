@@ -8,7 +8,14 @@ publish.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[features]
+default = ["cli"]
+# The `lambda-film` command and what only it needs, so that the library
+# alone does not pull in a parser of command lines.
+cli = ["dep:clap"]
+
 [dependencies]
+clap = { workspace = true, optional = true }
 lambda-diagram.workspace = true
 lambda-emulate.workspace = true
 lambda-library.workspace = true
@@ -17,9 +24,13 @@ lambda-syntax.workspace = true
 lambda-term.workspace = true
 png.workspace = true
 
-[[example]]
-name = "render"
-test = true
+[dev-dependencies]
+lambda-cli.workspace = true
+
+[[bin]]
+name = "lambda-film"
+path = "src/bin/lambda-film/main.rs"
+required-features = ["cli"]
 
 [lints]
 workspace = true

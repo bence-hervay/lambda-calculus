@@ -119,7 +119,7 @@ cargo run --release -p lambda-library --example life -- --small --generations 4 
 lambda frames --engine machine --shared-form --frames 72 --frame 640x200 --same-size \
     --fuel unlimited --from blc --file run.blc --directory frames
 # a film, from a storyboard
-cargo run --release -p lambda-film --example render -- crates/film/storyboards/church-add.film add.mp4
+cargo run --release -p lambda-film -- render crates/film/storyboards/church-add.film add.mp4
 ```
 
 ## The component library

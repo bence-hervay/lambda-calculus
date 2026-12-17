@@ -20,6 +20,7 @@ lambda-diagram = { path = "crates/diagram" }
 lambda-library = { path = "crates/library" }
 lambda-emulate = { path = "crates/emulate" }
 lambda-film = { path = "crates/film" }
+lambda-cli = { path = "crates/cli" }
 
 # External crates.
 clap = { version = "4", features = ["derive"] }

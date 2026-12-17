@@ -11,10 +11,10 @@
 //! 3. Each frame comes out as sRGB bytes, which [`output`] writes into a
 //!    video through ffmpeg or into PNG files.
 //!
-//! The `render` example does all three:
+//! The `lambda-film` program's `render` does all three:
 //!
 //! ```sh
-//! cargo run --release -p lambda-film --example render -- crates/film/storyboards/church-add.film add.mp4
+//! cargo run --release -p lambda-film -- render crates/film/storyboards/church-add.film add.mp4
 //! ```
 //!
 //! Every picture in a frame is the Tromp diagram of an actual state of an

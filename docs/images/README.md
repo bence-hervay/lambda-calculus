@@ -24,7 +24,7 @@ and 30 frames a second, with stories260K's files under `MODELS` as
 [docs/models.md](../models.md) lays them out:
 
 ```sh
-cargo run --release -p lambda-film --example render -- crates/film/storyboards/stories.film film.mp4 --rate 30 --models MODELS
+cargo run --release -p lambda-film -- render crates/film/storyboards/stories.film film.mp4 --rate 30 --models MODELS
 ```
 
 | picture | cut by |

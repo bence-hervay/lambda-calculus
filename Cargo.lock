@@ -297,6 +297,8 @@ dependencies = [
 name = "lambda-film"
 version = "0.1.0"
 dependencies = [
+ "clap",
+ "lambda-cli",
  "lambda-diagram",
  "lambda-emulate",
  "lambda-library",

@@ -93,22 +93,24 @@ assert_eq!(error.render(&wrong).lines().next(), Some("8:5: a layer has no direct
 
 ## Rendering
 
-The `render` example draws a storyboard into a video through ffmpeg, or some
-of its frames into PNG files:
+The `lambda-film` program's `render` draws a storyboard into a video through
+ffmpeg, or some of its frames into PNG files:
 
 ```sh
-cargo run --release -p lambda-film --example render -- crates/film/storyboards/church-add.film add.mp4
-cargo run --release -p lambda-film --example render -- STORYBOARD --stills 0,90,180 DIRECTORY
-cargo run --release -p lambda-film --example render -- crates/film/storyboards/stories.film stories.mp4 --models ~/models
+cargo run --release -p lambda-film -- render crates/film/storyboards/church-add.film add.mp4
+cargo run --release -p lambda-film -- render STORYBOARD DIRECTORY --stills 0,90,180
+cargo run --release -p lambda-film -- render crates/film/storyboards/stories.film stories.mp4
 ```
 
 A run of a model names its files by paths under a directory of models:
-`--models DIRECTORY`, or else `$LAMBDA_MODELS`, or else the current
-directory. `stories.film` reads `stories260K/stories260K.bin` and
+`--models DIRECTORY`, or else `$LAMBDA_MODELS`, or else `models`, where
+[docs/models.md](../../docs/models.md) puts them at the repository's root.
+`stories.film` reads `stories260K/stories260K.bin` and
 `stories260K/tok512.bin`, the files of `karpathy/tinyllamas` on Hugging Face.
 `--smaller N` and `--larger N` draw the film at a fraction or a multiple of
-its size; the head of [`examples/render.rs`](examples/render.rs) says what
-every option does.
+its size; `lambda-film render --help` says what every option does. `run`
+makes and measures a run a storyboard names, and `exhibits` lists what
+showing each exhibit would take.
 
 ## What is inside
 
@@ -125,7 +127,7 @@ every option does.
 | `src/raster/`       | exact areas, layers, text |
 | `src/director/`     | frame after frame: each layer's reduction, camera and picture, cards, captions and the counter |
 | `src/output/`       | ffmpeg and PNG |
-| `examples/`         | `render` a storyboard; `run`, a run a storyboard names, made and measured; `exhibits`, what showing each exhibit would take |
+| `src/bin/lambda-film/` | the program: `render` a storyboard; `run`, a run a storyboard names, made and measured; `exhibits`, what showing each exhibit would take |
 | `storyboards/`      | the films: Church addition, 2 × (1 + 1), a showcase of the library, and stories260K writing |
 
 ## See also
