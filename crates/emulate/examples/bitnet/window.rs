@@ -388,7 +388,13 @@ where
     println!("the tokens and the steps are the pass's");
     report(&run.journal);
     if let Some(path) = &list {
-        write_list(&run.journal, path)?;
+        let failed = |error: std::io::Error| format!("{path}: {error}");
+        let mut writer = std::io::BufWriter::new(std::fs::File::create(path).map_err(failed)?);
+        run.journal
+            .write_list(&mut writer)
+            .and_then(|()| std::io::Write::flush(&mut writer))
+            .map_err(failed)?;
+        println!("listed {} entries in {path}", run.journal.len());
     }
     if check {
         let table = window::bitnet_held_table(&held, drawing);
@@ -459,22 +465,5 @@ fn add_to_ledger(ledger: &Ledger, path: &str) -> Result<(), String> {
         }
     }
     println!("the run's ledger added to {path}");
-    Ok(())
-}
-
-/// Every entry of `journal`, one a line.
-fn write_list(journal: &Journal, path: &str) -> Result<(), String> {
-    use std::io::Write as _;
-    let file = std::fs::File::create(path).map_err(|error| format!("{path}: {error}"))?;
-    let mut file = std::io::BufWriter::new(file);
-    let failed = |error: std::io::Error| format!("{path}: {error}");
-    writeln!(file, "entry\tcomponent\tbeta-steps").map_err(failed)?;
-    for index in 0..journal.len() {
-        let entry = journal.entry(EntryIndex::new(index));
-        let cost = entry.cost_in_run.map_or("-".to_owned(), |cost| cost.beta_steps.to_string());
-        writeln!(file, "{index}\t{}\t{cost}", journal.component(entry.component).name)
-            .map_err(failed)?;
-    }
-    println!("listed {} entries in {path}", journal.len());
     Ok(())
 }

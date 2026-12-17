@@ -206,7 +206,13 @@ impl Run<'_> {
         let Both { first: journal, second: ledger } = staged.into_observer();
         report(&journal, &ledger);
         if let Some(path) = list {
-            write_list(&journal, path)?;
+            let failed = |error: std::io::Error| format!("{path}: {error}");
+            let mut writer = std::io::BufWriter::new(std::fs::File::create(path).map_err(failed)?);
+            journal
+                .write_list(&mut writer)
+                .and_then(|()| std::io::Write::flush(&mut writer))
+                .map_err(failed)?;
+            println!("listed {} entries in {path}", journal.len());
         }
         if let Some(path) = ledger_path {
             let mut stored = if std::path::Path::new(path).exists() {
@@ -349,27 +355,4 @@ fn report(journal: &Journal, ledger: &Ledger) {
             100.0 * *beta_steps as f64 / total.max(1) as f64
         );
     }
-}
-
-/// Every entry of `journal`, one a line.
-fn write_list(journal: &Journal, path: &str) -> Result<(), String> {
-    use std::io::Write as _;
-    let file = std::fs::File::create(path).map_err(|error| format!("{path}: {error}"))?;
-    let mut out = std::io::BufWriter::new(file);
-    let mut write = || -> std::io::Result<()> {
-        writeln!(out, "entry\tcomponent\tstage\tparent\tbeta-steps")?;
-        for (index, entry) in journal.entries().iter().enumerate() {
-            let parent =
-                entry.parent.map_or_else(|| "-".to_owned(), |parent| parent.index().to_string());
-            let cost = entry
-                .cost_in_run
-                .map_or_else(|| "-".to_owned(), |cost| cost.beta_steps.to_string());
-            let name = journal.component(entry.component).name;
-            writeln!(out, "{index}\t{name}\t{}\t{parent}\t{cost}", entry.stage)?;
-        }
-        out.flush()
-    };
-    write().map_err(|error| format!("{path}: {error}"))?;
-    println!("listed {} entries in {path}", journal.len());
-    Ok(())
 }

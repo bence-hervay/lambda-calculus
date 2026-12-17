@@ -928,3 +928,23 @@ fn a_value_is_kept_written_the_shorter_way_as_a_tree_or_as_its_graph() {
     let error = keep(&mut values, numeral, ByteLimit::bytes(tree.div_ceil(8) - 1));
     assert_eq!(error.expect_err("too long").length, tree.div_ceil(8));
 }
+
+#[test]
+fn the_list_has_a_line_an_entry_with_its_parent_and_its_cost_in_the_run() {
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let weights = weights();
+    let journal = journal_of(&mut library, &weights, rows_compared, &[3]);
+    let mut list = Vec::new();
+    journal.write_list(&mut list).expect("a list in memory");
+    let list = String::from_utf8(list).expect("text");
+    let lines: Vec<Vec<&str>> = list.lines().map(|line| line.split('\t').collect()).collect();
+    assert_eq!(lines[0], ["entry", "component", "stage", "parent", "beta-steps"]);
+    assert_eq!(lines.len(), journal.len() + 1);
+    for (index, (line, entry)) in lines[1..].iter().zip(journal.entries()).enumerate() {
+        let parent = entry.parent.map_or("-".to_owned(), |parent| parent.index().to_string());
+        let cost = entry.cost_in_run.map_or("-".to_owned(), |cost| cost.beta_steps.to_string());
+        let name = journal.component(entry.component).name;
+        let stage = entry.stage.to_string();
+        assert_eq!(*line, [index.to_string().as_str(), name, &stage, &parent, &cost]);
+    }
+}

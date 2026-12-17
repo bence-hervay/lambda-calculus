@@ -97,6 +97,7 @@ mod chain;
 mod entry;
 mod file;
 mod held;
+mod list;
 mod record;
 #[cfg(test)]
 pub(crate) mod tests;
