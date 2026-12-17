@@ -60,15 +60,15 @@ impl Tally {
         if self.reduced == 0 {
             return (0.0, 0.0);
         }
-        let n = self.reduced as f64;
-        let mean = self.beta_steps / n;
+        let reduced = self.reduced as f64;
+        let mean = self.beta_steps / reduced;
         let variance = if self.reduced > 1 {
-            (self.squares - n * mean * mean).max(0.0) / (n - 1.0)
+            (self.squares - reduced * mean * mean).max(0.0) / (reduced - 1.0)
         } else {
             0.0
         };
         let count = self.applications as f64;
-        (count * mean, count * count * variance / n)
+        (count * mean, count * count * variance / reduced)
     }
 }
 
@@ -214,8 +214,8 @@ fn row(configuration: &Configuration, result: Result<Projection, String>) -> Str
     )
 }
 
-/// A count of beta-steps, short.
-fn short(count: f64) -> String {
+/// A count, short.
+pub fn short(count: f64) -> String {
     format!("{count:.3e}")
 }
 

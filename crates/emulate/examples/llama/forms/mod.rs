@@ -40,6 +40,7 @@ use lambda_emulate::sampling::SplitMix64;
 use lambda_library::components::model::llama::components::Choose;
 use lambda_library::evaluation::Component;
 
+use crate::project::short;
 use crate::reading::{read_model, read_prose};
 use crate::widths::in_parallel;
 use measure::{Job, Measured, Peak, run_job};
@@ -58,11 +59,6 @@ const PARTS: [(&str, &str); 6] = [
     ("embedding", "model_llama_embed"),
     ("attention", "model_llama_attend"),
 ];
-
-/// A count, short.
-fn short(count: f64) -> String {
-    format!("{count:.3e}")
-}
 
 /// Bytes, short.
 fn bytes(count: f64) -> String {
