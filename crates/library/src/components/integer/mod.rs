@@ -5,6 +5,12 @@
 //! `integer`. [`accumulator`] has integers in two's complement, in base
 //! four, for adding up many products; their names start with
 //! `accumulator`.
+//!
+//! # Costs
+//!
+//! How the operations grow with the digits of their operands, and the
+//! products with the rows and the weights of a matrix, is stated as laws,
+//! with their exact counts in the [table of closed forms](crate::cost::law).
 
 pub mod accumulator;
 pub mod signed;

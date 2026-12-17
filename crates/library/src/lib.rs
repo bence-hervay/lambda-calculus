@@ -41,6 +41,28 @@
 //! | [`evaluation`]               | applications of components, each native, reduced, compared or descended into |
 //! | [`Error`]                    | the union of the errors of all stages                                  |
 //!
+//! # The families
+//!
+//! [`components`] holds a directory per family and, inside it, one per
+//! group; [`StandardLibrary::new`] loads them all and
+//! [`Components`] hands out their handles.
+//!
+//! | family                                    | what it holds                                                   |
+//! |-------------------------------------------|-----------------------------------------------------------------|
+//! | [`logic`](components::logic)              | truth values and the outcomes of comparisons                   |
+//! | [`recursion`](components::recursion)      | the fixed-point combinator                                     |
+//! | [`natural`](components::natural)          | natural numbers, as Church numerals and in binary              |
+//! | [`data`](components::data)                | pairs, optional values, lists, vectors, matrices and tries     |
+//! | [`composite`](components::composite)      | programs that use several families at once                     |
+//! | [`integer`](components::integer)          | integers, in sign and magnitude and as accumulators            |
+//! | [`fraction`](components::fraction)        | fixed-point numbers                                            |
+//! | [`float`](components::float)              | IEEE 754 binary floating point, bit for bit                    |
+//! | [`control`](components::control)          | loops, forces, programs and the machines that run them         |
+//! | [`model`](components::model)              | transformers, from hand-written ones to Llama and `BitNet`     |
+//! | [`text`](components::text)                | tokens, and the bytes they stand for                           |
+//! | [`automaton`](components::automaton)      | the Game of Life                                               |
+//! | [`display`](components::display)          | pictures that are terms, seen through their diagrams           |
+//!
 //! # Two kinds of number
 //!
 //! Natural numbers come as Church numerals, where `n` is the function that

@@ -14,6 +14,11 @@
 //! [`blc`] converts bytes and text to the convention of binary lambda
 //! calculus and back, so that a model is a program that reads its prompt
 //! and writes its continuation as bytes.
+//!
+//! # Costs
+//!
+//! How the conversions and the splitting grow with the bytes they read is
+//! stated as laws, with their exact counts in the [table of closed forms](crate::cost::law).
 
 pub mod blc;
 pub mod pipeline;

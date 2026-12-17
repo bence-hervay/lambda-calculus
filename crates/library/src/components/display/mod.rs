@@ -22,6 +22,18 @@
 //! |                    | `display_text_glyphs` | `Font → List Byte → List Glyph`                               |
 //! | [`life`]           | `display_life_show`   | `Screen → Grid → Display`                                     |
 //! |                    | `display_life_run`    | `Church → Screen → Grid → Display`                            |
+//! | [`interleaved`]    | `display_interleaved_empty`  | `Terminal → Page`                                      |
+//! |                    | `display_interleaved_append` | `Terminal → Page → List Byte → Page`                   |
+//! |                    | `display_interleaved_force`  | `Force Page`                                           |
+//! |                    | `display_interleaved_show`   | `Terminal → List Byte → Display`                       |
+//! |                    | `display_interleaved_draw`   | `Canvas → List (Pair Unary Unary) → Display`           |
+//!
+//! # Costs
+//!
+//! How writing, running and drawing grow with the pixels, the cells and
+//! the generations is stated as laws, with their exact counts in the
+//! [table of closed forms](crate::cost::law); [`interleaved`] also sets
+//! what writing costs there beside the same text on a [`text`] display.
 
 pub mod grid;
 pub mod interleaved;
@@ -36,7 +48,7 @@ crate::component_family! {
         grid: grid::DisplayGrid,
         /// Text written into a display, in a font's glyphs.
         text: text::DisplayText,
-        /// Text written on an interleaved display.
+        /// Text written and pixels drawn on an interleaved display.
         interleaved: interleaved::DisplayInterleaved,
         /// The Game of Life shown on a display.
         life: life::DisplayLife,

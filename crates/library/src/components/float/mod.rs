@@ -87,7 +87,9 @@
 //! [`typed::float`](crate::typed::float) the types of terms;
 //! `encoding::float` the layout of a number's term; and this family the
 //! definitions, one group a directory with its tests, its costs stated as
-//! laws (`arithmetic::laws`) and its probe of costs as an ignored test.
+//! laws (`arithmetic::laws`, their exact counts in the
+//! [table of closed forms](crate::cost::law)) and its probe of costs as an
+//! ignored test.
 //!
 //! # The specification and the checks
 //!

@@ -12,10 +12,20 @@
 //! floating point of any format.
 //! Every name starts with `model`.
 //!
-//! Numbers are [`Fixed`](crate::Fixed) of one scale throughout, and every
-//! dot product is exact in integers and rounded once. Each component has a
-//! native counterpart that does the same arithmetic in the same order of
-//! rounding on [`Integer`](crate::Integer)s, and is checked against it.
+//! The groups up to [`cache`] compute in [`Fixed`](crate::Fixed) of one
+//! scale, every dot product exact in integers and rounded once; [`llama`]
+//! computes in integers and [`bitnet`] in floating point. Each component
+//! has a native counterpart that does the same arithmetic in the same
+//! order of rounding, and is checked against it.
+//!
+//! # Costs
+//!
+//! How a forward pass and a generation grow with the model is stated as
+//! laws, with their exact counts in the
+//! [table of closed forms](crate::cost::law). [`transformer`] says where
+//! the beta-steps of a forward pass go, part by part, and [`llama`] sets a
+//! step with its cache beside the same position computed again from the
+//! whole text.
 
 pub mod attention;
 pub mod bitnet;

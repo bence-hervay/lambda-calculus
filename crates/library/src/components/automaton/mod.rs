@@ -4,6 +4,11 @@
 //! [`life`] has Conway's Game of Life on a square board, as one term for
 //! every size of board: a generation, and any number of them on a loop
 //! whose memory stays that of a board.
+//!
+//! # Costs
+//!
+//! How a generation's cost grows with the board is stated as laws, with
+//! their exact counts in the [table of closed forms](crate::cost::law).
 
 pub mod life;
 

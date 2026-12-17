@@ -13,6 +13,12 @@
 //! [`trie`] holds tables keyed by binary numerals, which a computed number
 //! can read and change in time logarithmic in the key: the table a
 //! position found by an argmax is looked up in.
+//!
+//! # Costs
+//!
+//! How the operations on lists, vectors, matrices and tries grow with
+//! their lengths or their keys is stated as laws, with their exact counts in the
+//! [table of closed forms](crate::cost::law).
 
 pub mod list;
 pub mod matrix;

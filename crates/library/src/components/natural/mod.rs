@@ -11,6 +11,12 @@
 //! [`binary_text`]. Every name says which numerals it works on:
 //! `church_add`, `unary_add`, `binary_add`. The groups of this
 //! family share their internal definitions.
+//!
+//! # Costs
+//!
+//! The [cost table](crate::cost) sets each operation on Church numerals
+//! beside the same on binary ones, and how they grow with the number is
+//! stated as laws, with their exact counts in the [table of closed forms](crate::cost::law).
 
 pub mod binary;
 pub mod binary_arithmetic;
