@@ -24,6 +24,8 @@
 //!   names: one macro, and one error for a name that is not among them.
 //! * [`random`] draws the bits of examples that must be the same on every
 //!   platform and every run, by xorshift and by `SplitMix64`.
+//! * [`memory`] reads what the process holds in memory, now and at its
+//!   peak, from Linux's `/proc`, for tools to print beside a run's costs.
 //!
 //! Algorithms never recurse on the host stack in proportion to the height of a
 //! term: a Church numeral for one million is a million nodes deep.
@@ -48,6 +50,7 @@
 pub mod analysis;
 pub mod binding;
 pub mod digest;
+pub mod memory;
 pub mod operations;
 pub mod option;
 pub mod random;

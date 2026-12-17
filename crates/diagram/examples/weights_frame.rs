@@ -30,6 +30,7 @@ use std::time::Instant;
 use lambda_diagram::{
     Bands, Dimensions, Framing, Height, Layouter, PixelLimit, Rounding, Style, Width,
 };
+use lambda_term::memory::{Bytes, Resident};
 use lambda_term::{Index, TermId, TermStore};
 
 /// The binary numeral of `value`.
@@ -57,16 +58,8 @@ fn cons(store: &mut TermStore, head: TermId, tail: TermId) -> TermId {
     store.abs_many(2, body)
 }
 
-/// Peak resident memory of the process, from the kernel, in bytes.
-fn peak_memory() -> Option<u64> {
-    let status = std::fs::read_to_string("/proc/self/status").ok()?;
-    let line = status.lines().find(|line| line.starts_with("VmHWM:"))?;
-    let kilobytes: u64 = line.split_whitespace().nth(1)?.parse().ok()?;
-    Some(kilobytes * 1024)
-}
-
-fn gigabytes(bytes: u64) -> String {
-    format!("{:.2} GB", bytes as f64 / 1e9)
+fn gigabytes(bytes: Bytes) -> String {
+    format!("{:.2} GB", bytes.gigabytes())
 }
 
 /// The rows of the term by default, which fit a laptop.
@@ -164,9 +157,9 @@ fn main() {
         memory.subterms,
         memory.free_entries,
         memory.profile_rows,
-        gigabytes(memory.bytes)
+        gigabytes(Bytes(memory.bytes))
     );
-    if let Some(peak) = peak_memory() {
-        println!("peak resident memory of the process: {}", gigabytes(peak));
+    if let Some(resident) = Resident::read() {
+        println!("peak resident memory of the process: {}", gigabytes(resident.peak));
     }
 }

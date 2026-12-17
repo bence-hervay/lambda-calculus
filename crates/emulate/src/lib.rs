@@ -97,7 +97,6 @@ pub mod huggingface;
 pub mod integer;
 pub mod json;
 pub mod llama2c;
-pub mod memory;
 pub mod model;
 pub mod run;
 pub mod safetensors;
@@ -108,6 +107,8 @@ pub mod validation;
 
 pub use error::Error;
 pub use float::{FloatForward, ForwardError, Mathematics};
+/// What the process holds in memory, kept in `lambda-term` for every tool.
+pub use lambda_term::memory;
 pub use model::{
     Classifier, Constants, FloatMatrix, FloatModel, FloatWeights, LayerWeights, Position, Shape,
     ShapeError, Size, Sizes, Tensor, TokenId, WeightsDoNotFit, WrongEntryCount,

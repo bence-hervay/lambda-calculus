@@ -1,7 +1,9 @@
 //! What the process holds in memory, as Linux reports it in
-//! `/proc/self/status`: what the tools print beside a run's costs. A run's
-//! costs in beta-steps, instructions and nodes are its returned metrics;
-//! memory is the system's, and is read from it.
+//! `/proc/self/status`: what the tools and examples print beside a run's
+//! costs. A run's costs in beta-steps, instructions and nodes are its
+//! returned metrics; memory is the system's, and is read from it. Only
+//! Linux has `/proc`: elsewhere [`Resident::read`] says nothing and
+//! [`reset_peak`] does nothing.
 
 #[cfg(test)]
 mod tests;
