@@ -8,6 +8,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
+use lambda_cli::ExitStatus::{self, InputOutput, Refused, Success, Usage};
 use lambda_emulate::llama2c::{Piece, Pieces, StoredRotary, write_checkpoint, write_tokenizer};
 use lambda_emulate::model::{
     Classifier, Constants, FloatMatrix, FloatModel, FloatWeights, LayerWeights, Shape, Sizes,
@@ -22,6 +23,12 @@ fn run(arguments: &[&str]) -> Output {
         .stdin(Stdio::null())
         .output()
         .expect("the program runs")
+}
+
+/// What a process that exits with `status` reports, the `lambda`
+/// command's statuses being the program's.
+fn exited(status: ExitStatus) -> Option<i32> {
+    Some(i32::from(status.code()))
 }
 
 fn text(bytes: &[u8]) -> &str {
@@ -205,12 +212,12 @@ fn a_llama2c_model_generates_from_its_prompt_and_encodes_lines() {
     let (checkpoint, tokenizer) = (path(&checkpoint), path(&tokenizer));
     let generated =
         run(&["llama2c", "generate", checkpoint, tokenizer, "--prompt", "ab", "--steps", "4"]);
-    assert_eq!(generated.status.code(), Some(0), "{}", text(&generated.stderr));
+    assert_eq!(generated.status.code(), exited(Success), "{}", text(&generated.stderr));
     assert!(text(&generated.stdout).starts_with("ab"), "{}", text(&generated.stdout));
     let lines = directory.join("lines.txt");
     std::fs::write(&lines, "ab\nba\n").expect("the lines are written");
     let encoded = run(&["llama2c", "encode", tokenizer, "265", path(&lines)]);
-    assert_eq!(encoded.status.code(), Some(0), "{}", text(&encoded.stderr));
+    assert_eq!(encoded.status.code(), exited(Success), "{}", text(&encoded.stderr));
     assert_eq!(text(&encoded.stdout), "1 264\n1 259 261 260\n");
 }
 
@@ -219,28 +226,28 @@ fn a_llama_from_its_directory_encodes_and_generates() {
     let directory = scratch("llama");
     llama(&directory);
     let encoded = run(&["llama", "encode", path(&directory), "ab"]);
-    assert_eq!(encoded.status.code(), Some(0), "{}", text(&encoded.stderr));
+    assert_eq!(encoded.status.code(), exited(Success), "{}", text(&encoded.stderr));
     assert_eq!(text(&encoded.stdout), "99 100\n");
     let generated =
         run(&["llama", "generate", path(&directory), "--ids", "99,100", "--tokens", "2"]);
-    assert_eq!(generated.status.code(), Some(0), "{}", text(&generated.stderr));
+    assert_eq!(generated.status.code(), exited(Success), "{}", text(&generated.stderr));
     let prose = directory.join("prose.tsv");
     std::fs::write(&prose, "licences\tnowhere\t0\t99 100 99 101\n").expect("the prose is written");
     let options = ["--prose", path(&prose), "--configurations", "wide,w8a8", "--threads", "2"];
     let widths = run(&[&["llama", "widths", path(&directory)], &options[..]].concat());
-    assert_eq!(widths.status.code(), Some(0), "{}", text(&widths.stderr));
+    assert_eq!(widths.status.code(), exited(Success), "{}", text(&widths.stderr));
     let table = text(&widths.stdout);
     assert!(table.contains("| wide |") && table.contains("| w8a8 |"), "{table}");
     let ledger = directory.join("ledger.tsv");
     let options = ["--ids", "99,100", "--generate", "1", "--ledger", path(&ledger)];
     let token = run(&[&["llama", "token", path(&directory)], &options[..]].concat());
-    assert_eq!(token.status.code(), Some(0), "{}", text(&token.stderr));
+    assert_eq!(token.status.code(), exited(Success), "{}", text(&token.stderr));
     assert!(text(&token.stdout).contains("journal: "), "{}", text(&token.stdout));
     assert!(ledger.exists());
     let options =
         ["--prose", path(&prose), "--lengths", "1,3", "--capture", "4", "--parallel", "2"];
     let forms = run(&[&["llama", "forms", path(&directory)], &options[..]].concat());
-    assert_eq!(forms.status.code(), Some(0), "{}", text(&forms.stderr));
+    assert_eq!(forms.status.code(), exited(Success), "{}", text(&forms.stderr));
     assert!(text(&forms.stdout).contains("products in the form"), "{}", text(&forms.stdout));
 }
 
@@ -253,14 +260,14 @@ fn continuations_are_written_greedily_and_from_seeds() {
     let arguments = [path(&checkpoint), path(&tokenizer), path(&prompts)];
     let options = ["--greedy", "--seeds", "1-2", "--tokens", "3", "--window", "8,2"];
     let written = run(&[&["llama2c", "continuations"], &arguments[..], &options[..]].concat());
-    assert_eq!(written.status.code(), Some(0), "{}", text(&written.stderr));
+    assert_eq!(written.status.code(), exited(Success), "{}", text(&written.stderr));
 }
 
 #[test]
 fn a_missing_file_exits_with_the_status_of_a_file() {
     let directory = scratch("missing");
     let inspected = run(&["bitnet", "inspect", path(&directory)]);
-    assert_eq!(inspected.status.code(), Some(4));
+    assert_eq!(inspected.status.code(), exited(InputOutput));
     assert!(text(&inspected.stderr).contains("config.json"), "{}", text(&inspected.stderr));
 }
 
@@ -270,13 +277,13 @@ fn a_malformed_file_is_refused_and_a_malformed_flag_is_a_usage_error() {
     let (_, tokenizer) = llama2c(&directory);
     let tokenizer = path(&tokenizer);
     let refused = run(&["llama2c", "generate", tokenizer, tokenizer]);
-    assert_eq!(refused.status.code(), Some(1));
+    assert_eq!(refused.status.code(), exited(Refused));
     assert!(text(&refused.stderr).contains("tokenizer.bin"), "{}", text(&refused.stderr));
     let usage = run(&["llama2c", "generate", tokenizer, tokenizer, "--steps", "many"]);
-    assert_eq!(usage.status.code(), Some(2));
+    assert_eq!(usage.status.code(), exited(Usage));
     assert!(text(&usage.stderr).contains("--steps"), "{}", text(&usage.stderr));
     let unknown = run(&["llama2c", "generate", tokenizer, tokenizer, "--step", "4"]);
-    assert_eq!(unknown.status.code(), Some(2));
+    assert_eq!(unknown.status.code(), exited(Usage));
 }
 
 #[test]
@@ -301,13 +308,13 @@ fn a_staged_option_the_run_would_ignore_is_a_usage_error() {
     ];
     for options in refused {
         let ran = run(&[&staged[..], options].concat());
-        assert_eq!(ran.status.code(), Some(2), "{options:?}: {}", text(&ran.stderr));
+        assert_eq!(ran.status.code(), exited(Usage), "{options:?}: {}", text(&ran.stderr));
     }
     // What the interleaved display does take reaches the files, and finds
     // none.
     let shown = ["--window", "8,4", "--show", "8x2", "--show-cycles", "1", "--journal", "touched"];
     let ran = run(&[&staged[..], &shown].concat());
-    assert_eq!(ran.status.code(), Some(4), "{}", text(&ran.stderr));
+    assert_eq!(ran.status.code(), exited(InputOutput), "{}", text(&ran.stderr));
 }
 
 #[test]
@@ -317,7 +324,7 @@ fn a_llama2c_model_runs_staged_in_either_pass_and_its_journal_checks() {
     let model = [path(&checkpoint), path(&tokenizer)];
     let staged = |options: &[&str]| {
         let ran = run(&[&["llama2c", "staged"], &model[..], &["--prompt", "ab"], options].concat());
-        assert_eq!(ran.status.code(), Some(0), "{options:?}: {}", text(&ran.stderr));
+        assert_eq!(ran.status.code(), exited(Success), "{options:?}: {}", text(&ran.stderr));
         text(&ran.stdout).to_owned()
     };
     let float = staged(&["--tokens", "2", "--pass", "float", "--journal", "check"]);
@@ -345,13 +352,13 @@ fn two_files_of_logits_are_compared_and_a_malformed_one_refused() {
         let file = directory.join(name);
         let options = ["--prompt", prompt, "--steps", "4", "--logits", path(&file)];
         let ran = run(&[&["llama2c", "generate"], &model[..], &options].concat());
-        assert_eq!(ran.status.code(), Some(0), "{}", text(&ran.stderr));
+        assert_eq!(ran.status.code(), exited(Success), "{}", text(&ran.stderr));
         file
     };
     let (first, again, other) =
         (logits("a.lgts", "ab"), logits("b.lgts", "ab"), logits("c.lgts", "ba"));
     let same = run(&["llama2c", "compare", path(&first), path(&again)]);
-    assert_eq!(same.status.code(), Some(0), "{}", text(&same.stderr));
+    assert_eq!(same.status.code(), exited(Success), "{}", text(&same.stderr));
     assert!(text(&same.stdout).contains("fed tokens identical: true"), "{}", text(&same.stdout));
     let differ = run(&["llama2c", "compare", path(&first), path(&other)]);
     assert!(
@@ -360,7 +367,7 @@ fn two_files_of_logits_are_compared_and_a_malformed_one_refused() {
         text(&differ.stdout)
     );
     let malformed = run(&["llama2c", "compare", path(&first), model[1]]);
-    assert_eq!(malformed.status.code(), Some(1), "{}", text(&malformed.stderr));
+    assert_eq!(malformed.status.code(), exited(Refused), "{}", text(&malformed.stderr));
 }
 
 #[test]
@@ -368,9 +375,9 @@ fn a_bitnet_window_option_the_shown_run_would_ignore_is_a_usage_error() {
     let window = ["bitnet", "window", "nowhere", "--prompt", "a"];
     for options in [&["--show", "8x2", "--check"][..], &["--show", "8x2", "--list", "list.txt"]] {
         let ran = run(&[&window[..], options].concat());
-        assert_eq!(ran.status.code(), Some(2), "{options:?}: {}", text(&ran.stderr));
+        assert_eq!(ran.status.code(), exited(Usage), "{options:?}: {}", text(&ran.stderr));
     }
     let unprompted = run(&["bitnet", "window", "nowhere", "--ids", "1", "--show", "8x2"]);
-    assert_eq!(unprompted.status.code(), Some(2), "{}", text(&unprompted.stderr));
-    assert_eq!(run(&[&window[..], &["--show", "8x2"]].concat()).status.code(), Some(4));
+    assert_eq!(unprompted.status.code(), exited(Usage), "{}", text(&unprompted.stderr));
+    assert_eq!(run(&[&window[..], &["--show", "8x2"]].concat()).status.code(), exited(InputOutput));
 }

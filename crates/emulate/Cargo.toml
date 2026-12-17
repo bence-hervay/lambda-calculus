@@ -29,5 +29,9 @@ lambda-reduce.workspace = true
 lambda-syntax.workspace = true
 lambda-term.workspace = true
 
+[dev-dependencies]
+# The statuses the program exits with are the lambda command's.
+lambda-cli.workspace = true
+
 [lints]
 workspace = true

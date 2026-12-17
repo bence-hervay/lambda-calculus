@@ -96,3 +96,17 @@ macro_rules! check_failed {
 }
 
 pub(crate) use {check_failed, file_failed, refused};
+
+#[cfg(test)]
+mod tests {
+    use lambda_cli::ExitStatus;
+
+    use super::Status;
+
+    #[test]
+    fn the_statuses_are_the_lambda_command_s() {
+        assert_eq!(Status::Refused.code(), ExitStatus::Refused.code());
+        assert_eq!(Status::File.code(), ExitStatus::InputOutput.code());
+        assert_eq!(Status::CheckFailed.code(), ExitStatus::CheckFailed.code());
+    }
+}
