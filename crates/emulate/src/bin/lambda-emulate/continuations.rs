@@ -2,34 +2,14 @@
 //! its plain pass alone, rolled and drawn as the runs that show their text
 //! roll and draw, so that each text is the one the lambda-calculus run of
 //! the same prompt writes. No term is made.
-//!
-//! ```sh
-//! cargo run --release -p lambda-emulate --example continuations -- \
-//!     llama2c stories260K.bin tok512.bin prompts.txt --greedy --seeds 1-6
-//! cargo run --release -p lambda-emulate --example continuations -- \
-//!     llama SmolLM2-135M prompts.txt --greedy --seeds 1-6 --threads 8
-//! cargo run --release -p lambda-emulate --example continuations -- \
-//!     bitnet bitnet-b1.58-2B-4T prompts.txt --greedy --seeds 1-6 --threads 8
-//! ```
-//!
-//! Each kind runs the pass its term runs run: `llama2c` the integer pass
-//! at stories260K's widths, as `staged` does, its prompt framed as
-//! llama2.c frames it; `llama` the integer pass at SmolLM2-135M's widths,
-//! as `llama token` does; `bitnet` the binary64 pass of `bitnet window`.
-//! The prompts are the parts of the file between lines that are only
-//! `---`. Each is continued greedily with `--greedy`, and drawn from every
-//! seed of `--seeds A-B` by the library's sampler at `--temperature T`
-//! (0.8) with weights of `--power P` bits (15), for `--tokens N` tokens
-//! (40) in a window of `--window W,K` positions (64,8). `--threads N` (1)
-//! runs that many continuations at once. It prints every prompt with the
-//! count of its tokens and every continuation's text, a line each, its
-//! line ends written `\n`; then the seconds the passes took.
 
 use std::fmt;
+use std::path::Path;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
+use clap::{Args, Subcommand};
 use lambda_emulate::bitnet::BitNetModel;
 use lambda_emulate::huggingface::bitnet::{self, BitNetTensors};
 use lambda_emulate::huggingface::tokenizer::read_tokenizer_file;
@@ -44,6 +24,121 @@ use lambda_library::components::control::sample::{LengthLimit, SamplingTable, Ta
 use lambda_library::components::text::pipeline::Pipeline;
 use lambda_library::components::text::token::{Vocabulary, specification};
 
+use crate::failure::{Failure, refused};
+use crate::files;
+use crate::values;
+
+/// What a model writes after each prompt of a file, from its plain pass
+/// alone
+///
+/// Each kind runs the pass its term runs run, rolled and drawn as the runs
+/// that show their text roll and draw, so that each text is the one the
+/// lambda-calculus run of the same prompt writes; no term is made. The
+/// prompts are the parts of the file between lines that are only `---`.
+/// Prints every prompt with the count of its tokens and every
+/// continuation's text, a line each, its line ends written `\n`; then the
+/// seconds the passes took.
+#[derive(Subcommand, Debug)]
+pub enum Command {
+    /// The integer pass of a llama2.c model at stories260K's widths, as
+    /// `llama2c staged` runs it, its prompt framed as llama2.c frames it
+    #[command(
+        after_help = "Needs: stories260K/stories260K.bin and stories260K/tok512.bin (docs/models.md), and a file of prompts.\n\
+                            Example: lambda-emulate continuations llama2c stories260K/stories260K.bin \
+                            stories260K/tok512.bin prompts.txt --greedy --seeds 1-6"
+    )]
+    Llama2c {
+        /// The model's checkpoint, llama2.c's legacy `f32` format
+        checkpoint: String,
+        /// The model's tokenizer, llama2.c's format
+        tokenizer: String,
+        /// The file of prompts
+        prompts: String,
+        #[command(flatten)]
+        settings: Settings,
+    },
+    /// The integer pass of `SmolLM2`-135M at its widths, as `llama token`
+    /// runs it
+    #[command(
+        after_help = "Needs: a Llama's directory with one model.safetensors (docs/models.md), and a file of prompts.\n\
+                            Example: lambda-emulate continuations llama SmolLM2-135M prompts.txt \
+                            --greedy --seeds 1-6 --threads 8"
+    )]
+    Llama {
+        /// The model's directory
+        directory: String,
+        /// The file of prompts
+        prompts: String,
+        #[command(flatten)]
+        settings: Settings,
+    },
+    /// The binary64 pass of a `BitNet`, as `bitnet window` runs it
+    #[command(
+        after_help = "Needs: a BitNet's directory with one model.safetensors (docs/models.md), and a file of prompts.\n\
+                            Example: lambda-emulate continuations bitnet bitnet-b1.58-2B-4T prompts.txt \
+                            --greedy --seeds 1-6 --threads 8"
+    )]
+    Bitnet {
+        /// The model's directory
+        directory: String,
+        /// The file of prompts
+        prompts: String,
+        #[command(flatten)]
+        settings: Settings,
+    },
+}
+
+/// How every prompt is continued.
+#[derive(Args, Debug)]
+pub struct Settings {
+    /// Continue every prompt greedily
+    #[arg(long, required_unless_present = "seeds")]
+    greedy: bool,
+    /// Draw a continuation of every prompt from each seed of `A-B`, or of
+    /// `A` alone
+    #[arg(long, value_parser = seeds)]
+    seeds: Option<(u64, u64)>,
+    /// How many tokens a continuation has
+    #[arg(long, default_value_t = 40)]
+    tokens: u64,
+    /// A window of `W` positions that keeps `K` tokens when it rolls, `W,K`
+    #[arg(long, value_parser = values::window, default_value = "64,8")]
+    window: (u64, u64),
+    /// The temperature of the library's sampler
+    #[arg(long, default_value_t = 0.8)]
+    temperature: f64,
+    /// The bits of the sampler's table of weights
+    #[arg(long, default_value_t = 15)]
+    power: u32,
+    /// How many continuations are written at once
+    #[arg(long, default_value_t = 1)]
+    threads: u64,
+}
+
+/// The seeds `A-B`, or `A` alone.
+fn seeds(text: &str) -> Result<(u64, u64), String> {
+    let (first, last) = text.split_once('-').unwrap_or((text, text));
+    let count = |value: &str| value.parse().map_err(|_| format!("`{value}` is no seed"));
+    Ok((count(first)?, count(last)?))
+}
+
+impl Command {
+    /// Writes every continuation.
+    pub fn run(&self) -> Result<(), Failure> {
+        match self {
+            Self::Llama2c { checkpoint, tokenizer, prompts, settings } => {
+                stories(checkpoint, tokenizer, &request(prompts, settings)?)
+            }
+            Self::Llama { directory, prompts, settings } => {
+                smollm2(directory, &request(prompts, settings)?)
+            }
+            Self::Bitnet { directory, prompts, settings } => {
+                bitnet(directory, &request(prompts, settings)?)
+            }
+        }
+    }
+}
+
 /// What the command line asks for besides the model.
 struct Request {
     prompts: String,
@@ -54,89 +149,37 @@ struct Request {
     threads: usize,
 }
 
-fn main() {
-    let arguments: Vec<String> = std::env::args().skip(1).collect();
-    if let Err(error) = run(&arguments) {
-        eprintln!("continuations: {error}");
-        std::process::exit(1);
-    }
+fn read(path: &str) -> Result<Vec<u8>, Failure> {
+    files::read(Path::new(path))
 }
 
-fn read(path: &str) -> Result<Vec<u8>, String> {
-    std::fs::read(path).map_err(|error| format!("{path}: {error}"))
-}
-
-fn run(arguments: &[String]) -> Result<(), String> {
-    let usage = "llama2c CHECKPOINT TOKENIZER PROMPTS | llama DIRECTORY PROMPTS | bitnet \
-                 DIRECTORY PROMPTS, then [--greedy] [--seeds A-B] [--tokens N] [--window W,K] \
-                 [--temperature T] [--power P] [--threads N]";
-    let (kind, rest) = arguments.split_first().ok_or(usage)?;
-    let files = if kind == "llama2c" { 3 } else { 2 };
-    if rest.len() < files {
-        return Err(usage.to_owned());
+fn request(prompts: &str, settings: &Settings) -> Result<Request, Failure> {
+    let (width, keep) = settings.window;
+    if keep == 0 || keep >= width {
+        return Err(Failure::from("a window keeps fewer tokens than it has positions"));
     }
-    let (files, options) = rest.split_at(files);
-    let request = request(files[files.len() - 1].as_str(), options)?;
-    match kind.as_str() {
-        "llama2c" => stories(&files[0], &files[1], &request),
-        "llama" => smollm2(&files[0], &request),
-        "bitnet" => bitnet(&files[0], &request),
-        _ => Err(usage.to_owned()),
+    let mut choices = Vec::new();
+    if settings.greedy {
+        choices.push(None);
     }
-}
-
-fn request(prompts: &str, options: &[String]) -> Result<Request, String> {
-    let mut request = Request {
-        prompts: String::from_utf8(read(prompts)?).map_err(|_| format!("{prompts}: not UTF-8"))?,
-        choices: Vec::new(),
-        options: WindowOptions { count: 40, end: None, width: 64, keep: 8 },
-        temperature: 0.8,
-        power: 15,
-        threads: 1,
-    };
-    let count = |value: &str| value.parse::<u64>().map_err(|_| format!("`{value}` is no count"));
-    let mut options = options.iter();
-    while let Some(option) = options.next() {
-        if option == "--greedy" {
-            request.choices.insert(0, None);
-            continue;
-        }
-        let value = options.next().ok_or_else(|| format!("`{option}` needs a value"))?;
-        match option.as_str() {
-            "--seeds" => {
-                let (first, last) = value.split_once('-').unwrap_or((value, value));
-                request.choices.extend((count(first)?..=count(last)?).map(Some));
-            }
-            "--tokens" => request.options.count = count(value)?,
-            "--window" => {
-                let (width, keep) =
-                    value.split_once(',').ok_or_else(|| format!("`{value}` is not W,K"))?;
-                (request.options.width, request.options.keep) = (count(width)?, count(keep)?);
-                if request.options.keep == 0 || request.options.keep >= request.options.width {
-                    return Err("a window keeps fewer tokens than it has positions".to_owned());
-                }
-            }
-            "--temperature" => {
-                request.temperature =
-                    value.parse().map_err(|_| format!("`{value}` is no temperature"))?;
-            }
-            "--power" => {
-                request.power = value.parse().map_err(|_| format!("`{value}` is no power"))?;
-            }
-            "--threads" => {
-                request.threads = usize::try_from(count(value)?.max(1)).unwrap_or(1);
-            }
-            _ => return Err(format!("`{option}` is not an option")),
-        }
+    if let Some((first, last)) = settings.seeds {
+        choices.extend((first..=last).map(Some));
     }
-    if request.choices.is_empty() {
-        return Err("nothing to write: --greedy or --seeds".to_owned());
+    if choices.is_empty() {
+        return Err(Failure::from("nothing to write: --greedy or --seeds"));
     }
-    Ok(request)
+    Ok(Request {
+        prompts: String::from_utf8(read(prompts)?).map_err(|_| refused!("{prompts}: not UTF-8"))?,
+        choices,
+        options: WindowOptions { count: settings.tokens, end: None, width, keep },
+        temperature: settings.temperature,
+        power: settings.power,
+        threads: usize::try_from(settings.threads.max(1)).unwrap_or(1),
+    })
 }
 
 /// stories260K's integer pass, its prompts framed as llama2.c frames them.
-fn stories(checkpoint: &str, tokenizer: &str, request: &Request) -> Result<(), String> {
+fn stories(checkpoint: &str, tokenizer: &str, request: &Request) -> Result<(), Failure> {
     let model = read_checkpoint(&read(checkpoint)?).map_err(|error| error.to_string())?.model;
     let pieces = read_tokenizer(&read(tokenizer)?, model.shape().vocabulary())
         .map_err(|error| error.to_string())?;
@@ -151,18 +194,18 @@ fn stories(checkpoint: &str, tokenizer: &str, request: &Request) -> Result<(), S
     let decode = |prompt: &[TokenId], tokens: &[TokenId]| {
         decode_all(&vocabulary, prompt.last().copied(), tokens).map_err(|error| error.to_string())
     };
-    write_all(
+    Ok(write_all(
         "the integer pass at stories260K's widths",
         &prompts,
         request,
         logits,
         &|| IntegerPass::new(&integer),
         &decode,
-    )
+    )?)
 }
 
 /// `SmolLM2`'s integer pass at the widths `llama token` quantises it with.
-fn smollm2(directory: &str, request: &Request) -> Result<(), String> {
+fn smollm2(directory: &str, request: &Request) -> Result<(), Failure> {
     let config = read_config(&read(&format!("{directory}/config.json"))?)
         .map_err(|error| error.to_string())?;
     let bytes = read(&format!("{directory}/model.safetensors"))?;
@@ -177,18 +220,18 @@ fn smollm2(directory: &str, request: &Request) -> Result<(), String> {
     let logits = integer.options().logits.0;
     let prompts = pipeline_prompts(&pipeline, request)?;
     let decode = decoder(&pipeline);
-    write_all(
+    Ok(write_all(
         "the integer pass at SmolLM2-135M's widths",
         &prompts,
         request,
         logits,
         &|| IntegerPass::new(&integer),
         &decode,
-    )
+    )?)
 }
 
 /// `BitNet`'s pass in binary64.
-fn bitnet(directory: &str, request: &Request) -> Result<(), String> {
+fn bitnet(directory: &str, request: &Request) -> Result<(), Failure> {
     let config = bitnet::read_config(&read(&format!("{directory}/config.json"))?)
         .map_err(|error| error.to_string())?;
     let bytes = read(&format!("{directory}/model.safetensors"))?;
@@ -200,20 +243,20 @@ fn bitnet(directory: &str, request: &Request) -> Result<(), String> {
     let logits = TableOptions::DEFAULT.logits;
     let prompts = pipeline_prompts(&pipeline, request)?;
     let decode = decoder(&pipeline);
-    write_all(
+    Ok(write_all(
         "the binary64 pass",
         &prompts,
         request,
         logits,
         &|| BitNetPass::<f64>::new(&model, logits),
         &decode,
-    )
+    )?)
 }
 
-fn read_pipeline(directory: &str) -> Result<Pipeline, String> {
+fn read_pipeline(directory: &str) -> Result<Pipeline, Failure> {
     let file = read_tokenizer_file(&read(&format!("{directory}/tokenizer.json"))?)
         .map_err(|error| format!("{directory}/tokenizer.json: {error}"))?;
-    pipeline(&file).map_err(|error| format!("{directory}/tokenizer.json: {error}"))
+    Ok(pipeline(&file).map_err(|error| format!("{directory}/tokenizer.json: {error}"))?)
 }
 
 /// The decoding of `pipeline`, as `Pipeline::decode` decodes, over its

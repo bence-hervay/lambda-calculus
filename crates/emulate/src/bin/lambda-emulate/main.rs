@@ -4,6 +4,7 @@
 //! has its commands; `docs/models.md` says where the files come from.
 
 mod bitnet;
+mod continuations;
 mod failure;
 mod files;
 mod huggingface;
@@ -39,6 +40,10 @@ enum Command {
     /// configuration, checkpoint and tokenizer
     #[command(subcommand)]
     Bitnet(bitnet::Command),
+    /// What a model writes after each prompt of a file, from its plain pass
+    /// alone, as its run as terms writes it
+    #[command(subcommand)]
+    Continuations(continuations::Command),
 }
 
 fn main() -> ExitCode {
@@ -47,6 +52,7 @@ fn main() -> ExitCode {
         Command::Llama2c(command) => command.run(),
         Command::Llama(command) => command.run(),
         Command::Bitnet(command) => command.run(),
+        Command::Continuations(command) => command.run(),
     };
     match outcome {
         Ok(()) => ExitCode::SUCCESS,
