@@ -292,3 +292,151 @@ fn parts_the_library_refuses_are_refused_with_its_error() {
     );
     assert!(error.to_string().starts_with("the library's tokenizer refuses it: "), "{error}");
 }
+
+/// `text` with the first `from` written `to`, which it must hold.
+fn edited(text: &str, from: &str, to: &str) -> String {
+    assert!(text.contains(from), "{from:?} in the text");
+    text.replacen(from, to, 1)
+}
+
+#[test]
+fn every_refusal_of_the_conversion_comes_from_a_file_the_reader_takes_and_names_its_place() {
+    use super::tokenizer::{Normalizer, PostProcessor, PreTokenizer};
+    use super::{AddedTokenSetting, ModelSetting};
+    use TokenizerConversionError as Refused;
+
+    let base = small_tokenizer(MergeForm::Spaced);
+    let added = |id: u32, content: &str| {
+        format!(
+            r#"{{"id": {id}, "content": "{content}", "single_word": false, "lstrip": false, "rstrip": false, "normalized": false, "special": true}}"#
+        )
+    };
+    let first = added(0, "<|end|>");
+    let with_added = |extra: &str| {
+        let list = format!("{first}, {}", added(1, "<|start|>"));
+        edited(&base, &list, &format!("{list}, {extra}"))
+    };
+    // The first added token with `from`, one of its settings, written `to`.
+    let first_set = |from: &str, to: &str| edited(&base, &first, &edited(&first, from, to));
+    let template = r#"{"type": "TemplateProcessing",
+     "single": [{"SpecialToken": {"id": "<|start|>", "type_id": 0}}, {"Sequence": {"id": "A", "type_id": 0}}],
+     "pair": [{"SpecialToken": {"id": "<|start|>", "type_id": 0}}, {"Sequence": {"id": "A", "type_id": 0}}, {"SpecialToken": {"id": "<|start|>", "type_id": 1}}, {"Sequence": {"id": "B", "type_id": 1}}],
+     "special_tokens": {"<|start|>": {"id": "<|start|>", "ids": [1], "tokens": ["<|start|>"]}}}"#;
+    let steps = r#"{"type": "Digits", "individual_digits": true},
+    {"type": "ByteLevel", "add_prefix_space": false, "trim_offsets": true, "use_regex": true}"#;
+    let token = TokenId::new;
+    // Each file, what the conversion must say of it, and the words that
+    // name where in the file the refusal stands.
+    let cases: Vec<(String, Refused, &str)> = vec![
+        (
+            edited(&base, r#""normalizer": null"#, r#""normalizer": {"type": "NFC"}"#),
+            Refused::Normalizer(Normalizer::Nfc),
+            "normalizes the text (Nfc)",
+        ),
+        (
+            edited(
+                &base,
+                r#""post_processor": null"#,
+                &format!(
+                    r#""post_processor": {{"type": "Sequence", "processors": [{template}, {template}]}}"#
+                ),
+            ),
+            Refused::PostProcessor(PostProcessor::Template {
+                name: "<|start|>".into(),
+                id: token(1),
+            }),
+            "post-processes its tokens (Template",
+        ),
+        (
+            edited(
+                &base,
+                r#""decoder": {"type": "ByteLevel", "add_prefix_space": true, "trim_offsets": true, "use_regex": true}"#,
+                r#""decoder": null"#,
+            ),
+            Refused::Decoders(Vec::new()),
+            "the decoders are []",
+        ),
+        (
+            edited(&base, r#""individual_digits": true"#, r#""individual_digits": false"#),
+            Refused::PreTokenizer {
+                index: 0,
+                step: PreTokenizer::Digits { individual_digits: false },
+            },
+            "pre-tokenizer 0 is Digits",
+        ),
+        (edited(&base, steps, ""), Refused::NoByteLevel, "the pre-tokenizers do not end"),
+        (
+            edited(&base, r#""unk_token": null"#, r#""unk_token": "ab""#),
+            Refused::Model(ModelSetting::UnknownToken),
+            "the model sets unk_token",
+        ),
+        (
+            edited(&base, r#""fuse_unk": false"#, r#""fuse_unk": true"#),
+            Refused::Model(ModelSetting::FuseUnknown),
+            "the model sets fuse_unk",
+        ),
+        (
+            edited(&base, r#""byte_fallback": false"#, r#""byte_fallback": true"#),
+            Refused::Model(ModelSetting::ByteFallback),
+            "the model sets byte_fallback",
+        ),
+        (
+            first_set(r#""special": true"#, r#""special": false"#),
+            Refused::AddedToken { id: token(0), setting: AddedTokenSetting::NotSpecial },
+            "the added token 0 is not special",
+        ),
+        (
+            first_set(r#""single_word": false"#, r#""single_word": true"#),
+            Refused::AddedToken { id: token(0), setting: AddedTokenSetting::SingleWord },
+            "the added token 0 is single_word",
+        ),
+        (
+            first_set(r#""lstrip": false"#, r#""lstrip": true"#),
+            Refused::AddedToken { id: token(0), setting: AddedTokenSetting::StripLeft },
+            "the added token 0 is lstrip",
+        ),
+        (
+            first_set(r#""rstrip": false"#, r#""rstrip": true"#),
+            Refused::AddedToken { id: token(0), setting: AddedTokenSetting::StripRight },
+            "the added token 0 is rstrip",
+        ),
+        (
+            first_set(r#""normalized": false"#, r#""normalized": true"#),
+            Refused::AddedToken { id: token(0), setting: AddedTokenSetting::Normalized },
+            "the added token 0 is normalized",
+        ),
+        (
+            with_added(&first),
+            Refused::AddedTokenTwice { id: token(0), content: "<|end|>".into() },
+            r#"the added token 0 ("<|end|>") repeats"#,
+        ),
+        (
+            base.replace("<|start|>", "Ġstart"),
+            Refused::AddedTokenDecodedOtherwise { id: token(1), content: "Ġstart".into() },
+            r#"the added token 1 ("Ġstart")"#,
+        ),
+        (
+            with_added(&added(269, "<|gap|>")),
+            Refused::AddedTokenGap { id: token(269), expected: token(268) },
+            "the added token 269 leaves number 268",
+        ),
+        (
+            edited(&base, r#""ab": 266"#, r#""a€": 266"#),
+            Refused::OutsideAlphabet { id: token(266), token: "a€".into(), character: '€' },
+            r#"the token 266 ("a€") has '€'"#,
+        ),
+        (
+            with_added(&added(258, "he")),
+            Refused::MergeOfAddedToken { index: 1, id: token(258) },
+            "merge 1 has the added token 258",
+        ),
+    ];
+    for (text, refusal, place) in cases {
+        let file = read_tokenizer_file(text.as_bytes()).unwrap_or_else(|error| {
+            panic!("the reader takes the file refused by {refusal}: {error}")
+        });
+        let error = pipeline(&file).expect_err(place);
+        assert_eq!(error, refusal);
+        assert!(error.to_string().contains(place), "{error} names {place:?}");
+    }
+}

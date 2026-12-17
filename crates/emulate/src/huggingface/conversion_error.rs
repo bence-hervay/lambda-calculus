@@ -57,8 +57,8 @@ lambda_term::option::named_option! {
 pub enum TokenizerConversionError {
     /// The tokenizer normalizes the text, which the library does not.
     Normalizer(Normalizer),
-    /// The tokenizer post-processes its tokens, which the library does not
-    /// yet.
+    /// The tokenizer post-processes its tokens in a way the library does
+    /// not.
     PostProcessor(PostProcessor),
     /// The decoders are not byte-level decoding alone.
     Decoders(Vec<Decoder>),

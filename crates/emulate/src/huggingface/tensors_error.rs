@@ -3,7 +3,6 @@
 
 use std::fmt;
 
-use crate::model::WeightsDoNotFit;
 use crate::safetensors::Dtype;
 
 /// The tensors of a file that do not make the model its configuration
@@ -50,8 +49,6 @@ pub enum TensorsError {
         /// Where its bytes begin in that file.
         offset: u64,
     },
-    /// The weights do not fit the shape: a contract of the reader broken.
-    Weights(WeightsDoNotFit),
 }
 
 impl fmt::Display for TensorsError {
@@ -78,15 +75,8 @@ impl fmt::Display for TensorsError {
                 "at byte {offset} of {file}, the element of row {row} and column {column} of the \
                  tensor {name:?} is not finite"
             ),
-            Self::Weights(error) => error.fmt(formatter),
         }
     }
 }
 
 impl std::error::Error for TensorsError {}
-
-impl From<WeightsDoNotFit> for TensorsError {
-    fn from(error: WeightsDoNotFit) -> Self {
-        Self::Weights(error)
-    }
-}

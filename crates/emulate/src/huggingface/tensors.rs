@@ -299,7 +299,10 @@ impl<'a> LlamaTensors<'a> {
                 Classifier::Separate(self.matrix(Tensor::Classifier, None)?)
             },
         };
-        Ok(FloatModel::new(self.shape, config.constants, weights)?)
+        // Every tensor was held to the shape when the checkpoint was
+        // indexed, so the weights fit it.
+        Ok(FloatModel::new(self.shape, config.constants, weights)
+            .expect("weights of the shapes the index checked"))
     }
 }
 
