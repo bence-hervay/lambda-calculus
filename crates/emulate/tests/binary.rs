@@ -351,3 +351,15 @@ fn two_files_of_logits_are_compared_and_a_malformed_one_refused() {
     let malformed = run(&["llama2c", "compare", path(&first), model[1]]);
     assert_eq!(malformed.status.code(), Some(1), "{}", text(&malformed.stderr));
 }
+
+#[test]
+fn a_bitnet_window_option_the_shown_run_would_ignore_is_a_usage_error() {
+    let window = ["bitnet", "window", "nowhere", "--prompt", "a"];
+    for options in [&["--show", "8x2", "--check"][..], &["--show", "8x2", "--list", "list.txt"]] {
+        let ran = run(&[&window[..], options].concat());
+        assert_eq!(ran.status.code(), Some(2), "{options:?}: {}", text(&ran.stderr));
+    }
+    let unprompted = run(&["bitnet", "window", "nowhere", "--ids", "1", "--show", "8x2"]);
+    assert_eq!(unprompted.status.code(), Some(2), "{}", text(&unprompted.stderr));
+    assert_eq!(run(&[&window[..], &["--show", "8x2"]].concat()).status.code(), Some(4));
+}

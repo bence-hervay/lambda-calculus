@@ -44,8 +44,11 @@ use lambda_emulate::evidence::{EvidencePolicy, Ledger, Requirement};
 use lambda_emulate::memory::Resident;
 use lambda_emulate::model::TokenId;
 use lambda_emulate::run::ComponentPolicy;
+use lambda_emulate::run::journal::HeldTable;
 use lambda_emulate::run::journal::{EntryIndex, Journal};
-use lambda_emulate::run::window::{self, BitNetPass, Drawing, Progress, WindowOptions};
+use lambda_emulate::run::window::{
+    self, BitNetPass, Drawing, Generated, Progress, WindowOptions, WindowRun,
+};
 use lambda_library::components::control::sample::{LengthLimit, SamplingTable, TableOptions};
 use lambda_library::components::display::grid::Shape;
 use lambda_library::components::model::bitnet::BitNetGeneration;
@@ -55,7 +58,7 @@ use lambda_library::components::text::pipeline::Pipeline;
 use lambda_library::cost::DEFAULT_NODE_LIMIT;
 use lambda_library::evaluation::{ComponentIdentity, Held, HeldName, Policy, Stage};
 use lambda_library::number::FixedExponential;
-use lambda_library::{Floating, StandardLibrary};
+use lambda_library::{Floating, Library, StandardLibrary};
 use lambda_reduce::Fuel;
 
 use super::format::Format;
@@ -177,11 +180,12 @@ pub struct Window {
     #[arg(long)]
     ledger: Option<String>,
     /// Rebuild every application the run reduced from the journal and
-    /// reduce it alone
-    #[arg(long)]
+    /// reduce it alone; not for a shown run
+    #[arg(long, conflicts_with = "show")]
     check: bool,
-    /// Write the journal's entries to this file, one a line
-    #[arg(long)]
+    /// Write the journal's entries to this file, one a line; not for a
+    /// shown run
+    #[arg(long, conflicts_with = "show")]
     list: Option<String>,
     /// Add what every application of the run showed to the evidence in
     /// this file, made if it does not exist, each step at a position of
@@ -189,7 +193,7 @@ pub struct Window {
     #[arg(long, conflicts_with = "show")]
     write_ledger: Option<String>,
     /// With `--prompt`, show the text on a page of `COLUMNSxROWS` cells
-    #[arg(long, value_parser = values::page)]
+    #[arg(long, value_parser = values::page, requires = "prompt", conflicts_with = "ids")]
     show: Option<Shape>,
     /// Draw the page after every token, from the journal, into this
     /// directory
@@ -268,43 +272,12 @@ where
         write_ledger,
         show,
     } = settings;
-    let decode = |tokens: &[TokenId]| {
-        pipeline.decode(tokens).map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+    let decode = |tokens: &[TokenId]| -> Result<String, Failure> {
+        let bytes = pipeline.decode(tokens).map_err(|error| error.to_string())?;
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
     };
-    println!(
-        "prompt: {} tokens {:?}, {:?}; a window of {} positions keeping {}",
-        prompt.len(),
-        prompt.iter().map(|id| id.index()).collect::<Vec<_>>(),
-        decode(&prompt).map_err(|error| error.to_string())?,
-        options.width,
-        options.keep
-    );
-    let table_options = TableOptions { temperature, ..TableOptions::DEFAULT };
-    let table = if temperature > 0.0 {
-        Some(
-            SamplingTable::exponential(table_options, LengthLimit::DEFAULT)
-                .map_err(|e| e.to_string())?,
-        )
-    } else {
-        None
-    };
-    let native_drawing = match &table {
-        Some(table) => Drawing::Drawn { table, seed },
-        None => Drawing::Greatest,
-    };
-    let started = Instant::now();
-    let pass = BitNetPass::<F>::new(model, table_options.logits);
-    let native = window::natively(pass, &prompt, options, native_drawing)
-        .map_err(|error| format!("the pass: {error}"))?;
-    println!(
-        "the pass in {}: {} tokens in {} steps and {} rolls, {:.1} s",
-        F::NAME,
-        native.tokens.len(),
-        native.steps,
-        native.rolls,
-        started.elapsed().as_secs_f64()
-    );
-    println!("{:?}", decode(&native.tokens).map_err(|error| error.to_string())?);
+    let (table, table_options, native) =
+        natively::<F>(model, &prompt, options, (temperature, seed), &decode)?;
     let started = Instant::now();
     let reach = table.as_ref().map_or(Reach::BEST, |table| Reach::of(table, table_options.logits));
     let hold = HoldOptions {
@@ -416,17 +389,78 @@ where
     if let Some(path) = &write_ledger {
         add_to_ledger(&written, path)?;
     }
-    let mut run = run.map_err(|error| error.to_string())?;
+    let run = run.map_err(|error| error.to_string())?;
     let seconds = started.elapsed().as_secs_f64();
+    let held_table = || window::bitnet_held_table(&held, drawing);
+    let journal = (list.as_deref(), check);
+    report_run(run, &native, (seconds, natives.get()), (&library, held_table), journal, &decode)
+}
+
+/// The prompt said, and the run of the pass alone, natively, said: its
+/// table of weights to draw from, if it draws, and its tokens.
+fn natively<F: Float>(
+    model: &BitNetModel<'_>,
+    prompt: &[TokenId],
+    options: WindowOptions,
+    (temperature, seed): (f64, u64),
+    decode: &impl Fn(&[TokenId]) -> Result<String, Failure>,
+) -> Result<(Option<SamplingTable>, TableOptions, Generated), Failure> {
+    println!(
+        "prompt: {} tokens {:?}, {:?}; a window of {} positions keeping {}",
+        prompt.len(),
+        prompt.iter().map(|id| id.index()).collect::<Vec<_>>(),
+        decode(prompt)?,
+        options.width,
+        options.keep
+    );
+    let table_options = TableOptions { temperature, ..TableOptions::DEFAULT };
+    let table = if temperature > 0.0 {
+        Some(
+            SamplingTable::exponential(table_options, LengthLimit::DEFAULT)
+                .map_err(|e| e.to_string())?,
+        )
+    } else {
+        None
+    };
+    let native_drawing = match &table {
+        Some(table) => Drawing::Drawn { table, seed },
+        None => Drawing::Greatest,
+    };
+    let started = Instant::now();
+    let pass = BitNetPass::<F>::new(model, table_options.logits);
+    let native = window::natively(pass, prompt, options, native_drawing)
+        .map_err(|error| format!("the pass: {error}"))?;
+    println!(
+        "the pass in {}: {} tokens in {} steps and {} rolls, {:.1} s",
+        F::NAME,
+        native.tokens.len(),
+        native.steps,
+        native.rolls,
+        started.elapsed().as_secs_f64()
+    );
+    println!("{:?}", decode(&native.tokens)?);
+    Ok((table, table_options, native))
+}
+
+/// What the run took and wrote, checked against the pass's, its journal
+/// listed into a file and checked if asked.
+fn report_run<'a>(
+    mut run: WindowRun,
+    native: &Generated,
+    (seconds, natives): (f64, u64),
+    (library, held_table): (&Library, impl Fn() -> HeldTable<'a>),
+    (list, check): (Option<&str>, bool),
+    decode: &impl Fn(&[TokenId]) -> Result<String, Failure>,
+) -> Result<(), Failure> {
     println!(
         "the run: {} tokens in {} steps, {seconds:.1} s, {:.1} s a step; {} applications native \
          on evidence",
         run.tokens.len(),
         run.steps,
         seconds / run.steps.max(1) as f64,
-        natives.get()
+        natives
     );
-    println!("{:?}", decode(&run.tokens).map_err(|error| error.to_string())?);
+    println!("{:?}", decode(&run.tokens)?);
     if (run.tokens.as_slice(), run.steps) != (native.tokens.as_slice(), native.steps) {
         return Err(check_failed!(
             "the run generated {:?} in {} steps where the pass generated {:?} in {}",
@@ -438,7 +472,7 @@ where
     }
     println!("the tokens and the steps are the pass's");
     report(&run.journal);
-    if let Some(path) = &list {
+    if let Some(path) = list {
         let failed = |error: std::io::Error| format!("{path}: {error}");
         let mut writer = std::io::BufWriter::new(std::fs::File::create(path).map_err(failed)?);
         run.journal
@@ -448,10 +482,10 @@ where
         println!("listed {} entries in {path}", run.journal.len());
     }
     if check {
-        let table = window::bitnet_held_table(&held, drawing);
+        let table = held_table();
         let started = Instant::now();
         let (reduced, beta_steps) =
-            window::check_reduced(&mut run.journal, &library, &table, Fuel::UNLIMITED)
+            window::check_reduced(&mut run.journal, library, &table, Fuel::UNLIMITED)
                 .map_err(|error| error.to_string())?;
         println!(
             "rebuilt {reduced} reduced applications from the journal and reduced each alone to its \
