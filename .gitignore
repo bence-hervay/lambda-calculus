@@ -1,4 +1,22 @@
+# Build output.
 /target
+
+# Profiles and measurements.
 *.profraw
 perf.data*
 flamegraph.svg
+/results/
+
+# What the README's commands write into the working directory.
+/frames/
+*.blc
+*.mp4
+*.lgts
+
+# Released models and their reference outputs, downloaded separately.
+/models/
+/reference/
+
+# Local settings of coding assistants.
+.claude/settings.local.json
+.claude/*.lock
