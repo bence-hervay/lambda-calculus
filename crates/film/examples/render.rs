@@ -18,10 +18,11 @@
 //! of its size, every size fixed in pixels divided by `N` exactly, and
 //! `--larger N` renders it at a multiple of its size, every such size
 //! multiplied by `N`, but not both; `--rate R` at `R` frames a second,
-//! every time kept in seconds; frames are counted at the rate drawn. `--saved-runs DIRECTORY` reads each run
-//! from its saved copy there, if the same program saved it from the same
-//! files, and saves it there once made. Options come in any order after
-//! the storyboard, and any other word is refused.
+//! every time kept in seconds; frames are counted at the rate drawn.
+//! `--saved-runs DIRECTORY` reads each run from its saved copy there, if
+//! the same program saved it from the same files, and saves it there once
+//! made. Options come in any order after the storyboard, and any other
+//! word is refused.
 //! Every run states what each frame cost; its first line is the film's
 //! frames, size and rate as drawn, and the time it took to set up.
 

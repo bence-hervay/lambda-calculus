@@ -1,18 +1,30 @@
-//! Films of reductions.
+//! Films of reductions: a storyboard in, frames out.
 //!
-//! A [storyboard] says what a film shows: shots one after
-//! another, each a few layers, each layer a term reduced as far as its
-//! schedule says at every frame, looked at by a camera, with parts of it
-//! marked in colour and captions written over it. The [`Director`] makes
-//! the frames: every picture in them is the Tromp diagram of an actual
-//! state of an actual reduction, or one state turning into the next. A
-//! step slow enough to watch is a [motion]: one morph, a literal
-//! substitution, in which every line moves from its place before the step
-//! to its place after it, straight down or across all the way, a whole
-//! copy of the argument travelling to each occurrence of its variable and
-//! landing on its line, so that its first frame is the diagram before the
-//! step and its last the diagram after.
-//! Faster steps are mixed or cut. A card introduces a component: an
+//! 1. A [storyboard] is the text a person writes: the film's size and
+//!    rate, its shots one after another, and in each a few layers, each a
+//!    term or a run of a model reduced as far as its schedule says at
+//!    every frame, looked at by a camera, marked in colour and captioned.
+//!    [`read`] checks it into a [`Storyboard`].
+//! 2. The [`Director`] goes through it frame by frame: every layer's
+//!    reduction taken as far as the frame's time, its camera moved, its
+//!    picture drawn and the overlays written.
+//! 3. Each frame comes out as sRGB bytes, which [`output`] writes into a
+//!    video through ffmpeg or into PNG files.
+//!
+//! The `render` example does all three:
+//!
+//! ```sh
+//! cargo run --release -p lambda-film --example render -- crates/film/storyboards/church-add.film add.mp4
+//! ```
+//!
+//! Every picture in a frame is the Tromp diagram of an actual state of an
+//! actual reduction, or one state turning into the next. A step slow
+//! enough to watch is a [motion]: one morph, a literal substitution, in
+//! which every line moves from its place before the step to its place
+//! after it, straight down or across all the way, a whole copy of the
+//! argument travelling to each occurrence of its variable and landing on
+//! its line, so that its first frame is the diagram before the step and
+//! its last the diagram after. Faster steps are mixed or cut. A card introduces a component: an
 //! example in words whose parts turn into the parts of its term, kept in
 //! their colours through the reduction, and the result in words. A run of
 //! a model shows as the term of the whole run, its regions coloured, and
