@@ -1,13 +1,43 @@
 # lambda-calculus
 
-**The pure untyped lambda calculus in Rust, and a language model built as one real lambda term.**
+**The pure untyped lambda calculus in Rust, and real language models run as lambda terms.**
 
 Parse, convert, reduce and draw terms; build large ones from typed, tested
 components; run released language models as beta-reduction, with any step
 recoverable as an actual term.
 
-![Binary addition from the component library as a Tromp diagram, cut into bands](docs/images/binary-add.png)
-<sub>`binary_add` from the library as a [Tromp diagram](https://tromp.github.io/cl/diagrams.html), wrapped into bands like lines of text.</sub>
+![Eight library components on their cards, with the term of a whole language model rising behind them](docs/images/film-components.png)
+<sub>From the project's film: eight components of the library, each a term reduced on its card, and behind them the term of stories260K about to write a story. Every picture is the [Tromp diagram](https://tromp.github.io/cl/diagrams.html) of a real state of a real reduction.</sub>
+
+## Language models writing English as terms
+
+| model | prompt → **continuation** | beta-reductions | model in BLC |
+|---|---|---:|---:|
+| [stories260K](https://huggingface.co/karpathy/tinyllamas) | *Once upon a time,* **there was a little boy named Timmy. Timmy loved to play with his toys and run around in the sun. One day, Timmy's mom saw** | 2,489,185,720, every one reduced | 37,852,387 bits of weights; 707,899,752 for the whole program |
+| [BitNet b1.58 2B](https://huggingface.co/microsoft/bitnet-b1.58-2B-4T) | *Lambda calculus is one of the most* **fundamental formal systems in computer science, and it is used to model computation and programming languages. It is a formal system that uses lambda expressions to represent functions and variables.** | ≈ 3.8·10¹², projected | 1.39·10¹¹ bits of weights and tables |
+
+**stories260K** writes its story as one closed term: the model, its
+tokenizer, the sampler, the generation loop and the page it writes on,
+reduced from the first beta-step to the last.
+
+**BitNet** is far too large for that. Two of its 40 positions were reduced in
+full as terms, and the total is projected from them (±4%). Its tokens are its
+native pass's in binary64, which a whole token as terms matches to the bit,
+and the page they are written on is reduced as terms. Its size in BLC,
+139,000,955,622 bits, is measured on the graph a row at a time.
+
+![stories260K's term writing its story onto a page](docs/images/stories-run.png)
+<sub>stories260K's whole program as one term, mid-reduction. The counters are the beta-reductions so far and the term's size in binary lambda calculus.</sub>
+
+The page is a term too: a display whose normal form's diagram *is* the
+picture, every pixel a small term whose texture has the density of its
+shade.
+
+![A display's diagram up close, and the same diagram from afar reading Once](docs/images/display-once.png)
+<sub>The page after the model's first token: its Tromp diagram up close, every pixel a texture (left), and the same diagram from afar (right).</sub>
+
+![BitNet b1.58 2B writing its continuation into a display, as terms](docs/images/bitnet-lambda-display.gif)
+<sub>BitNet b1.58 2B continuing *Lambda calculus is one of the most*, each token appended to a 32 × 8 text display by the display's own term.</sub>
 
 ## Where it stands
 
@@ -15,31 +45,17 @@ recoverable as an actual term.
 |---|---|---|
 | ✅ | **Terms** | one hash-consed store of de Bruijn nodes; named, de Bruijn, binary lambda calculus and graph formats |
 | ✅ | **Reduction** | three engines, each checked against the one before: specification → stepper → call-by-need machine |
-| ✅ | **Pictures** | Tromp diagrams of any size, frames and timelapses of whole reductions |
-| ✅ | **Library** | binary, integer, fixed-point and IEEE float arithmetic; lists, matrices, tries; loops and a small imperative language; tokenizers; transformers; Game of Life; displays |
-| ✅ | **stories260K** | every component of a real model's forward pass reduced as a term, every step recoverable |
-| ✅ | **SmolLM2-135M** | writes English as terms: *Once upon a time* → *, there was a little girl named Lily*, every application reduced and checked; about 1.7·10¹⁰ beta-steps and 10–14 minutes a token on one core |
-| ✅ | **SmolLM2-360M** | a whole token as terms, every application but the embedding reduced and checked; 3.9·10¹⁰ beta-steps, 21 minutes and 7.2 GB on one core |
-| ✅ | **SmolLM2-1.7B** | a whole token as terms, 1.4 million applications reduced and checked, the embedding native on recorded evidence; 1.6·10¹¹ beta-steps, 98 minutes and about 10 GB on one core |
-| ✅ | **BitNet b1.58 2B** | a whole token as terms, every application but the embedding's lookup reduced and checked, the token and the final stream the float pass's to the bit; 6.8·10¹⁰ beta-steps, 92 minutes and 6.5 GB on one core; 250 tokens of English in a rolling window, every one the native pass's, and its text written into a display as terms |
+| ✅ | **Pictures** | Tromp diagrams of any size; frames, timelapses and films of whole reductions |
+| ✅ | **Library** | binary, integer, fixed-point and IEEE float arithmetic; lists, matrices, tries; loops and a small imperative language; tokenizers; transformers; displays; Game of Life |
+| ✅ | **stories260K** | the whole program as one term, reduced from start to end |
+| ✅ | **SmolLM2** 135M · 360M · 1.7B | whole tokens as terms, checked against the native pass |
+| ✅ | **BitNet b1.58 2B** | whole tokens as terms, identical to the native pass to the bit |
+| ✅ | **Film** | a 4:20 film of stories260K writing its story, drawn from the reductions themselves |
 
-## How it fits together
+## Terms and their pictures
 
-```mermaid
-flowchart LR
-    formats["text · de Bruijn · BLC"] <--> store[("TermStore<br/>hash-consed graph")]
-    store --> engines["specification · stepper · machine"]
-    store --> pictures["Tromp diagrams<br/>frames · timelapses"]
-    library["component library<br/>typed terms + native twins"] --> store
-    models["released models<br/>llama2.c · SmolLM2 · BitNet"] --> library
-    engines --> journal[("journal<br/>any step → a term")]
-```
-
-Every format converts through the store, never directly to another. Whatever
-an engine is doing, its state reads back as a real lambda term. The rules the
-code follows are in [AGENTS.md](AGENTS.md).
-
-## Quick start
+![Church addition of 3 and 5 reducing, one beta-step at a time](docs/images/church-add.gif)
+<sub>`3 + 5` on Church numerals in six beta-steps, from the film: in every step the argument, in blue, is copied to each occurrence of its variable, in red.</sub>
 
 ```sh
 cargo build --release -p lambda-cli        # the program is target/release/lambda
@@ -88,23 +104,22 @@ Every command has `--help` with an example. Exit status: `0` done · `1` input
 refused · `2` bad command line · `3` stopped at a limit · `4` file error ·
 `5` a self-check disagreed.
 
-## Watching a reduction
+Pictures are measured on the graph before anything is drawn, so a term far
+too large to write out as a tree still draws into a 1920 × 1080 frame in
+seconds.
 
-![A Game of Life glider, four generations, as the machine reduces it](docs/images/life-run.gif)
-<sub>Four generations of a glider on an 8 × 8 board, the machine's shared state over 24,020 beta-steps in 72 frames.</sub>
+| | |
+|---|---|
+| ![Binary addition as a Tromp diagram, cut into bands](docs/images/binary-add.png) | ![A Game of Life glider, four generations, as the machine reduces it](docs/images/life-run.gif) |
+| `binary_add` from the library, wrapped into bands like lines of text | a Game of Life glider, four generations in 24,020 beta-steps |
 
 ```sh
+printf '.O...\n..O..\nOOO..\n.....\n.....\n' > glider.txt
 cargo run --release -p lambda-library --example life -- --small --generations 4 --term glider.txt > run.blc
 lambda frames --engine machine --shared-form --frames 72 --frame 640x200 --same-size \
     --fuel unlimited --from blc --file run.blc --directory frames
+cargo run --release -p lambda-film --example render -- crates/film/storyboards/church-add.film add.mp4
 ```
-
-Pictures are measured on the graph before anything is drawn, so a term far
-too large to write out as a tree (billions of pixels wide) still draws into
-a 1920 × 1080 frame in seconds. `--bands` wraps a wide picture, `--shared-form`
-shows the machine's state with its sharing, and `--same-size` keeps one scale
-for the whole run, every picture held at its bottom left corner, where the
-root is.
 
 ## The component library
 
@@ -112,6 +127,11 @@ Every component is a closed lambda term with a type, defined in a `.lam`
 file, tested against a native twin, and held to a **cost law** (adding two
 `k`-bit binary numbers is linear in `k`; Church addition is linear in the
 value).
+
+| | |
+|---|---|
+| ![The softmax card: softmax of 0 and ln 3 reduced to its normal form](docs/images/softmax-card.png) | ![A small transformer that reverses its input, as one closed lambda term](docs/images/reversal-model.png) |
+| softmax of `[0, ln 3]` in 8-bit floats, reduced to `[0.25, 0.75]` | a transformer that reverses its input, weights and all, as one closed term |
 
 | family | holds |
 |---|---|
@@ -122,23 +142,15 @@ value).
 | `control` | loops (lazy and strict), an imperative language compiled to one term, machines, a random generator, the generation loop |
 | `text` | byte-level BPE tokenizers as terms, checked against Hugging Face's |
 | `model` | transformers as one term: hand-weighted models; Llama and BitNet, each a step over a log of positions, run in a rolling window |
+| `display` | pictures that are terms, seen in their own diagrams: binary pixels or shades, text in a bitmap font, and the display a model writes on |
 | `automaton` | Conway's Game of Life, as the fastest and as the smallest term found |
-| `display` | pictures that are terms, seen in their own diagrams: pixels binary or in even shades, written a pixel at a time; text in a bitmap font (unscii-8, or any `.hex` font); an interleaved display, a normal form whose whole diagram is the picture, each pixel a texture of its own density, which a model writes its text on; the Game of Life |
 
 What everything costs is pinned in tables the tests regenerate:
 [machine costs](crates/library/src/cost/table.md) ·
 [closed forms](crates/library/src/cost/law/closed_forms.md) ·
 [a transformer's parts](crates/library/src/components/model/transformer/parts.md) ·
-[programs](crates/library/src/components/control/costs.md).
-
-![A small transformer that reverses its input, as one closed lambda term](docs/images/reversal-model.png)
-<sub>A transformer that reverses its input, weights and all, as one closed lambda term.</sub>
-
-![A λ written into a display of 12 × 12 pixels, as one lambda term](docs/images/display-lambda.png)
-<sub>A λ written into a display of 12 × 12 pixels a pixel at a time: the display is one term, drawn by `lambda diagram --bands=12`, a row a band.</sub>
-
-![SmolLM2-135M's text written into a display in unscii-8, as one lambda term](docs/images/display-text.png)
-<sub>SmolLM2-135M's continuation appended to a text display in unscii-8, a few bytes at a time, as terms; every square is a pixel's own diagram, averaged here to an eighth of a cell.</sub>
+[programs](crates/library/src/components/control/costs.md) ·
+[a display's writing](crates/library/src/components/display/interleaved/costs.md).
 
 ## Real models as reduction
 
@@ -161,33 +173,54 @@ compared on the model's real inputs. Everything skipped stays recoverable:
 any journal entry rebuilds as a term and reduces on its own.
 
 ![A whole forward pass of stories260K, written as one term and reduced](docs/images/whole-token.gif)
+<sub>A whole forward pass of stories260K choosing its first token, as one term reduced by the machine: 50.6 million beta-steps, each frame stretched to fill the picture.</sub>
 
-*A whole forward pass of stories260K, choosing its first token, written as
-one term and reduced by the plain machine: 50.6 million beta-steps, each
-frame stretched to fill the picture.*
-
-| model | native pass | tokenizer | as terms |
-|---|---|---|---|
-| stories260K (llama2.c) | bit for bit with the reference C | ✅ | every application, with journal and replay |
-| SmolLM2-135M | matches the reference's scores | ✅ as a term | eight tokens of English, every application checked; 2,000 tokens in a rolling window, the loop and sampling as terms |
-| SmolLM2-360M | float and integer passes choose the same tokens | shared with 135M | a whole token, the embedding native on recorded evidence |
-| SmolLM2-1.7B | float and integer passes choose the same tokens | shared with 135M | a whole token, the embedding native on recorded evidence |
-| BitNet b1.58 2B | binary64 within 2·10⁻¹³ of the reference | ✅ as a term | a whole token, the embedding's lookup native on the Llama's evidence; 250 tokens in a rolling window, the choice a term every token; its text written into a display as terms |
-
-![BitNet b1.58 2B writing its continuation into a display, as terms](docs/images/bitnet-display.gif)
-<sub>BitNet b1.58 2B continuing *Once upon a time*: each token appended to a 32 × 8 text display by the display's own term, the page the native page at every token.</sub>
+| model | native pass | one token as terms |
+|---|---|---|
+| stories260K (llama2.c) | bit for bit with the reference C | 5.1·10⁷ beta-steps |
+| SmolLM2-135M | matches the reference's scores | 1.7·10¹⁰ beta-steps |
+| SmolLM2-360M | float and integer passes choose the same tokens | 3.9·10¹⁰ beta-steps |
+| SmolLM2-1.7B | float and integer passes choose the same tokens | 1.6·10¹¹ beta-steps |
+| BitNet b1.58 2B | binary64 within 2·10⁻¹³ of the reference | 6.8·10¹⁰ beta-steps |
 
 ```sh
-cargo run --release -p lambda-emulate --example staged -- stories260K.bin tok512.bin --tokens 2
 cargo run --release -p lambda-emulate --example staged -- stories260K.bin tok512.bin --window 64,32 --tokens 64 --write-program stories260K-program.blc
-printf 'Once upon a time' | lambda run --file stories260K-program.blc   # one term (model, tokenizer, loop) writes the prompt and its continuation
-cargo run --release -p lambda-emulate --example llama -- compare SmolLM2-135M reference/SmolLM2-135M
-cargo run --release -p lambda-emulate --example llama -- token SmolLM2-135M --configuration smollm2-135m --prompt 'Once upon a time' --generate 8 --young 524288
-cargo run --release -p lambda-emulate --example bitnet -- compare bitnet-b1.58-2B-4T reference/bitnet-b1.58-2B-4T-binary64
+printf 'Once upon a time' | lambda run --file stories260K-program.blc   # one term writes the prompt and its continuation
 cargo run --release -p lambda-emulate --example bitnet -- token bitnet-b1.58-2B-4T --ids 128000
 ```
 
 Model files are downloaded separately and are not part of the repository.
+
+## How it fits together
+
+```mermaid
+flowchart LR
+    formats["text · de Bruijn · BLC"] <--> store[("TermStore<br/>hash-consed graph")]
+    store --> engines["specification · stepper · machine"]
+    store --> pictures["Tromp diagrams<br/>frames · films"]
+    library["component library<br/>typed terms + native twins"] --> store
+    models["released models<br/>llama2.c · SmolLM2 · BitNet"] --> library
+    engines --> journal[("journal<br/>any step → a term")]
+```
+
+Every format converts through the store, never directly to another. Whatever
+an engine is doing, its state reads back as a real lambda term.
+
+| crate | purpose |
+|---|---|
+| [`lambda-term`](crates/term) | the store, binders, tables, digests |
+| [`lambda-syntax`](crates/syntax) | text formats, binary lambda calculus and graphs |
+| [`lambda-corpus`](crates/corpus) | terms with known normal forms ([corpus](corpus/README.md)) |
+| [`lambda-reduce`](crates/reduce) | specification, stepper, machine, sessions |
+| [`lambda-diagram`](crates/diagram) | Tromp diagrams: layout, frames, export |
+| [`lambda-library`](crates/library) | typed components, encodings, staged evaluation |
+| [`lambda-emulate`](crates/emulate) | released models, run natively and as reduction |
+| [`lambda-film`](crates/film) | films of reductions from a storyboard |
+| [`lambda-cli`](crates/cli) | the `lambda` command |
+| [`lambda-bench`](crates/bench) | throughput workloads and reports |
+
+Each depends only on those above it. `cargo doc --workspace --no-deps --open`
+builds the reference.
 
 ## Speed
 
@@ -207,29 +240,21 @@ cargo run --release -p lambda-bench -- --list     # the workloads
 scripts/measure.sh results/                       # the full report, before/after and beside nf
 ```
 
-## Crates
-
-| crate | purpose |
-|---|---|
-| [`lambda-term`](crates/term) | the store, binders, tables, digests |
-| [`lambda-syntax`](crates/syntax) | text formats, binary lambda calculus and graphs |
-| [`lambda-corpus`](crates/corpus) | terms with known normal forms ([corpus](corpus/README.md)) |
-| [`lambda-reduce`](crates/reduce) | specification, stepper, machine, sessions |
-| [`lambda-diagram`](crates/diagram) | Tromp diagrams: layout, frames, export |
-| [`lambda-library`](crates/library) | typed components, encodings, staged evaluation |
-| [`lambda-emulate`](crates/emulate) | released models, run natively and as reduction |
-| [`lambda-film`](crates/film) | films of reductions from a storyboard |
-| [`lambda-cli`](crates/cli) | the `lambda` command |
-| [`lambda-bench`](crates/bench) | throughput workloads and reports |
-
-Each depends only on those above it. `cargo doc --workspace --no-deps --open`
-builds the reference.
-
 ## Working on it
 
 ```sh
 ./scripts/check.sh      # format, lints, tests; run before every commit
 ```
 
+Building needs a stable Rust at least as new as the `rust-version` in
+[Cargo.toml](Cargo.toml); films need `ffmpeg`. The scripts that compare with
+Tromp's own programs also need a C compiler, GHC and `taskset`.
 The principles, the layout and the working agreements are in
 [AGENTS.md](AGENTS.md).
+
+## Licence
+
+MIT; see [LICENSE](LICENSE). The third-party data under
+[`corpus/external`](corpus/external) keeps its own licence, beside each part:
+the strong-reduction tests (MIT), the Unicode Character Database (Unicode
+License V3) and the unscii font (public domain).
