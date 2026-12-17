@@ -36,7 +36,7 @@ const VOCABULARY_LIMIT: NodeLimit = NodeLimit::nodes(50_000_000);
 /// definition as the library links it.
 #[derive(Args, Debug)]
 #[command(after_help = "Needs: a BitNet's directory (docs/models.md).\n\
-                        Example: lambda-emulate bitnet size bitnet-b1.58-2B-4T")]
+                        Example: lambda-emulate bitnet size models/bitnet-b1.58-2B-4T")]
 pub struct Size {
     /// The model's directory
     directory: String,

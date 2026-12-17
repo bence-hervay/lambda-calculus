@@ -50,16 +50,17 @@ assert_eq!((logits[0] == logits[2], logits[1]), (true, 0.0));
 
 The `lambda-emulate` program runs released models from their files, one
 family of commands for each format. [`docs/models.md`](../../docs/models.md)
-says where each model comes from. llama2.c's stories260K, on its own
-float pass, then staged in a rolling window:
+says where each model comes from, and puts it under `models/` at the
+root of the repository, where these commands are run. llama2.c's
+stories260K, on its own float pass, then staged in a rolling window:
 
 ```console
-$ lambda-emulate llama2c generate stories260K/stories260K.bin stories260K/tok512.bin --prompt "Once upon a time" --steps 48
+$ lambda-emulate llama2c generate models/stories260K/stories260K.bin models/stories260K/tok512.bin --prompt "Once upon a time" --steps 48
 Once upon a time, there was a little girl named Lily. She loved to play outside in the park. One day, she saw a big, red ball. She wanted to
-$ lambda-emulate llama2c staged stories260K/stories260K.bin stories260K/tok512.bin --window 64,32 --tokens 24
+$ lambda-emulate llama2c staged models/stories260K/stories260K.bin models/stories260K/tok512.bin --window 64,32 --tokens 24
 Once upon a time, there was a little girl named Lily. She loved to play outside in the p
 
-24 tokens in a window of 64 keeping 32, 0 rolls and 28 steps, in 0.1 s: 223.2 tokens a second; the native pass took 0.0 s.
+24 tokens in a window of 64 keeping 32, 0 rolls and 28 steps, in 0.1 s: 201.6 tokens a second; the native pass took 0.0 s.
 The same tokens as the native pass, rolled the same way, in as many steps.
 The journal: 105 entries, 269 arguments, 213 values in 542285 bytes, 19367 bytes a step.
 ```
@@ -67,23 +68,23 @@ The journal: 105 entries, 269 arguments, 213 values in 542285 bytes, 19367 bytes
 SmolLM2 from its Hugging Face directory:
 
 ```console
-$ lambda-emulate llama encode SmolLM2-135M "The capital of France is"
+$ lambda-emulate llama encode models/SmolLM2-135M "The capital of France is"
 504 3575 282 4649 314
-$ lambda-emulate llama generate SmolLM2-135M --ids 504,3575,282,4649,314 --tokens 8
-read SmolLM2-135M in 455.61ms
+$ lambda-emulate llama generate models/SmolLM2-135M --ids 504,3575,282,4649,314 --tokens 8
+read models/SmolLM2-135M in 516.22ms
  the capital of the country.
 
 
-12 positions of the float pass in 1.3 s
+12 positions of the float pass in 1.4 s
 ```
 
 BitNet b1.58 2B, its pass in binary64:
 
 ```console
-$ lambda-emulate bitnet generate bitnet-b1.58-2B-4T --prompt "The capital of France is" --tokens 8
-read bitnet-b1.58-2B-4T in 1.57s; 2.55 GB resident
+$ lambda-emulate bitnet generate models/bitnet-b1.58-2B-4T --prompt "The capital of France is" --tokens 8
+read models/bitnet-b1.58-2B-4T in 1.74s; 2.55 GB resident
 <|begin_of_text|>The capital of France is Paris. Paris is a city that is
-13 positions of the binary64 pass, 6 of them the prompt's, in 6.0 s, 0.464 s a position
+13 positions of the binary64 pass, 6 of them the prompt's, in 6.7 s, 0.516 s a position
 $ lambda-emulate bitnet inspect nowhere; echo "exit $?"
 lambda-emulate: nowhere/config.json: No such file or directory (os error 2)
 exit 4

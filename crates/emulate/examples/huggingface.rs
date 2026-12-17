@@ -4,7 +4,7 @@
 //!
 //! ```sh
 //! cargo run --release -p lambda-emulate --example huggingface -- \
-//!     SmolLM2-135M "The capital of France is"
+//!     models/SmolLM2-135M "The capital of France is"
 //! ```
 //!
 //! `lambda-emulate llama token` runs a step of the same model as terms.

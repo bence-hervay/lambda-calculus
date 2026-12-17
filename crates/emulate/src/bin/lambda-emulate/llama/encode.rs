@@ -11,7 +11,7 @@ use crate::huggingface::{build, read_tokenizer};
 /// alone and writes the tokens of the text on one line.
 #[derive(Args, Debug)]
 #[command(after_help = "Needs: the tokenizer.json of a model's directory (docs/models.md).\n\
-                        Example: lambda-emulate llama encode SmolLM2-135M 'The capital of France is'")]
+                        Example: lambda-emulate llama encode models/SmolLM2-135M 'The capital of France is'")]
 pub struct Encode {
     /// The model's directory
     directory: String,

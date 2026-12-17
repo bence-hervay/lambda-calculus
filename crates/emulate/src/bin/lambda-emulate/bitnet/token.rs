@@ -75,7 +75,7 @@ const NEIGHBOURS: usize = 8;
 /// position, whose attention reads the cache the earlier ones left.
 #[derive(Args, Debug)]
 #[command(after_help = "Needs: a BitNet's directory (docs/models.md).\n\
-                        Example: lambda-emulate bitnet token bitnet-b1.58-2B-4T --ids 128000")]
+                        Example: lambda-emulate bitnet token models/bitnet-b1.58-2B-4T --ids 128000")]
 pub struct Token {
     /// The model's directory
     directory: String,

@@ -73,9 +73,9 @@ named_option! {
 /// shows its text on a page of a display.
 #[derive(Args, Debug)]
 #[command(
-    after_help = "Needs: stories260K/stories260K.bin and stories260K/tok512.bin (docs/models.md).\n\
-                        Example: lambda-emulate llama2c staged stories260K/stories260K.bin \
-                        stories260K/tok512.bin --tokens 2"
+    after_help = "Needs: models/stories260K/stories260K.bin and models/stories260K/tok512.bin (docs/models.md).\n\
+                        Example: lambda-emulate llama2c staged models/stories260K/stories260K.bin \
+                        models/stories260K/tok512.bin --tokens 2"
 )]
 pub struct Staged {
     /// The model's checkpoint, llama2.c's legacy `f32` format

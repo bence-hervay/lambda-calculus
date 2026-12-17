@@ -222,7 +222,7 @@ fn run_case<F: Float>(
 #[derive(Args, Debug)]
 #[command(
     after_help = "Needs: a BitNet's directory and a reference made by reference_logits.py (docs/models.md).\n\
-                        Example: lambda-emulate bitnet compare bitnet-b1.58-2B-4T \
+                        Example: lambda-emulate bitnet compare models/bitnet-b1.58-2B-4T \
                         reference/bitnet-b1.58-2B-4T-binary64"
 )]
 pub struct Compare {

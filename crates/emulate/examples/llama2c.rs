@@ -3,7 +3,7 @@
 //!
 //! ```sh
 //! cargo run --release -p lambda-emulate --example llama2c -- \
-//!     stories260K/stories260K.bin stories260K/tok512.bin "Once upon a time"
+//!     models/stories260K/stories260K.bin models/stories260K/tok512.bin "Once upon a time"
 //! ```
 //!
 //! `lambda-emulate llama2c staged` runs the same model on the library's

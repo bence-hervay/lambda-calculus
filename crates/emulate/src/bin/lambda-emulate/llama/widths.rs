@@ -317,7 +317,7 @@ fn percent(part: f64) -> String {
 #[derive(Args, Debug)]
 #[command(
     after_help = "Needs: a Llama's directory, and prose or a reference made by reference_logits.py (docs/models.md).\n\
-                        Example: lambda-emulate llama widths SmolLM2-135M --prose prose.tsv \
+                        Example: lambda-emulate llama widths models/SmolLM2-135M --prose prose.tsv \
                         --reference reference/SmolLM2-135M"
 )]
 pub struct Widths {

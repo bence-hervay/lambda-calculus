@@ -22,7 +22,7 @@ use crate::huggingface::{
 #[derive(Args, Debug)]
 #[command(
     after_help = "Needs: config.json, the checkpoint and tokenizer.json of a Llama (docs/models.md).\n\
-                        Example: lambda-emulate llama inspect SmolLM2-135M"
+                        Example: lambda-emulate llama inspect models/SmolLM2-135M"
 )]
 pub struct Inspect {
     /// The model's directory

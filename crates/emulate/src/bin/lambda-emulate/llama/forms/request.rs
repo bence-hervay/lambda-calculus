@@ -35,7 +35,7 @@ use super::super::widths::Configuration;
 #[derive(Args, Debug)]
 #[command(
     after_help = "Needs: a Llama's directory and a file of windows of prose (docs/models.md).\n\
-                        Example: lambda-emulate llama forms SmolLM2-135M --prose prose.tsv \
+                        Example: lambda-emulate llama forms models/SmolLM2-135M --prose prose.tsv \
                         --lengths 1,64 --forms digits,multipliers"
 )]
 pub struct Request {

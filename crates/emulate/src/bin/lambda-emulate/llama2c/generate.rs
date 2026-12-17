@@ -20,9 +20,9 @@ use crate::failure::{Failure, file_failed};
 /// token is drawn at that temperature from a generator seeded by `--seed`.
 #[derive(Args, Debug)]
 #[command(
-    after_help = "Needs: stories260K/stories260K.bin and stories260K/tok512.bin (docs/models.md).\n\
-                        Example: lambda-emulate llama2c generate stories260K/stories260K.bin \
-                        stories260K/tok512.bin --steps 256 --logits ours.lgts"
+    after_help = "Needs: models/stories260K/stories260K.bin and models/stories260K/tok512.bin (docs/models.md).\n\
+                        Example: lambda-emulate llama2c generate models/stories260K/stories260K.bin \
+                        models/stories260K/tok512.bin --steps 256 --logits ours.lgts"
 )]
 pub struct Generate {
     /// The model's checkpoint, llama2.c's legacy `f32` format

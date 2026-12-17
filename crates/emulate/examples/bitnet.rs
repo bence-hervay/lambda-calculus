@@ -3,7 +3,7 @@
 //!
 //! ```sh
 //! cargo run --release -p lambda-emulate --example bitnet -- \
-//!     bitnet-b1.58-2B-4T "The capital of France is"
+//!     models/bitnet-b1.58-2B-4T "The capital of France is"
 //! ```
 //!
 //! `lambda-emulate bitnet token` runs the same step as terms.

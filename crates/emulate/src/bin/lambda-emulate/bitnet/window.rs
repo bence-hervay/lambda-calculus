@@ -136,7 +136,7 @@ struct Settings {
 #[derive(Args, Debug)]
 #[command(
     after_help = "Needs: a BitNet's directory, and ledgers of earlier runs for native steps (docs/models.md).\n\
-                        Example: lambda-emulate bitnet window bitnet-b1.58-2B-4T \
+                        Example: lambda-emulate bitnet window models/bitnet-b1.58-2B-4T \
                         --prompt 'The capital of France is' --generate 4 --ledger ledger.tsv"
 )]
 pub struct Window {

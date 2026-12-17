@@ -68,7 +68,7 @@ use crate::values::{self, End, Ids};
 #[derive(Args, Debug)]
 #[command(
     after_help = "Needs: a Llama's directory, its tokenizer.json for --prompt (docs/models.md).\n\
-                        Example: lambda-emulate llama token SmolLM2-135M --prompt 'Once upon a time'"
+                        Example: lambda-emulate llama token models/SmolLM2-135M --prompt 'Once upon a time'"
 )]
 pub struct Token {
     /// The model's directory

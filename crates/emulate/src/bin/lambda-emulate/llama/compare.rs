@@ -182,7 +182,7 @@ fn run_pass(model: &FloatModel, pass: Pass, cases: &[Case]) -> Result<Report, Fa
 #[derive(Args, Debug)]
 #[command(
     after_help = "Needs: a Llama's directory and a reference made by reference_logits.py (docs/models.md).\n\
-                        Example: lambda-emulate llama compare SmolLM2-135M reference/SmolLM2-135M"
+                        Example: lambda-emulate llama compare models/SmolLM2-135M reference/SmolLM2-135M"
 )]
 pub struct Compare {
     /// The model's directory

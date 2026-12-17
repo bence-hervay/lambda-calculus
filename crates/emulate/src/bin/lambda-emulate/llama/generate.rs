@@ -18,7 +18,7 @@ use crate::values::Ids;
 /// score first, and prints the text of the tokens it generated.
 #[derive(Args, Debug)]
 #[command(after_help = "Needs: a Llama's directory (docs/models.md).\n\
-                        Example: lambda-emulate llama generate SmolLM2-135M \
+                        Example: lambda-emulate llama generate models/SmolLM2-135M \
                         --ids 504,3575,282,4649,314 --tokens 16")]
 pub struct Generate {
     /// The model's directory

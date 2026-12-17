@@ -19,9 +19,13 @@ llama2.c's raw files, never a pickled checkpoint.
 
 Each licence is the one the model card states. Download a file from
 `https://huggingface.co/<repository>/resolve/<revision>/<file>`. Put each
-model in a directory of its own, named as in the first column: the commands
-take that directory. Then check the files against these sums with
-`sha256sum -c`:
+model in a directory of its own under `models/` at the root of the
+repository, named as in the first column (`models/stories260K`,
+`models/SmolLM2-135M`, `models/bitnet-b1.58-2B-4T`): the commands take that
+directory, as a path from where they are run, and the commands on this page
+are run from the root. Git ignores `models/`, and `reference/`, where the
+reference data goes. Then check the files against these sums with
+`sha256sum -c` in each model's directory:
 
 ```text
 # stories260K
@@ -72,13 +76,17 @@ Every other command needs the model's files alone, `llama2c staged` and the
 with `LGTS`. [`encode_texts.c`](../scripts/reference/encode_texts.c)
 encodes lines with the reference's own tokenizer. Both are built against
 `karpathy/llama2.c` at `350e04fe35433e6d2941dce5a1f53308f87058eb` (MIT), with
-gcc for x86-64 at its baseline, which has no fused multiply-add:
+gcc for x86-64 at its baseline, which has no fused multiply-add. The
+checkout goes under `models/` too, and the programs into `target/`:
 
 ```sh
-cc -O3 -I llama2.c -o dump_logits scripts/reference/dump_logits.c -lm
-./dump_logits stories260K/stories260K.bin stories260K/tok512.bin 256 "" reference.lgts
+git clone https://github.com/karpathy/llama2.c models/llama2.c
+git -C models/llama2.c checkout 350e04fe35433e6d2941dce5a1f53308f87058eb
+mkdir -p target
+cc -O3 -I models/llama2.c -o target/dump_logits scripts/reference/dump_logits.c -lm
+target/dump_logits models/stories260K/stories260K.bin models/stories260K/tok512.bin 256 "" reference.lgts
 cargo run --release -p lambda-emulate -- llama2c generate \
-    stories260K/stories260K.bin stories260K/tok512.bin --steps 256 --logits ours.lgts
+    models/stories260K/stories260K.bin models/stories260K/tok512.bin --steps 256 --logits ours.lgts
 cargo run --release -p lambda-emulate -- llama2c compare reference.lgts ours.lgts
 ```
 
@@ -103,9 +111,9 @@ needs:
 
 ```sh
 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python3 -I scripts/reference/reference_logits.py \
-    SmolLM2-135M scripts/reference/prompts.txt reference/SmolLM2-135M --steps 16 --double
+    models/SmolLM2-135M scripts/reference/prompts.txt reference/SmolLM2-135M --steps 16 --double
 TORCHDYNAMO_DISABLE=1 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python3 -I \
-    scripts/reference/reference_logits.py bitnet-b1.58-2B-4T scripts/reference/prompts.txt \
+    scripts/reference/reference_logits.py models/bitnet-b1.58-2B-4T scripts/reference/prompts.txt \
     reference/bitnet-b1.58-2B-4T-binary64 --steps 16 --double --keep-type --hidden
 ```
 

@@ -165,8 +165,8 @@ fn row(name: &str, agreement: &Agreement, zeros: f64) -> String {
 /// integer pass's quantities reached. By default the configurations are
 /// stories260K's and each with one width changed.
 #[derive(Args, Debug)]
-#[command(after_help = "Needs: stories260K/stories260K.bin (docs/models.md).\n\
-                        Example: lambda-emulate llama2c sweep stories260K/stories260K.bin \
+#[command(after_help = "Needs: models/stories260K/stories260K.bin (docs/models.md).\n\
+                        Example: lambda-emulate llama2c sweep models/stories260K/stories260K.bin \
                         --tokens 10000 --seed 1")]
 pub struct Sweep {
     /// The model's checkpoint, llama2.c's legacy `f32` format

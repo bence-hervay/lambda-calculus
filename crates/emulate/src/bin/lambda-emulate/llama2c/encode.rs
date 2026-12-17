@@ -14,8 +14,10 @@ use crate::files::read;
 /// Prints the tokens of each line on a line of their own: the beginning
 /// token, then the tokens of a space and the line.
 #[derive(Args, Debug)]
-#[command(after_help = "Needs: stories260K/tok512.bin (docs/models.md) and a file of lines.\n\
-                        Example: lambda-emulate llama2c encode stories260K/tok512.bin 512 lines.txt")]
+#[command(
+    after_help = "Needs: models/stories260K/tok512.bin (docs/models.md) and a file of lines.\n\
+                        Example: lambda-emulate llama2c encode models/stories260K/tok512.bin 512 lines.txt"
+)]
 pub struct Encode {
     /// The tokenizer, llama2.c's format
     tokenizer: PathBuf,

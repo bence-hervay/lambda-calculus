@@ -23,7 +23,7 @@ use crate::failure::Failure;
 /// what follows it as text.
 #[derive(Args, Debug)]
 #[command(after_help = "Needs: a BitNet's directory (docs/models.md).\n\
-                        Example: lambda-emulate bitnet generate bitnet-b1.58-2B-4T \
+                        Example: lambda-emulate bitnet generate models/bitnet-b1.58-2B-4T \
                         --prompt 'The capital of France is' --tokens 16")]
 pub struct Generate {
     /// The model's directory

@@ -43,9 +43,9 @@ pub enum Command {
     /// The integer pass of a llama2.c model at stories260K's widths, as
     /// `llama2c staged` runs it, its prompt framed as llama2.c frames it
     #[command(
-        after_help = "Needs: stories260K/stories260K.bin and stories260K/tok512.bin (docs/models.md), and a file of prompts.\n\
-                            Example: lambda-emulate continuations llama2c stories260K/stories260K.bin \
-                            stories260K/tok512.bin prompts.txt --greedy --seeds 1-6"
+        after_help = "Needs: models/stories260K/stories260K.bin and models/stories260K/tok512.bin (docs/models.md), and a file of prompts.\n\
+                            Example: lambda-emulate continuations llama2c models/stories260K/stories260K.bin \
+                            models/stories260K/tok512.bin prompts.txt --greedy --seeds 1-6"
     )]
     Llama2c {
         /// The model's checkpoint, llama2.c's legacy `f32` format
@@ -61,7 +61,7 @@ pub enum Command {
     /// runs it
     #[command(
         after_help = "Needs: a Llama's directory with one model.safetensors (docs/models.md), and a file of prompts.\n\
-                            Example: lambda-emulate continuations llama SmolLM2-135M prompts.txt \
+                            Example: lambda-emulate continuations llama models/SmolLM2-135M prompts.txt \
                             --greedy --seeds 1-6 --threads 8"
     )]
     Llama {
@@ -75,7 +75,7 @@ pub enum Command {
     /// The binary64 pass of a `BitNet`, as `bitnet window` runs it
     #[command(
         after_help = "Needs: a BitNet's directory with one model.safetensors (docs/models.md), and a file of prompts.\n\
-                            Example: lambda-emulate continuations bitnet bitnet-b1.58-2B-4T prompts.txt \
+                            Example: lambda-emulate continuations bitnet models/bitnet-b1.58-2B-4T prompts.txt \
                             --greedy --seeds 1-6 --threads 8"
     )]
     Bitnet {

@@ -18,7 +18,7 @@ use crate::huggingface::{print_shape, print_tensors, read_checkpoint, read_check
 /// finite. Nothing in the directory is executed.
 #[derive(Args, Debug)]
 #[command(after_help = "Needs: a BitNet's directory (docs/models.md).\n\
-                        Example: lambda-emulate bitnet inspect bitnet-b1.58-2B-4T")]
+                        Example: lambda-emulate bitnet inspect models/bitnet-b1.58-2B-4T")]
 pub struct Inspect {
     /// The model's directory
     directory: String,
