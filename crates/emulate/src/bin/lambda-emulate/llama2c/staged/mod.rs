@@ -12,27 +12,28 @@ mod windowed;
 
 use std::io::Write;
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
+use lambda_emulate::FloatModel;
 use lambda_emulate::evidence::{EvidencePolicy, Ledger, Requirement};
 use lambda_emulate::float::{FloatComponentForward, FloatForward, HeldFloatModel, Mathematics};
 use lambda_emulate::integer::{IntegerForward, IntegerModel, QuantiseOptions};
 use lambda_emulate::llama2c::{
     BEGINNING, EncodeOptions, encode, read_checkpoint, read_tokenizer, vocabulary,
 };
-use lambda_emulate::run::journal::HeldTable;
+use lambda_emulate::run::journal::{HeldTable, Journal};
 use lambda_emulate::run::{
     ComponentPolicy, IntegerChoice, Pass, RunOptions, RunTokenizer, Runner, hold_vocabulary,
 };
 use lambda_emulate::{Choice, Sampler, TokenId};
-use lambda_library::StandardLibrary;
 use lambda_library::components::control::sample::{LengthLimit, SamplingTable, TableOptions};
-use lambda_library::components::model::llama::ModelForward;
-use lambda_library::components::model::llama::components::Sample;
-use lambda_library::components::text::token::{Entry, Vocabulary};
+use lambda_library::components::model::llama::components::{HeldSamplingTable, Sample};
+use lambda_library::components::model::llama::{ModelForward, ModelWeights};
+use lambda_library::components::text::token::{Entry, HeldVocabulary, Vocabulary};
 use lambda_library::cost::DEFAULT_NODE_LIMIT;
 use lambda_library::evaluation::{ComponentIdentity, HeldName, Policy, Stage};
 use lambda_library::number::Natural;
+use lambda_library::{Library, StandardLibrary};
 
 use crate::failure::{Failure, file_failed};
 use crate::files::stored_ledger;
@@ -131,7 +132,43 @@ fn generate<Q: Policy, P: Pass>(
     Ok(positions)
 }
 
+/// What a staged run reads and holds before its first step.
+struct Held {
+    model: FloatModel,
+    integer: IntegerModel,
+    weights: ModelWeights,
+    vocabulary: Rc<Vocabulary>,
+    library: Library,
+    held_vocabulary: HeldVocabulary,
+    table: Option<HeldSamplingTable>,
+}
+
+/// What a run of its steps leaves to report.
+struct Steps {
+    text: Vec<u8>,
+    positions: usize,
+    journal: Journal,
+    ledger: Ledger,
+    stored: Ledger,
+    session: u64,
+    taken: Duration,
+}
+
 fn run(request: &Staged) -> Result<(), Failure> {
+    let Held { model, integer, weights, vocabulary, mut library, held_vocabulary, table } =
+        read(request)?;
+    if let Some(window) = request.window {
+        let held = (&vocabulary, &held_vocabulary);
+        return windowed(request, window, (&integer, weights, table.as_ref()), held, &mut library);
+    }
+    let held_float = HeldFloatModel::new(&model);
+    let held = (&held_float, &held_vocabulary, table.as_ref());
+    let steps = run_steps(request, (&model, &integer, &weights), &vocabulary, held, &mut library)?;
+    report(request, steps, (&weights, &held_float, &held_vocabulary, table.as_ref()), &library)
+}
+
+/// Reads the model and its tokenizer and holds what every run needs.
+fn read(request: &Staged) -> Result<Held, Failure> {
     let read = |path: &str| std::fs::read(path).map_err(|error| file_failed!("{path}: {error}"));
     let model = read_checkpoint(&read(&request.checkpoint)?)
         .map_err(|error| file_failed!("{}: {error}", request.checkpoint))?
@@ -142,7 +179,6 @@ fn run(request: &Staged) -> Result<(), Failure> {
     let integer = IntegerModel::quantise(&model, QuantiseOptions::STORIES_260K)
         .map_err(|error| error.to_string())?;
     let weights = integer.model_weights().map_err(|error| error.to_string())?;
-    let held_float = HeldFloatModel::new(&model);
     let StandardLibrary { mut library, .. } = StandardLibrary::new();
     let held_vocabulary = hold_vocabulary(
         &mut library,
@@ -167,18 +203,31 @@ fn run(request: &Staged) -> Result<(), Failure> {
     } else {
         None
     };
-    if let Some(window) = request.window {
-        let held = (&vocabulary, &held_vocabulary);
-        return windowed(request, window, (&integer, weights, table.as_ref()), held, &mut library);
-    }
-    let mut choice = match &table {
+    Ok(Held { model, integer, weights, vocabulary, library, held_vocabulary, table })
+}
+
+/// Runs the model's steps on the library's components, checking every
+/// position against the native pass.
+fn run_steps(
+    request: &Staged,
+    (model, integer, weights): (&FloatModel, &IntegerModel, &ModelWeights),
+    vocabulary: &Vocabulary,
+    (held_float, held_vocabulary, table): (
+        &HeldFloatModel,
+        &HeldVocabulary,
+        Option<&HeldSamplingTable>,
+    ),
+    library: &mut Library,
+) -> Result<Steps, Failure> {
+    let drawn = table.is_some();
+    let mut choice = match table {
         Some(table) => IntegerChoice::Drawn { table, state: Natural::from(request.seed) },
         None => IntegerChoice::Greatest,
     };
     let float_choice =
         if drawn { Choice::Temperature(request.temperature) } else { Choice::Greedy };
     let mut sampler = Sampler::new(float_choice, request.seed);
-    let mut stored = match &request.ledger {
+    let stored = match &request.ledger {
         Some(path) => stored_ledger(path)?,
         None => Ledger::new(),
     };
@@ -191,19 +240,19 @@ fn run(request: &Staged) -> Result<(), Failure> {
         Staging::Rules(rules)
     };
     let options = RunOptions::DEFAULT;
-    let tokenizer = Some(RunTokenizer::Vocabulary(&held_vocabulary));
+    let tokenizer = Some(RunTokenizer::Vocabulary(held_vocabulary));
     let text_bytes = request.prompt.as_bytes();
     let mut text = Vec::new();
     let started = Instant::now();
     let (positions, journal, ledger, session) = match request.definition {
         Definition::Integer => {
-            let pass = ModelForward::new(&weights);
-            let mut runner = Runner::new(&mut library, pass, tokenizer, policy, options);
-            let prompt = prompt(&mut runner, &vocabulary, text_bytes)?;
-            let mut native = IntegerForward::new(&integer);
+            let pass = ModelForward::new(weights);
+            let mut runner = Runner::new(library, pass, tokenizer, policy, options);
+            let prompt = prompt(&mut runner, vocabulary, text_bytes)?;
+            let mut native = IntegerForward::new(integer);
             let positions = generate(
                 &mut runner,
-                &vocabulary,
+                vocabulary,
                 (&prompt, request.tokens),
                 &mut text,
                 |token, logits| {
@@ -219,13 +268,13 @@ fn run(request: &Staged) -> Result<(), Failure> {
             (positions, journal, ledger, session)
         }
         Definition::Float => {
-            let pass = FloatComponentForward::new(&held_float);
-            let mut runner = Runner::new(&mut library, pass, tokenizer, policy, options);
-            let prompt = prompt(&mut runner, &vocabulary, text_bytes)?;
-            let mut native = FloatForward::new_with(&model, Mathematics::Defined);
+            let pass = FloatComponentForward::new(held_float);
+            let mut runner = Runner::new(library, pass, tokenizer, policy, options);
+            let prompt = prompt(&mut runner, vocabulary, text_bytes)?;
+            let mut native = FloatForward::new_with(model, Mathematics::Defined);
             let positions = generate(
                 &mut runner,
-                &vocabulary,
+                vocabulary,
                 (&prompt, request.tokens),
                 &mut text,
                 |token, scores| {
@@ -241,11 +290,29 @@ fn run(request: &Staged) -> Result<(), Failure> {
             (positions, journal, ledger, session)
         }
     };
+    let taken = started.elapsed();
+    Ok(Steps { text, positions, journal, ledger, stored, session, taken })
+}
+
+/// Prints the text, what the run took and its ledger, adds the ledger to
+/// the stored one, and does what the request asks of the journal.
+fn report(
+    request: &Staged,
+    steps: Steps,
+    (weights, held_float, held_vocabulary, table): (
+        &ModelWeights,
+        &HeldFloatModel,
+        &HeldVocabulary,
+        Option<&HeldSamplingTable>,
+    ),
+    library: &Library,
+) -> Result<(), Failure> {
+    let Steps { text, positions, journal, ledger, mut stored, session, taken } = steps;
     println!("{}\n", String::from_utf8_lossy(&text));
     println!(
         "{positions} positions of the {} pass in {:.1} s; the library's store holds {} nodes\n",
         request.definition,
-        started.elapsed().as_secs_f64(),
+        taken.as_secs_f64(),
         library.store().len()
     );
     print!("{ledger}");
@@ -259,21 +326,21 @@ fn run(request: &Staged) -> Result<(), Failure> {
     }
     if request.checks_journal() || request.write_chain.is_some() || request.timelapse.is_some() {
         let mut held = match request.definition {
-            Definition::Integer => HeldTable::llama(&weights),
-            Definition::Float => HeldTable::float_llama(&held_float),
+            Definition::Integer => HeldTable::llama(weights),
+            Definition::Float => HeldTable::float_llama(held_float),
         };
-        held.vocabulary(&held_vocabulary, DEFAULT_NODE_LIMIT);
-        if let Some(table) = &table {
+        held.vocabulary(held_vocabulary, DEFAULT_NODE_LIMIT);
+        if let Some(table) = table {
             held.sampling(table, DEFAULT_NODE_LIMIT);
         }
         if let Some(path) = &request.write_chain {
-            write_chain(request, path, &journal, &library, &held)?;
+            write_chain(request, path, &journal, library, &held)?;
         }
         if let Some(directory) = &request.timelapse {
-            draw_timelapse(request, directory, &journal, &library, &held)?;
+            draw_timelapse(request, directory, &journal, library, &held)?;
         }
         if request.checks_journal() {
-            check_journal(request, journal, session, &library, &held)?;
+            check_journal(request, journal, session, library, &held)?;
         }
     }
     std::io::stdout().flush().map_err(|error| file_failed!("standard output: {error}"))
