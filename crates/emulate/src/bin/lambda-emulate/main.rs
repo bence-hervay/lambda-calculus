@@ -10,6 +10,7 @@ mod files;
 mod huggingface;
 mod llama;
 mod llama2c;
+mod seconds;
 mod shown;
 mod values;
 

@@ -1,5 +1,6 @@
 //! `bitnet inspect`: what a `BitNet`'s directory holds.
 
+use crate::seconds::seconds;
 use std::time::Instant;
 
 use clap::Args;
@@ -35,15 +36,15 @@ impl Inspect {
         let started = Instant::now();
         let bytes = read_checkpoint_bytes(directory)?;
         let (files, checkpoint) = read_checkpoint(&bytes)?;
-        println!("read the checkpoint's files in {:.2?}", started.elapsed());
+        println!("read the checkpoint's files in {}", seconds(started.elapsed()));
         print_tensors(&files, &checkpoint);
         let started = Instant::now();
         let tensors =
             BitNetTensors::new(&config, &checkpoint).map_err(|error| error.to_string())?;
         println!(
             "every tensor is a weight of the model and every weight a tensor of the checkpoint; \
-         every packed byte holds four ternary weights and every scale is finite ({:.2?})",
-            started.elapsed()
+         every packed byte holds four ternary weights and every scale is finite ({})",
+            seconds(started.elapsed())
         );
         let started = Instant::now();
         println!(
@@ -75,14 +76,14 @@ impl Inspect {
         }
         let all: u64 = totals.iter().sum();
         println!(
-            "ternary weights {all}: -1 {} ({:.2}%), 0 {} ({:.2}%), +1 {} ({:.2}%), counted in {:.2?}",
+            "ternary weights {all}: -1 {} ({:.2}%), 0 {} ({:.2}%), +1 {} ({:.2}%), counted in {}",
             totals[0],
             totals[0] as f64 * 100.0 / all as f64,
             totals[1],
             totals[1] as f64 * 100.0 / all as f64,
             totals[2],
             totals[2] as f64 * 100.0 / all as f64,
-            started.elapsed()
+            seconds(started.elapsed())
         );
         let started = Instant::now();
         let embedding = tensors.embedding();
@@ -102,9 +103,9 @@ impl Inspect {
         let mut values = vec![0.0; tensors.final_norm().columns()];
         tensors.final_norm().read_row(0, &mut values).map_err(|error| error.to_string())?;
         println!(
-            "the embedding's {} rows and the {gains} gains are finite ({:.2?})",
+            "the embedding's {} rows and the {gains} gains are finite ({})",
             embedding.rows(),
-            started.elapsed()
+            seconds(started.elapsed())
         );
         Ok(())
     }

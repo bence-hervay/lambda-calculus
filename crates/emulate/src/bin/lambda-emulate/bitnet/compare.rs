@@ -1,6 +1,7 @@
 //! `bitnet compare`: the pass held against a reference's scores and streams,
 //! case by case, in each format.
 
+use crate::seconds::seconds;
 use std::time::Instant;
 
 use clap::Args;
@@ -442,6 +443,6 @@ fn classifiers(embedding: &Embedding) -> Result<(Classifier<53, 11>, Classifier<
     let single = Classifier::new(embedding, ClassifyOptions::DEFAULT);
     let classifiers =
         double.and_then(|double| Ok((double, single?))).map_err(|error| error.to_string())?;
-    eprintln!("made the classifiers in {:.2?}", started.elapsed());
+    eprintln!("made the classifiers in {}", seconds(started.elapsed()));
     Ok(classifiers)
 }

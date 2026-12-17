@@ -79,7 +79,7 @@ SmolLM2 from its Hugging Face directory:
 $ lambda-emulate llama encode models/SmolLM2-135M "The capital of France is"
 504 3575 282 4649 314
 $ lambda-emulate llama generate models/SmolLM2-135M --ids 504,3575,282,4649,314 --tokens 8
-read models/SmolLM2-135M in 516.22ms
+read models/SmolLM2-135M in 0.5 s
  the capital of the country.
 
 
@@ -90,7 +90,7 @@ BitNet b1.58 2B, its pass in binary64:
 
 ```console
 $ lambda-emulate bitnet generate models/bitnet-b1.58-2B-4T --prompt "The capital of France is" --tokens 8
-read models/bitnet-b1.58-2B-4T in 1.74s; 2.55 GB resident
+read models/bitnet-b1.58-2B-4T in 1.7 s; 2.55 GB resident
 <|begin_of_text|>The capital of France is Paris. Paris is a city that is
 13 positions of the binary64 pass, 6 of them the prompt's, in 6.7 s, 0.516 s a position
 $ lambda-emulate bitnet inspect nowhere; echo "exit $?"

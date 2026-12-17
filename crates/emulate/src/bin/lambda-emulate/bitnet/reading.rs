@@ -1,5 +1,6 @@
 //! Reading a `BitNet`'s directory and a reference's cases.
 
+use crate::seconds::seconds;
 use std::time::Instant;
 
 use lambda_emulate::TokenId;
@@ -57,7 +58,7 @@ pub fn with_model<T>(
     let tensors = BitNetTensors::new(&config, &checkpoint).map_err(|error| error.to_string())?;
     let model = BitNetModel::new(&config, &tensors).map_err(|error| error.to_string())?;
     let resident = Resident::read().map_or(0.0, |memory| memory.now.gigabytes());
-    eprintln!("read {directory} in {:.2?}; {resident:.2} GB resident", started.elapsed());
+    eprintln!("read {directory} in {}; {resident:.2} GB resident", seconds(started.elapsed()));
     work(&model)
 }
 

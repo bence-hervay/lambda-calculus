@@ -1,5 +1,6 @@
 //! `llama inspect`: what a Llama's directory from Hugging Face holds.
 
+use crate::seconds::seconds;
 use std::time::Instant;
 
 use clap::Args;
@@ -77,8 +78,8 @@ impl Inspect {
             let entries =
                 weights.embedding.entries().len() + layer_entries + weights.final_norm.len();
             println!(
-                "read into a FloatModel: {entries} weights of f32 in {:.2?}",
-                started.elapsed()
+                "read into a FloatModel: {entries} weights of f32 in {}",
+                seconds(started.elapsed())
             );
         }
         let tokenizer = read_tokenizer(directory)?;

@@ -54,6 +54,7 @@
 //! form as lists of integers in a store of terms, and says how many nodes
 //! the whole matrix would take.
 
+use crate::seconds::seconds;
 use std::collections::BTreeMap;
 use std::time::Instant;
 
@@ -740,7 +741,7 @@ fn report(model: &BitNetModel<'_>, reference: &str, options: &Classifier) -> Res
     let started = Instant::now();
     let survey = Survey::new(model);
     survey.print();
-    eprintln!("surveyed the embedding in {:.2?}", started.elapsed());
+    eprintln!("surveyed the embedding in {}", seconds(started.elapsed()));
     let started = Instant::now();
     let names = case_names(reference, options.cases.as_deref())?;
     let cases = names
@@ -765,7 +766,7 @@ fn report(model: &BitNetModel<'_>, reference: &str, options: &Classifier) -> Res
         gaps.first().copied().unwrap_or(0.0),
         gaps.get(gaps.len() / 2).copied().unwrap_or(0.0)
     );
-    eprintln!("ran the binary64 pass in {:.2?}", started.elapsed());
+    eprintln!("ran the binary64 pass in {}", seconds(started.elapsed()));
     let tokens = model.shape().vocabulary();
     let exact_bits = survey.exact_bits();
     let lowest = vec![survey.lowest; tokens];
@@ -824,7 +825,7 @@ fn report(model: &BitNetModel<'_>, reference: &str, options: &Classifier) -> Res
     for line in &sizes {
         println!("{line}");
     }
-    eprintln!("measured in {:.2?}", started.elapsed());
+    eprintln!("measured in {}", seconds(started.elapsed()));
     if let Some(memory) = Resident::read() {
         println!("peak resident memory {:.2} GB", memory.peak.gigabytes());
     }

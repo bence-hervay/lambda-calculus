@@ -1,5 +1,6 @@
 //! Reading a Llama's directory and prose.
 
+use crate::seconds::seconds;
 use std::time::Instant;
 
 use lambda_emulate::huggingface::tokenizer::read_tokenizer_file;
@@ -23,7 +24,7 @@ pub fn read_model(directory: &str) -> Result<(FloatModel, Vec<Vec<u8>>), Failure
     let tokenizer = read_tokenizer_file(&read_file(directory, "tokenizer.json")?)
         .map_err(|error| format!("tokenizer.json: {error}"))?;
     let parts = tokenizer_parts(&tokenizer).map_err(|error| format!("tokenizer.json: {error}"))?;
-    eprintln!("read {directory} in {:.2?}", started.elapsed());
+    eprintln!("read {directory} in {}", seconds(started.elapsed()));
     Ok((model, parts.tokens))
 }
 
