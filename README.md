@@ -192,6 +192,8 @@ any journal entry rebuilds as a term and reduces on its own.
 | SmolLM2-1.7B | float and integer passes choose the same tokens | 1.6·10¹¹ beta-steps |
 | BitNet b1.58 2B | binary64 within 2·10⁻¹³ of the reference | 6.8·10¹⁰ beta-steps |
 
+<sub>stories260K's count is from 17 December 2026, the others from 13 December, before later definitions made the components cheaper.</sub>
+
 ```sh
 # stories260K as one program, choosing the greatest score at every token
 cargo run --release -p lambda-emulate -- llama2c staged models/stories260K/stories260K.bin models/stories260K/tok512.bin \
