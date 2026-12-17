@@ -45,7 +45,7 @@ shade.
 <sub>The page after the model's first token: its Tromp diagram up close, every pixel a texture (left), and the same diagram from afar (right).</sub>
 
 ![BitNet b1.58 2B writing its continuation into a display, as terms](docs/images/bitnet-lambda-display.gif)
-<sub>BitNet b1.58 2B continuing *Lambda calculus is one of the most*, each token appended to a 32 × 8 text display by the display's own term.</sub>
+<sub>BitNet b1.58 2B continuing *Lambda calculus is one of the most*, each token appended to a 32 × 8 text display by the display's own term, which wraps by character as a terminal does.</sub>
 
 ## Where it stands
 
