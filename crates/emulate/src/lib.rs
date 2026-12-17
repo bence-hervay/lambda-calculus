@@ -32,6 +32,12 @@
 //!    as one term, which [`run::timelapse`] draws and [`run::pages`] reads
 //!    the pages of.
 //!
+//! The `lambda-emulate` program takes these steps on a model's files, a
+//! family of commands a format (`llama2c`, `llama`, `bitnet`) and
+//! `continuations`, what a model's plain pass writes after each prompt of
+//! a file; `lambda-emulate --help` lists them, and `docs/models.md` says
+//! where each model's files come from.
+//!
 //! # The parts
 //!
 //! | module         | what it is for                                                        |
