@@ -8,18 +8,18 @@ use crate::ProductForm;
 use crate::TokenId;
 use crate::components::control::generate::ShowType;
 use crate::components::control::sample::{LengthLimit, SamplingTable, TableOptions};
+#[cfg(test)]
+use crate::components::model::bitnet::checks::small_layer;
+use crate::components::model::bitnet::checks::{bfloat, trits};
 use crate::components::model::bitnet::classifier::{ClassifyOptions, Reach};
 use crate::components::model::bitnet::components::Choose;
 use crate::components::model::bitnet::components::Scored;
 use crate::components::model::bitnet::embedding::Embedding;
 use crate::components::model::bitnet::matrix::TernaryMatrix;
 use crate::components::model::bitnet::model::ModelWeights;
-#[cfg(test)]
-use crate::components::model::bitnet::small_layer;
 use crate::components::model::bitnet::weights::{
     AttentionWeights, ClassifierWeights, FeedForwardWeights, LayerWeights,
 };
-use crate::components::model::bitnet::{bfloat, trits};
 use crate::components::model::llama::components::SamplingTerm;
 use crate::components::model::llama::{Shape, Sizes};
 use crate::cost::DEFAULT_NODE_LIMIT;

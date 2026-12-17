@@ -6,6 +6,9 @@ use std::fmt::Debug;
 
 use lambda_reduce::Fuel;
 
+use super::checks::{
+    bfloat, small_cache, small_classifier, small_embedding, small_layer, small_streams,
+};
 use super::classifier::{
     Classifier, ClassifierError, ClassifyOptions, FirstPassRows, RowBound, ScoreBounds,
 };
@@ -18,10 +21,7 @@ use super::{
     BfloatRows, ClassifierWeights, Embedding, FeedForwardParts, FeedForwardWeights, FirstPassTerm,
     ScaledTernaryRows, ScoreBoundsTerm, TernaryMatrix, TernaryMatrixError, TernaryRow, Trit,
 };
-use super::{
-    ModelWeights, Part, WeightsError, bfloat, held, small_cache, small_classifier, small_embedding,
-    small_layer, small_streams,
-};
+use super::{ModelWeights, Part, WeightsError, held};
 use crate::StandardLibrary;
 use crate::TokenId;
 use crate::components::ComponentGroup;
@@ -558,7 +558,6 @@ fn drawn_classifier(seed: u64, tokens: usize, columns: usize) -> (Embedding, Vec
         state ^= state << 13;
         state ^= state >> 7;
         state ^= state << 17;
-        #[allow(clippy::cast_precision_loss)]
         let unit = (state >> 11) as f64 / (1_u64 << 53) as f64;
         2.0 * unit - 1.0
     };

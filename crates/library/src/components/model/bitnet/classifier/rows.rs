@@ -28,9 +28,7 @@ fn floor_log2(x: f64) -> i32 {
 fn rounded(weight: Bfloat16, scale: i32) -> i64 {
     let quotient = (weight.to_f64() * power_of_two(-scale)).round_ties_even();
     assert!(quotient.abs() < 2_f64.powi(62), "a weight past 62 bits at 2^{scale}");
-    #[allow(clippy::cast_possible_truncation)]
-    let integer = quotient as i64;
-    integer
+    quotient as i64
 }
 
 /// The least scale at which every weight of `row` rounds to an integer
