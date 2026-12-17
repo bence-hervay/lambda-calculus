@@ -95,3 +95,8 @@ pub use error::{Error, SyntaxError, SyntaxErrorKind, UnboundIndex};
 pub use source::{ColumnNumber, LineNumber, Location, Span};
 pub use text::printer::{TextLength, TextLimit, TextTooLong};
 pub use text::{LambdaSymbol, de_bruijn, entries, named, source};
+
+/// The README's examples, compiled and run as doctests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;
