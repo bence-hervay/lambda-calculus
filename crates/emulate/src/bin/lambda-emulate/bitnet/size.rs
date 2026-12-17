@@ -1,4 +1,4 @@
-//! `size`: how long the term of the model is in binary lambda calculus, as
+//! `bitnet size`: how long the term of the model is in binary lambda calculus, as
 //! the library's `BitNet` holds it for a staged run in `--format`
 //! (binary64 by default): every constant the run binds, its matrices, its
 //! norms' gains, its rotary angles, its classifier and its embedding,
@@ -8,6 +8,7 @@
 
 use std::time::Instant;
 
+use clap::Args;
 use lambda_emulate::bitnet::library::{HoldOptions, model_weights};
 use lambda_emulate::bitnet::size::model_bits;
 use lambda_emulate::bitnet::{BitNetModel, Float};
@@ -18,33 +19,48 @@ use lambda_library::{Floating, StandardLibrary};
 use lambda_syntax::blc::encoded_length;
 use lambda_term::NodeLimit;
 
-use crate::format::Format;
-use crate::reading::{read_pipeline, with_model};
+use super::format::Format;
+use super::reading::{read_pipeline, with_model};
+use crate::failure::Failure;
 
 /// The most nodes the vocabulary's term takes.
 const VOCABULARY_LIMIT: NodeLimit = NodeLimit::nodes(50_000_000);
 
-pub fn size(directory: &str, arguments: &[String]) -> Result<(), String> {
-    let mut format = Format::Binary64;
-    let mut arguments = arguments.iter();
-    while let Some(option) = arguments.next() {
-        let value = arguments.next().ok_or_else(|| format!("`{option}` needs a value"))?;
-        match option.as_str() {
-            "--format" => format = Format::parse(value)?,
-            _ => return Err(format!("`{option}` is not an option")),
-        }
+/// Measure how long a `BitNet`'s term is in binary lambda calculus
+///
+/// The term as the library's `BitNet` holds it for a staged run: every
+/// constant the run binds, its matrices, its norms' gains, its rotary
+/// angles, its classifier and its embedding, measured a row at a time
+/// without building the whole; then the term of the tokenizer's
+/// vocabulary, which a run that shows its text holds too, and the step's
+/// definition as the library links it.
+#[derive(Args, Debug)]
+#[command(after_help = "Needs: a BitNet's directory (docs/models.md).\n\
+                        Example: lambda-emulate bitnet size bitnet-b1.58-2B-4T")]
+pub struct Size {
+    /// The model's directory
+    directory: String,
+    /// The format the model's numbers are held in
+    #[arg(long, default_value_t = Format::Binary64)]
+    format: Format,
+}
+
+impl Size {
+    /// Prints the term's length, part by part.
+    pub fn run(&self) -> Result<(), Failure> {
+        let (directory, format) = (self.directory.as_str(), self.format);
+        with_model(directory, |model| match format {
+            Format::Binary64 => measure::<f64, 53, 11>(model, directory),
+            Format::Binary32 => measure::<f32, 24, 8>(model, directory),
+        })
     }
-    with_model(directory, |model| match format {
-        Format::Binary64 => measure::<f64, 53, 11>(model, directory),
-        Format::Binary32 => measure::<f32, 24, 8>(model, directory),
-    })
 }
 
 /// Measures the model held in `F`, binary`P`,`W` in the library.
 fn measure<F: Float, const P: usize, const W: usize>(
     model: &BitNetModel<'_>,
     directory: &str,
-) -> Result<(), String>
+) -> Result<(), Failure>
 where
     Floating<P, W>: FixedExponential,
 {

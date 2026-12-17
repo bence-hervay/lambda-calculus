@@ -1,4 +1,4 @@
-//! `classifier`: whether the best token can be found without scoring every
+//! `bitnet classifier`: whether the best token can be found without scoring every
 //! token in binary64.
 //!
 //! The plan it measures: score every token in integers, with a bound
@@ -57,6 +57,7 @@
 use std::collections::BTreeMap;
 use std::time::Instant;
 
+use clap::Args;
 use lambda_emulate::TokenId;
 use lambda_emulate::bitnet::{BitNetForward, BitNetModel, StreamStage};
 use lambda_emulate::memory::Resident;
@@ -64,9 +65,10 @@ use lambda_library::typed::{List, Signed};
 use lambda_library::{Encoding, Integer};
 use lambda_term::TermStore;
 
-use crate::compare::best;
-use crate::reading::{case_names, read_ids, with_model};
-use crate::threads::run_on_threads;
+use super::compare::best;
+use super::reading::{case_names, read_ids, with_model};
+use super::threads::run_on_threads;
+use crate::failure::{Failure, refused};
 
 /// How many rows of the embedding a job scores.
 const ROWS_A_JOB: usize = 256;
@@ -75,91 +77,75 @@ const ROWS_A_JOB: usize = 256;
 /// measure the size of the whole.
 const ROWS_A_SAMPLE: usize = 64;
 
-struct Options {
+/// Measure whether a `BitNet`'s best token can be found scoring few tokens in
+/// binary64
+///
+/// Reads only the reference's `ids.txt`, runs the binary64 pass on the
+/// same positions, and measures there how many tokens a bound on integer
+/// scores leaves to be scored in binary64: every token scored in integers
+/// with a bound proved on how far each integer score can be from binary64's,
+/// a second pass with exact weights on those left, and binary64 on what it
+/// leaves. The module's documentation proves the bound.
+///
+/// Prints the embedding's exponents and the bits its weights need as
+/// integers at one scale, then a line of the table for the exact weights
+/// at each fraction, and for each width at one scale and at a scale a row
+/// at each fraction: the bits the rounded stream and the integer sums
+/// reach, the bound, how many candidates there are at the reference's
+/// positions, whether binary64's best was always among them, the same for
+/// the second pass, and how often the greatest integer score alone was
+/// binary64's best.
+#[derive(Args, Debug)]
+#[command(
+    after_help = "Needs: a BitNet's directory and a reference made by reference_logits.py (docs/models.md).\n\
+                        Example: lambda-emulate bitnet classifier bitnet-b1.58-2B-4T \
+                        reference/bitnet-b1.58-2B-4T-binary64"
+)]
+pub struct Classifier {
+    /// The model's directory
+    directory: String,
+    /// The reference's directory of cases
+    reference: String,
+    /// How many jobs run at once
+    #[arg(long, default_value_t = 1, value_parser = clap::builder::RangedU64ValueParser::<usize>::new().range(1..))]
     threads: usize,
+    /// The fractional bits of the stream, between commas, each at most 24
+    #[arg(long, value_delimiter = ',', default_values_t = [6, 8, 10, 12, 14],
+          value_parser = clap::builder::RangedU64ValueParser::<u32>::new().range(..=24))]
     fractions: Vec<u32>,
-    /// The widths at one scale.
+    /// The widths of the weights at one scale, between commas, each from 2
+    /// to 30 bits
+    #[arg(long, value_delimiter = ',', default_values_t = [8, 10, 12],
+          value_parser = clap::builder::RangedU64ValueParser::<u32>::new().range(2..=30))]
     widths: Vec<u32>,
-    /// The widths at a scale a row.
+    /// The widths of the weights at a scale a row, between commas, each from
+    /// 2 to 30 bits
+    #[arg(long, value_delimiter = ',', default_values_t = [4, 5, 6, 7, 8, 10, 12],
+          value_parser = clap::builder::RangedU64ValueParser::<u32>::new().range(2..=30))]
     row_widths: Vec<u32>,
-    /// The fraction of the second pass, with exact weights, if there is one.
+    /// The fractional bits of the second pass, with exact weights, at most
+    /// 24, or `none` for no second pass
+    #[arg(long, default_value = "14", value_parser = second)]
     second: Option<u32>,
-    /// Whether to measure each form of the weights as a term.
+    /// Also write every 64th row of each form as lists of integers in a
+    /// store of terms, and say how many nodes the whole matrix would take
+    #[arg(long)]
     sizes: bool,
+    /// The cases to read, by name between commas; all by default
+    #[arg(long, value_delimiter = ',')]
     cases: Option<Vec<String>>,
 }
 
-/// Numbers between commas; `none` for none.
-fn numbers(value: &str, what: &str) -> Result<Vec<u32>, String> {
+/// The fraction of a second pass, at most 24 bits, or `none`.
+fn second(value: &str) -> Result<Option<u32>, String> {
     if value == "none" {
-        return Ok(Vec::new());
+        return Ok(None);
     }
-    value
-        .split(',')
-        .map(|word| word.parse().map_err(|_| format!("`{word}` is no {what}")))
-        .collect()
-}
-
-/// Widths of weights, each from 2 to 30 bits.
-fn widths(value: &str) -> Result<Vec<u32>, String> {
-    let widths = numbers(value, "width")?;
-    match widths.iter().find(|&&width| !(2..=30).contains(&width)) {
-        Some(width) => Err(format!("a width of {width} bits is outside 2 to 30")),
-        None => Ok(widths),
+    match value.parse() {
+        Ok(fraction) if fraction <= 24 => Ok(Some(fraction)),
+        Ok(fraction) => Err(format!("{fraction} fractional bits is past the 24 this mode allows")),
+        Err(_) => Err(format!("`{value}` is no number of fractional bits")),
     }
-}
-
-/// Fractions of the stream, each at most 24 bits.
-fn fractions(value: &str) -> Result<Vec<u32>, String> {
-    let fractions = numbers(value, "number of fractional bits")?;
-    match fractions.iter().find(|&&fraction| fraction > 24) {
-        Some(fraction) => {
-            Err(format!("{fraction} fractional bits is past the 24 this mode allows"))
-        }
-        None => Ok(fractions),
-    }
-}
-
-fn options(arguments: &[String]) -> Result<Options, String> {
-    let mut options = Options {
-        threads: 1,
-        fractions: vec![6, 8, 10, 12, 14],
-        widths: vec![8, 10, 12],
-        row_widths: vec![4, 5, 6, 7, 8, 10, 12],
-        second: Some(14),
-        sizes: false,
-        cases: None,
-    };
-    let mut arguments = arguments.iter();
-    while let Some(option) = arguments.next() {
-        if option == "--sizes" {
-            options.sizes = true;
-            continue;
-        }
-        let value = arguments.next().ok_or_else(|| format!("`{option}` needs a value"))?;
-        match option.as_str() {
-            "--threads" => {
-                options.threads = value
-                    .parse()
-                    .ok()
-                    .filter(|&threads| threads > 0)
-                    .ok_or_else(|| format!("`{value}` is no number of threads"))?;
-            }
-            "--fractions" => options.fractions = fractions(value)?,
-            "--widths" => options.widths = widths(value)?,
-            "--row-widths" => options.row_widths = widths(value)?,
-            "--second" => {
-                options.second = match fractions(value)?.as_slice() {
-                    [] => None,
-                    [fraction] => Some(*fraction),
-                    _ => return Err("`--second` takes one fraction or none".to_owned()),
-                };
-            }
-            "--cases" => options.cases = Some(value.split(',').map(str::to_owned).collect()),
-            _ => return Err(format!("`{option}` is not an option")),
-        }
-    }
-    Ok(options)
 }
 
 /// `2^exponent` in binary64, exactly.
@@ -342,7 +328,7 @@ fn positions(
     model: &BitNetModel<'_>,
     prompt: &[TokenId],
     generated: &[TokenId],
-) -> Result<Vec<Position>, String> {
+) -> Result<Vec<Position>, Failure> {
     let mut forward = BitNetForward::<f64>::new(model);
     let mut found = Vec::new();
     let feed = |forward: &mut BitNetForward<'_, f64>, token: TokenId| {
@@ -750,7 +736,7 @@ impl Exact {
     }
 }
 
-fn report(model: &BitNetModel<'_>, reference: &str, options: &Options) -> Result<(), String> {
+fn report(model: &BitNetModel<'_>, reference: &str, options: &Classifier) -> Result<(), Failure> {
     let started = Instant::now();
     let survey = Survey::new(model);
     survey.print();
@@ -786,7 +772,7 @@ fn report(model: &BitNetModel<'_>, reference: &str, options: &Options) -> Result
     let exact = match exact_bits {
         0..=31 => Exact::Narrow(IntegerWeights::new(model, "exact".to_owned(), &lowest, false)),
         32..=62 => Exact::Wide(IntegerWeights::new(model, "exact".to_owned(), &lowest, false)),
-        _ => return Err(format!("{exact_bits} bits a weight is past the 62 this mode holds")),
+        _ => return Err(refused!("{exact_bits} bits a weight is past the 62 this mode holds")),
     };
     let columns = model.shape().width();
     let second = options.second.map(|fraction| exact.scored(&positions, fraction, options.threads));
@@ -845,7 +831,9 @@ fn report(model: &BitNetModel<'_>, reference: &str, options: &Options) -> Result
     Ok(())
 }
 
-pub fn classifier(directory: &str, reference: &str, arguments: &[String]) -> Result<(), String> {
-    let options = options(arguments)?;
-    with_model(directory, |model| report(model, reference, &options))
+impl Classifier {
+    /// Prints the table of every form of the classifier.
+    pub fn run(&self) -> Result<(), Failure> {
+        with_model(&self.directory, |model| report(model, &self.reference, self))
+    }
 }

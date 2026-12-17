@@ -3,6 +3,7 @@
 //! applied one by one, or as one lambda term. Each family of model files
 //! has its commands; `docs/models.md` says where the files come from.
 
+mod bitnet;
 mod failure;
 mod files;
 mod huggingface;
@@ -34,6 +35,10 @@ enum Command {
     /// checkpoint and tokenizer
     #[command(subcommand)]
     Llama(llama::Command),
+    /// `BitNet` b1.58 released on Hugging Face: a directory of its
+    /// configuration, checkpoint and tokenizer
+    #[command(subcommand)]
+    Bitnet(bitnet::Command),
 }
 
 fn main() -> ExitCode {
@@ -41,6 +46,7 @@ fn main() -> ExitCode {
     let outcome = match &command_line.command {
         Command::Llama2c(command) => command.run(),
         Command::Llama(command) => command.run(),
+        Command::Bitnet(command) => command.run(),
     };
     match outcome {
         Ok(()) => ExitCode::SUCCESS,

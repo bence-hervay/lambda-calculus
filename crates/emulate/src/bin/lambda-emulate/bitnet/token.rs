@@ -1,4 +1,4 @@
-//! `token`: one step of the model as terms. The model is made into the
+//! `bitnet token`: one step of the model as terms. The model is made into the
 //! library's `BitNet` ([`model_weights`]), its matrices, the classifier's
 //! rows and the embedding held natively and entered a row at a time for
 //! the application that reads it, and run through a staged run of the
@@ -27,6 +27,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::time::Instant;
 
+use clap::Args;
 use lambda_emulate::bitnet::library::{HoldOptions, model_weights};
 use lambda_emulate::bitnet::{BitNetForward, BitNetModel, Float, StreamStage};
 use lambda_emulate::evidence::Ledger;
@@ -45,8 +46,10 @@ use lambda_reduce::{CollectionPolicy, CompactionPolicy, Fuel, MachineOptions, Se
 use lambda_syntax::graph::ByteLimit;
 use lambda_term::TermStore;
 
-use crate::format::Format;
-use crate::reading::{encode, parse_ids, read_ids, read_pipeline, with_model};
+use super::format::Format;
+use super::reading::{encode, read_ids, read_pipeline, with_model};
+use crate::failure::{Failure, check_failed, file_failed};
+use crate::values::Ids;
 
 /// The run's rules unless `--policy` says otherwise.
 const RULES: &str = "compare,model_bitnet_ternary_apply=descend,model_bitnet_classify=descend,\
@@ -56,47 +59,86 @@ const RULES: &str = "compare,model_bitnet_ternary_apply=descend,model_bitnet_cla
 /// the lookup is reduced on.
 const NEIGHBOURS: usize = 8;
 
-pub fn token(directory: &str, options: &[String]) -> Result<(), String> {
-    let mut ids = Vec::new();
-    let mut format = Format::Binary64;
-    let mut rules = RULES.to_owned();
-    let mut list = None;
-    let mut young = None;
-    let mut ledger = None;
-    let mut options = options.iter();
-    while let Some(option) = options.next() {
-        let value = options.next().ok_or_else(|| format!("`{option}` needs a value"))?;
-        match option.as_str() {
-            "--ids" => ids = parse_ids(value)?,
-            "--case" => ids = read_ids(value)?.0,
-            "--prompt" => ids = encode(&read_pipeline(directory)?, value)?,
-            "--ledger" => ledger = Some(value.clone()),
-            "--format" => format = Format::parse(value)?,
-            "--policy" => rules.clone_from(value),
-            "--list" => list = Some(value.clone()),
-            "--young" => young = Some(value.parse().map_err(|_| format!("`{value}` is no count"))?),
-            _ => return Err(format!("`{option}` is not an option")),
+/// Run a step of a `BitNet` as terms, every application reduced and compared
+///
+/// The model is made into the library's `BitNet`, its matrices, the
+/// classifier's rows and the embedding held natively and entered a row at
+/// a time for the application that reads it, and run through a staged run
+/// of the library: the positions before the last natively, and the last as
+/// the policy says, by default every application reduced and compared with
+/// its native definition, and every product of a matrix and a vector, the
+/// classifier and its first pass descended into, their rows and parts
+/// reduced and compared; the lookup of the token's row of the embedding is
+/// computed natively, and the run says why. Every position's final
+/// normalised stream must be the pass's to the bit, and the token its
+/// first greatest score. A prompt of several tokens reduces its last
+/// position, whose attention reads the cache the earlier ones left.
+#[derive(Args, Debug)]
+#[command(after_help = "Needs: a BitNet's directory (docs/models.md).\n\
+                        Example: lambda-emulate bitnet token bitnet-b1.58-2B-4T --ids 128000")]
+pub struct Token {
+    /// The model's directory
+    directory: String,
+    /// The prompt's ids, between commas
+    #[arg(long, group = "given")]
+    ids: Option<Ids>,
+    /// A reference's case, whose `ids.txt` gives the prompt
+    #[arg(long, group = "given")]
+    case: Option<String>,
+    /// The prompt, made tokens by the model's own tokenizer
+    #[arg(long, group = "given")]
+    prompt: Option<String>,
+    /// Add the run's ledger to the evidence in this file, made if it is not
+    /// there, so that a later run computes natively only what has been
+    /// compared on every path
+    #[arg(long)]
+    ledger: Option<String>,
+    /// The format the pass runs in
+    #[arg(long, default_value_t = Format::Binary64)]
+    format: Format,
+    /// What each component is, `rest,name=rule,…`
+    #[arg(long = "policy", default_value = RULES)]
+    rules: String,
+    /// Write every entry of the run's journal to this file, one a line
+    #[arg(long)]
+    list: Option<String>,
+    /// Collect the young objects of the session's heap alone in a window
+    /// of this many between collections of the whole heap
+    #[arg(long)]
+    young: Option<usize>,
+}
+
+impl Token {
+    /// Runs the step and prints what it took.
+    pub fn run(&self) -> Result<(), Failure> {
+        let directory = self.directory.as_str();
+        let ids = match (&self.ids, &self.case, &self.prompt) {
+            (Some(ids), _, _) => ids.0.clone(),
+            (None, Some(case), _) => read_ids(case)?.0,
+            (None, None, Some(text)) => encode(&read_pipeline(directory)?, text)?,
+            (None, None, None) => Vec::new(),
+        };
+        let (format, rules, list, young, ledger) =
+            (self.format, self.rules.clone(), self.list.clone(), self.young, self.ledger.clone());
+        if ids.is_empty() {
+            return Err(Failure::from("no prompt: --ids or --case"));
         }
+        let rules: ComponentPolicy = rules.parse().map_err(|error| format!("{error}"))?;
+        let collection = young.map_or(CollectionPolicy::DEFAULT, |young_objects| {
+            CollectionPolicy { young_objects, ..CollectionPolicy::DEFAULT }
+        });
+        println!(
+            "prompt: {} tokens, {:?}",
+            ids.len(),
+            ids.iter().map(|id| id.index()).collect::<Vec<_>>()
+        );
+        let run =
+            Run { ids: &ids, rules, collection, list: list.as_deref(), ledger: ledger.as_deref() };
+        with_model(directory, |model| match format {
+            Format::Binary64 => run.run::<f64, 53, 11>(model),
+            Format::Binary32 => run.run::<f32, 24, 8>(model),
+        })
     }
-    if ids.is_empty() {
-        return Err("no prompt: --ids or --case".to_owned());
-    }
-    let rules: ComponentPolicy = rules.parse().map_err(|error| format!("{error}"))?;
-    let collection = young.map_or(CollectionPolicy::DEFAULT, |young_objects| CollectionPolicy {
-        young_objects,
-        ..CollectionPolicy::DEFAULT
-    });
-    println!(
-        "prompt: {} tokens, {:?}",
-        ids.len(),
-        ids.iter().map(|id| id.index()).collect::<Vec<_>>()
-    );
-    let run =
-        Run { ids: &ids, rules, collection, list: list.as_deref(), ledger: ledger.as_deref() };
-    with_model(directory, |model| match format {
-        Format::Binary64 => run.run::<f64, 53, 11>(model),
-        Format::Binary32 => run.run::<f32, 24, 8>(model),
-    })
 }
 
 /// What a run is asked to do.
@@ -112,7 +154,7 @@ impl Run<'_> {
     fn run<F: Float, const P: usize, const W: usize>(
         self,
         model: &BitNetModel<'_>,
-    ) -> Result<(), String>
+    ) -> Result<(), Failure>
     where
         Floating<P, W>: FixedExponential,
     {
@@ -177,12 +219,14 @@ impl Run<'_> {
                 .collect();
             let found: Vec<u64> = stepped.stream.iter().map(|x| x.to_bits()).collect();
             if found != expected {
-                return Err(format!("at position {position}: the stream differs from the pass's"));
+                return Err(check_failed!(
+                    "at position {position}: the stream differs from the pass's"
+                ));
             }
             let greatest = (0..scores.len())
                 .fold(0, |best, index| if scores[index] > scores[best] { index } else { best });
             if stepped.token.index() != greatest {
-                return Err(format!(
+                return Err(check_failed!(
                     "at position {position}: token {} where the pass's greatest score is {greatest}",
                     stepped.token.index()
                 ));
@@ -216,16 +260,16 @@ impl Run<'_> {
         }
         if let Some(path) = ledger_path {
             let mut stored = if std::path::Path::new(path).exists() {
-                let text =
-                    std::fs::read_to_string(path).map_err(|error| format!("{path}: {error}"))?;
-                Ledger::read(&text).map_err(|error| format!("{path}: {error}"))?
+                let text = std::fs::read_to_string(path)
+                    .map_err(|error| file_failed!("{path}: {error}"))?;
+                Ledger::read(&text).map_err(|error| file_failed!("{path}: {error}"))?
             } else {
                 Ledger::new()
             };
             stored.absorb(&ledger);
             let mut text = Vec::new();
             stored.write(&mut text).map_err(|error| format!("{path}: {error}"))?;
-            std::fs::write(path, text).map_err(|error| format!("{path}: {error}"))?;
+            std::fs::write(path, text).map_err(|error| file_failed!("{path}: {error}"))?;
             println!("the ledger added to {path}");
         }
         if let Some(memory) = Resident::read() {
@@ -241,7 +285,7 @@ fn why_the_lookup_is_native(
     library: &mut lambda_library::Library,
     embedding: &Embedding,
     token: TokenId,
-) -> Result<(), String> {
+) -> Result<(), Failure> {
     let token = token.index();
     let start = token.saturating_sub(NEIGHBOURS);
     let end = (token + NEIGHBOURS + 1).min(embedding.rows());
@@ -275,7 +319,7 @@ fn why_the_lookup_is_native(
     let mut staged = Staged::new(library, compare, Fuel::UNLIMITED);
     let row = staged.apply::<Lookup>((&held, &offset)).map_err(|error| error.to_string())?;
     if row != embedding.row(token) {
-        return Err("the lookup on the cut is not the token's row".to_owned());
+        return Err(Failure::check("the lookup on the cut is not the token's row"));
     }
     println!(
         "{} reduced and compared on a cut of the table, rows {start} to {} around token {token}: \

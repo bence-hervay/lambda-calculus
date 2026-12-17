@@ -1,4 +1,4 @@
-//! `window`: generates in a rolling window as one application of the
+//! `bitnet window`: generates in a rolling window as one application of the
 //! library's loop for `BitNet`, `model_bitnet_float64_window` (or
 //! `_drawn` with `--temperature T` and `--seed S`, or `float32` with
 //! `--format binary32`). The loop's bookkeeping, the window's place and
@@ -37,6 +37,7 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
+use clap::Args;
 use lambda_emulate::bitnet::library::{HoldOptions, model_weights};
 use lambda_emulate::bitnet::{BitNetModel, Float};
 use lambda_emulate::evidence::{EvidencePolicy, Ledger, Requirement};
@@ -57,9 +58,11 @@ use lambda_library::number::FixedExponential;
 use lambda_library::{Floating, StandardLibrary};
 use lambda_reduce::Fuel;
 
-use crate::format::Format;
-use crate::reading::{encode, parse_ids, read_pipeline, with_model};
+use super::format::Format;
+use super::reading::{encode, read_pipeline, with_model};
+use crate::failure::{Failure, check_failed, file_failed};
 use crate::shown;
+use crate::values::{self, End, Ids};
 
 /// The components of the loop, staged by the rules whatever a ledger
 /// holds, so that the loop, the window and the draw are always terms.
@@ -107,96 +110,146 @@ struct Settings {
     show: Option<(Shape, Option<String>, Option<String>)>,
 }
 
-pub fn window(directory: &str, arguments: &[String]) -> Result<(), String> {
-    let pipeline = read_pipeline(directory)?;
-    let mut prompt = Vec::new();
-    let mut options = WindowOptions { count: 16, end: None, width: 64, keep: 8 };
-    let (mut temperature, mut seed, mut format) = (0.0, 0, Format::Binary64);
-    let (mut rules, mut ledger, mut check, mut list) = (RULES.to_owned(), None, false, None);
-    let (mut show, mut show_frames, mut text, mut write_ledger) = (None, None, None, None);
-    let count = |value: &str| value.parse::<u64>().map_err(|_| format!("`{value}` is no count"));
-    let mut arguments = arguments.iter();
-    while let Some(option) = arguments.next() {
-        if option == "--check" {
-            check = true;
-            continue;
+/// Generate with a `BitNet` in a rolling window, the loop reduced as terms
+///
+/// One application of the library's loop for `BitNet`,
+/// `model_bitnet_float64_window` (or `_drawn` with `--temperature`, or
+/// `float32` with `--format binary32`). The loop's bookkeeping, the
+/// window's place and next token, the choice and the draw are reduced as
+/// terms; the model's step is descended into, and each of its components
+/// is computed natively only on the evidence of the ledgers of `--ledger`
+/// (an agreeing comparison at a position after the first and none
+/// disagreeing, under the digest of its term as the library defines it
+/// now), and compared otherwise; the products and the classifier, too
+/// large to reduce whole, are descended into as `token` does.
+///
+/// The tokens and the steps must be those of the plain pass in the same
+/// format, rolled and drawn the same way, which runs first. It prints
+/// every step as it ends, with the time and the memory; every token as it
+/// is picked, with whether it is the pass's; every component's stage and
+/// why when it is first met; and at the end what the journal holds, by
+/// stage.
+///
+/// With `--show` the run is the loop that shows its text instead,
+/// `model_bitnet_float64_shown` or its drawn or `float32` kin, on a page of
+/// that many cells, every append reduced as a term.
+#[derive(Args, Debug)]
+#[command(
+    after_help = "Needs: a BitNet's directory, and ledgers of earlier runs for native steps (docs/models.md).\n\
+                        Example: lambda-emulate bitnet window bitnet-b1.58-2B-4T \
+                        --prompt 'The capital of France is' --generate 4 --ledger ledger.tsv"
+)]
+pub struct Window {
+    /// The model's directory
+    directory: String,
+    /// The prompt, made tokens by the model's own tokenizer
+    #[arg(long, conflicts_with = "ids")]
+    prompt: Option<String>,
+    /// The prompt's ids, between commas
+    #[arg(long)]
+    ids: Option<Ids>,
+    /// How many tokens to generate after the prompt
+    #[arg(long, default_value_t = 16)]
+    generate: u64,
+    /// A window of `W` positions that keeps `K` tokens when it rolls, `W,K`
+    #[arg(long, value_parser = values::window, default_value = "64,8")]
+    window: (u64, u64),
+    /// The token the run stops before, or `none`, the default
+    #[arg(long)]
+    end: Option<End>,
+    /// Draw every token at this temperature instead of choosing the
+    /// greatest score
+    #[arg(long, default_value_t = 0.0)]
+    temperature: f64,
+    /// The seed of the draw
+    #[arg(long, default_value_t = 0)]
+    seed: u64,
+    /// The format the pass runs in
+    #[arg(long, default_value_t = Format::Binary64)]
+    format: Format,
+    /// The rules a component without evidence is staged by,
+    /// `rest,name=rule,…`
+    #[arg(long = "policy", default_value = RULES)]
+    rules: String,
+    /// The ledgers whose evidence lets components be computed natively,
+    /// between commas
+    #[arg(long)]
+    ledger: Option<String>,
+    /// Rebuild every application the run reduced from the journal and
+    /// reduce it alone
+    #[arg(long)]
+    check: bool,
+    /// Write the journal's entries to this file, one a line
+    #[arg(long)]
+    list: Option<String>,
+    /// Add what every application of the run showed to the evidence in
+    /// this file, made if it does not exist, each step at a position of
+    /// its own, a disagreement too if the run ends on one
+    #[arg(long, conflicts_with = "show")]
+    write_ledger: Option<String>,
+    /// With `--prompt`, show the text on a page of `COLUMNSxROWS` cells
+    #[arg(long, value_parser = values::page)]
+    show: Option<Shape>,
+    /// Draw the page after every token, from the journal, into this
+    /// directory
+    #[arg(long, requires = "show")]
+    show_frames: Option<String>,
+}
+
+impl Window {
+    /// Generates in the window, and prints what each step took.
+    pub fn run(&self) -> Result<(), Failure> {
+        let directory = self.directory.as_str();
+        let pipeline = read_pipeline(directory)?;
+        let (width, keep) = self.window;
+        if keep == 0 || keep >= width {
+            return Err(Failure::from("a window keeps fewer tokens than it has positions"));
         }
-        let value = arguments.next().ok_or_else(|| format!("`{option}` needs a value"))?;
-        match option.as_str() {
-            "--prompt" => {
-                prompt = encode(&pipeline, value)?;
-                text = Some(value.clone());
-            }
-            "--ids" => prompt = parse_ids(value)?,
-            "--generate" => options.count = count(value)?,
-            "--window" => {
-                let (width, keep) =
-                    value.split_once(',').ok_or_else(|| format!("`{value}` is not W,K"))?;
-                (options.width, options.keep) = (count(width)?, count(keep)?);
-                if options.keep == 0 || options.keep >= options.width {
-                    return Err("a window keeps fewer tokens than it has positions".to_owned());
-                }
-            }
-            "--end" => {
-                options.end = match value.as_str() {
-                    "none" => None,
-                    id => {
-                        Some(TokenId::new(id.parse().map_err(|_| format!("`{id}` is no token"))?))
-                    }
-                }
-            }
-            "--temperature" => {
-                temperature = value.parse().map_err(|_| format!("`{value}` is no temperature"))?;
-            }
-            "--seed" => seed = count(value)?,
-            "--format" => format = Format::parse(value)?,
-            "--policy" => rules.clone_from(value),
-            "--ledger" => ledger = Some(value.clone()),
-            "--list" => list = Some(value.clone()),
-            "--show" => {
-                let (columns, rows) =
-                    value.split_once('x').ok_or_else(|| format!("`{value}` is no page"))?;
-                let count = |text: &str| text.parse().map_err(|_| format!("`{text}` is no count"));
-                show = Some(Shape { columns: count(columns)?, rows: count(rows)? });
-            }
-            "--show-frames" => show_frames = Some(value.clone()),
-            "--write-ledger" => write_ledger = Some(value.clone()),
-            _ => return Err(format!("`{option}` is not an option")),
+        let options = WindowOptions {
+            count: self.generate,
+            end: self.end.and_then(|end| end.0),
+            width,
+            keep,
+        };
+        let (temperature, seed, format, check) =
+            (self.temperature, self.seed, self.format, self.check);
+        let (rules, ledger, list, write_ledger) =
+            (self.rules.clone(), self.ledger.clone(), self.list.clone(), self.write_ledger.clone());
+        let (show, show_frames, text) = (self.show, self.show_frames.clone(), self.prompt.clone());
+        let prompt = match (&self.prompt, &self.ids) {
+            (Some(text), _) => encode(&pipeline, text)?,
+            (None, Some(ids)) => ids.0.clone(),
+            (None, None) => Vec::new(),
+        };
+        if prompt.is_empty() {
+            return Err(Failure::from("no prompt: --prompt or --ids"));
         }
+        let mut evidence = Ledger::new();
+        for path in ledger.iter().flat_map(|paths| paths.split(',')) {
+            let text =
+                std::fs::read_to_string(path).map_err(|error| file_failed!("{path}: {error}"))?;
+            evidence.absorb(&Ledger::read(&text).map_err(|error| file_failed!("{path}: {error}"))?);
+        }
+        let ledger = evidence;
+        let rules = rules.parse().map_err(|error| format!("{error}"))?;
+        let show = show.map(|cells| (cells, show_frames, text));
+        let settings = Settings {
+            prompt,
+            options,
+            temperature,
+            seed,
+            rules,
+            ledger,
+            check,
+            list,
+            write_ledger,
+            show,
+        };
+        with_model(directory, |model| match format {
+            Format::Binary64 => run::<f64, 53, 11>(model, &pipeline, settings),
+            Format::Binary32 => run::<f32, 24, 8>(model, &pipeline, settings),
+        })
     }
-    if prompt.is_empty() {
-        return Err("no prompt: --prompt or --ids".to_owned());
-    }
-    let mut evidence = Ledger::new();
-    for path in ledger.iter().flat_map(|paths| paths.split(',')) {
-        let text = std::fs::read_to_string(path).map_err(|error| format!("{path}: {error}"))?;
-        evidence.absorb(&Ledger::read(&text).map_err(|error| format!("{path}: {error}"))?);
-    }
-    let ledger = evidence;
-    let rules = rules.parse().map_err(|error| format!("{error}"))?;
-    if show.is_none() && show_frames.is_some() {
-        return Err("--show-frames draws the pages of a run with --show".to_owned());
-    }
-    let show = show.map(|cells| (cells, show_frames, text));
-    if show.is_some() && write_ledger.is_some() {
-        return Err("--write-ledger writes the ledger of a run without --show".to_owned());
-    }
-    let settings = Settings {
-        prompt,
-        options,
-        temperature,
-        seed,
-        rules,
-        ledger,
-        check,
-        list,
-        write_ledger,
-        show,
-    };
-    with_model(directory, |model| match format {
-        Format::Binary64 => run::<f64, 53, 11>(model, &pipeline, settings),
-        Format::Binary32 => run::<f32, 24, 8>(model, &pipeline, settings),
-    })
 }
 
 /// The run in `F`, binary`P`,`W` in the library.
@@ -204,7 +257,7 @@ fn run<F: Float, const P: usize, const W: usize>(
     model: &BitNetModel<'_>,
     pipeline: &Pipeline,
     settings: Settings,
-) -> Result<(), String>
+) -> Result<(), Failure>
 where
     Floating<P, W>: FixedExponential,
 {
@@ -380,9 +433,12 @@ where
     );
     println!("{:?}", decode(&run.tokens).map_err(|error| error.to_string())?);
     if (run.tokens.as_slice(), run.steps) != (native.tokens.as_slice(), native.steps) {
-        return Err(format!(
+        return Err(check_failed!(
             "the run generated {:?} in {} steps where the pass generated {:?} in {}",
-            run.tokens, run.steps, native.tokens, native.steps
+            run.tokens,
+            run.steps,
+            native.tokens,
+            native.steps
         ));
     }
     println!("the tokens and the steps are the pass's");
@@ -441,7 +497,7 @@ fn report(journal: &Journal) {
 
 /// Adds `ledger` to the evidence in the file at `path`, made if it does not
 /// exist.
-fn add_to_ledger(ledger: &Ledger, path: &str) -> Result<(), String> {
+fn add_to_ledger(ledger: &Ledger, path: &str) -> Result<(), Failure> {
     let failed = |error: &dyn std::fmt::Display| format!("{path}: {error}");
     let mut stored = if std::path::Path::new(path).exists() {
         let text = std::fs::read_to_string(path).map_err(|error| failed(&error))?;

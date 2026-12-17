@@ -1,8 +1,9 @@
-//! `compare`: the pass held against a reference's scores and streams,
+//! `bitnet compare`: the pass held against a reference's scores and streams,
 //! case by case, in each format.
 
 use std::time::Instant;
 
+use clap::Args;
 use lambda_emulate::bitnet::{BitNetForward, BitNetModel, Float, StreamStage, library};
 use lambda_emulate::float::argmax;
 use lambda_emulate::memory::Resident;
@@ -13,9 +14,11 @@ use lambda_library::components::model::bitnet::Embedding;
 use lambda_library::components::model::bitnet::classifier::{Classifier, ClassifyOptions};
 use lambda_library::components::text::pipeline::Pipeline;
 
-use crate::format::Format;
-use crate::reading::{case_names, read_ids, read_pipeline, read_prompt, read_rows, with_model};
-use crate::threads::run_on_threads;
+use super::format::Format;
+use super::reading::{case_names, read_ids, read_pipeline, read_prompt, with_model};
+use super::threads::run_on_threads;
+use crate::failure::{Failure, refused};
+use crate::files::read_rows;
 
 /// A reference case.
 struct Case {
@@ -34,12 +37,17 @@ struct Case {
 /// The case of `path`: its prompt from `prompt.txt` through `pipeline`,
 /// which must give the ids of the first line of `ids.txt`, and the rest
 /// as the reference wrote it.
-fn read_case(path: &str, name: String, shape: &Shape, pipeline: &Pipeline) -> Result<Case, String> {
+fn read_case(
+    path: &str,
+    name: String,
+    shape: &Shape,
+    pipeline: &Pipeline,
+) -> Result<Case, Failure> {
     let (ids, generated) = read_ids(path)?;
     let prompt = read_prompt(path, pipeline)?;
     if prompt != ids {
         let at = prompt.iter().zip(&ids).take_while(|(ours, theirs)| ours == theirs).count();
-        return Err(format!(
+        return Err(refused!(
             "{path}/prompt.txt encodes to {} ids and ids.txt has {}; they part at position {at}",
             prompt.len(),
             ids.len()
@@ -47,11 +55,11 @@ fn read_case(path: &str, name: String, shape: &Shape, pipeline: &Pipeline) -> Re
     }
     let vocabulary = shape.vocabulary();
     let stages = shape.layers() + 1;
-    let hidden = read_rows(path, "hidden.f64", stages * prompt.len(), shape.width())?;
+    let hidden = read_rows(path, "hidden.f64", shape.width(), stages * prompt.len(), 8)?;
     let hidden = hidden.chunks_exact(prompt.len()).map(<[Vec<f64>]>::to_vec).collect();
     Ok(Case {
-        prompt_scores: read_rows(path, "prompt.f64", prompt.len(), vocabulary)?,
-        step_scores: read_rows(path, "steps.f64", generated.len(), vocabulary)?,
+        prompt_scores: read_rows(path, "prompt.f64", vocabulary, prompt.len(), 8)?,
+        step_scores: read_rows(path, "steps.f64", vocabulary, generated.len(), 8)?,
         hidden,
         name,
         prompt,
@@ -108,7 +116,7 @@ fn run_case<F: Float>(
     model: &BitNetModel<'_>,
     case: &Case,
     classify: Option<Classify<'_>>,
-) -> Result<Outcome, String> {
+) -> Result<Outcome, Failure> {
     let started = Instant::now();
     let layers = model.shape().layers();
     let mut forward = BitNetForward::<F>::new(model);
@@ -204,76 +212,84 @@ fn run_case<F: Float>(
     Ok(outcome)
 }
 
-struct Options {
+/// Hold a `BitNet`'s pass against a reference's scores and streams
+///
+/// Reads every `case-*` directory of the reference: `prompt.txt` (the
+/// prompt's text, and a line's end after it), `ids.txt` (the prompt's ids
+/// on the first line, which its text must encode to, and the ids generated
+/// after it on the second), and, little-endian binary64, `prompt.f64` (the
+/// scores of every token after each position of the prompt), `steps.f64`
+/// (the scores before each generated id) and `hidden.f64` (the stream
+/// after the embedding and after each layer, at every position of the
+/// prompt). It feeds the same ids to the pass in each format and reports,
+/// case by case: the largest difference of a score on the prompt and on
+/// the steps; the first stream that differs by more than the threshold,
+/// and with `--layers` the largest difference of each stream; at how many
+/// positions the best token is the reference's; and the seconds a position
+/// took. With both formats it holds binary32 against binary64 at every
+/// position compared. The peak memory of the process is printed at the
+/// end.
+#[derive(Args, Debug)]
+#[command(
+    after_help = "Needs: a BitNet's directory and a reference made by reference_logits.py (docs/models.md).\n\
+                        Example: lambda-emulate bitnet compare bitnet-b1.58-2B-4T \
+                        reference/bitnet-b1.58-2B-4T-binary64"
+)]
+pub struct Compare {
+    /// The model's directory
+    directory: String,
+    /// The reference's directory of cases
+    reference: String,
+    /// The formats the pass runs in, between commas
+    #[arg(long = "format", value_delimiter = ',', default_values_t = Format::ALL)]
     formats: Vec<Format>,
+    /// How many cases run at once; one, so that a position's time is that
+    /// of one core
+    #[arg(long, default_value_t = 1, value_parser = clap::builder::RangedU64ValueParser::<usize>::new().range(1..))]
     threads: usize,
+    /// How far a stream may be from the reference's before it differs
+    #[arg(long, default_value_t = 1e-9)]
     threshold: f64,
+    /// The cases to run, by name between commas; all by default
+    #[arg(long, value_delimiter = ',')]
     cases: Option<Vec<String>>,
+    /// Report the largest difference of each stream: after the embedding,
+    /// after each layer but the last, and the last normalised with the
+    /// final gains, which is what the reference's last stream is
+    #[arg(long)]
     layers: bool,
+    /// Also run the library's classifier in two passes (eight bits a
+    /// weight with a scale a row, ten fractional bits) on the final
+    /// normalised stream at every position, natively, and report at how
+    /// many it gave the pass's best token and how many candidates its
+    /// first pass left
+    #[arg(long)]
     classifier: bool,
 }
 
-fn options(arguments: &[String]) -> Result<Options, String> {
-    let mut options = Options {
-        formats: vec![Format::Binary64, Format::Binary32],
-        threads: 1,
-        threshold: 1e-9,
-        cases: None,
-        layers: false,
-        classifier: false,
-    };
-    let mut arguments = arguments.iter();
-    while let Some(option) = arguments.next() {
-        if option == "--layers" {
-            options.layers = true;
-            continue;
-        }
-        if option == "--classifier" {
-            options.classifier = true;
-            continue;
-        }
-        let value = arguments.next().ok_or_else(|| format!("`{option}` needs a value"))?;
-        match option.as_str() {
-            "--format" => {
-                options.formats = value.split(',').map(Format::parse).collect::<Result<_, _>>()?;
-            }
-            "--threads" => {
-                options.threads = value
-                    .parse()
-                    .ok()
-                    .filter(|&threads| threads > 0)
-                    .ok_or_else(|| format!("`{value}` is no number of threads"))?;
-            }
-            "--threshold" => {
-                options.threshold =
-                    value.parse().map_err(|_| format!("`{value}` is no threshold"))?;
-            }
-            "--cases" => options.cases = Some(value.split(',').map(str::to_owned).collect()),
-            _ => return Err(format!("`{option}` is not an option")),
-        }
+impl Compare {
+    /// Prints how far the pass is from the reference, case by case.
+    pub fn run(&self) -> Result<(), Failure> {
+        let options = self;
+        let (directory, reference) = (self.directory.as_str(), self.reference.as_str());
+        let pipeline = read_pipeline(directory)?;
+        with_model(directory, |model| {
+            let shape = *model.shape();
+            let cases = case_names(reference, options.cases.as_deref())?
+                .into_iter()
+                .map(|name| read_case(&format!("{reference}/{name}"), name, &shape, &pipeline))
+                .collect::<Result<Vec<_>, _>>()?;
+            println!(
+                "the prompt.txt of each of the {} cases encodes to the ids of its ids.txt",
+                cases.len()
+            );
+            report(model, &cases, options)
+        })
     }
-    Ok(options)
-}
-
-pub fn compare(directory: &str, reference: &str, arguments: &[String]) -> Result<(), String> {
-    let options = options(arguments)?;
-    let pipeline = read_pipeline(directory)?;
-    with_model(directory, |model| {
-        let shape = *model.shape();
-        let cases = case_names(reference, options.cases.as_deref())?
-            .into_iter()
-            .map(|name| read_case(&format!("{reference}/{name}"), name, &shape, &pipeline))
-            .collect::<Result<Vec<_>, _>>()?;
-        println!(
-            "the prompt.txt of each of the {} cases encodes to the ids of its ids.txt",
-            cases.len()
-        );
-        report(model, &cases, &options)
-    })
 }
 
 /// Runs every case in every format and prints what they give.
-fn report(model: &BitNetModel<'_>, cases: &[Case], options: &Options) -> Result<(), String> {
+fn report(model: &BitNetModel<'_>, cases: &[Case], options: &Compare) -> Result<(), Failure> {
     let shape = *model.shape();
     let jobs: Vec<(Format, usize)> = options
         .formats
@@ -430,7 +446,7 @@ fn report(model: &BitNetModel<'_>, cases: &[Case], options: &Options) -> Result<
 
 /// The library's classifiers of `embedding` in binary64 and binary32,
 /// with eight bits a weight and ten fractional bits.
-fn classifiers(embedding: &Embedding) -> Result<(Classifier<53, 11>, Classifier<24, 8>), String> {
+fn classifiers(embedding: &Embedding) -> Result<(Classifier<53, 11>, Classifier<24, 8>), Failure> {
     let started = Instant::now();
     let double = Classifier::new(embedding, ClassifyOptions::DEFAULT);
     let single = Classifier::new(embedding, ClassifyOptions::DEFAULT);
