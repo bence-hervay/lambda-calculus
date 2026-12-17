@@ -237,6 +237,11 @@ fn a_llama_from_its_directory_encodes_and_generates() {
     assert_eq!(token.status.code(), Some(0), "{}", text(&token.stderr));
     assert!(text(&token.stdout).contains("journal: "), "{}", text(&token.stdout));
     assert!(ledger.exists());
+    let options =
+        ["--prose", path(&prose), "--lengths", "1,3", "--capture", "4", "--parallel", "2"];
+    let forms = run(&[&["llama", "forms", path(&directory)], &options[..]].concat());
+    assert_eq!(forms.status.code(), Some(0), "{}", text(&forms.stderr));
+    assert!(text(&forms.stdout).contains("products in the form"), "{}", text(&forms.stdout));
 }
 
 #[test]
