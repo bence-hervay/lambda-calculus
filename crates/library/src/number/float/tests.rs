@@ -5,6 +5,7 @@ use super::testing::{
     special_values,
 };
 use super::{FloatDefect, FloatParts, Floating, RoundingDirection, specification};
+use crate::cost::law::Xorshift;
 use crate::number::{DoesNotFit, Integer, Natural};
 
 type Single = Floating<24, 8>;
@@ -341,11 +342,9 @@ fn integers_round_to_floats_as_the_host_does() {
     }
     let unsigned = Integer::from(Natural::from_u128(u128::MAX));
     assert_eq!(Single::from_integer(&unsigned), Single::INFINITY);
-    let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+    let mut draws = Xorshift::new(0x9E37_79B9_7F4A_7C15);
     for _ in 0..20_000 {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
+        let state = draws.next();
         let length = state % 64;
         let magnitude = (state >> 1) >> (63 - length.min(63));
         check(&Integer::from_sign_and_magnitude(state & 1 == 1, Natural::from(magnitude)));

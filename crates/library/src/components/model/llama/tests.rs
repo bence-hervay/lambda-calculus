@@ -12,6 +12,7 @@ use super::{
 use crate::components::control::sample::{LengthLimit, SamplingTable, TableOptions, TableTooLarge};
 use crate::components::model::draws::Draws;
 use crate::cost::DEFAULT_NODE_LIMIT;
+use crate::cost::law::Xorshift;
 use crate::cost::law::{Pattern, Seed};
 use crate::encoding::Encoding;
 use crate::evaluation::{
@@ -1104,18 +1105,13 @@ fn a_session_after_a_step_holds_no_more_for_a_larger_vocabulary() {
 
 /// Machine integers drawn evenly from `−bound` to `bound` by a xorshift
 /// generator.
-struct MachineDraws(u64);
+struct MachineDraws(Xorshift);
 
 impl MachineDraws {
     fn take(&mut self, count: usize, bound: u32) -> Vec<i32> {
         let span = 2 * u64::from(bound) + 1;
         (0..count)
-            .map(|_| {
-                self.0 ^= self.0 << 13;
-                self.0 ^= self.0 >> 7;
-                self.0 ^= self.0 << 17;
-                i32::try_from(self.0 % span).expect("within the span") - bound as i32
-            })
+            .map(|_| i32::try_from(self.0.next() % span).expect("within the span") - bound as i32)
             .collect()
     }
 }
@@ -1126,7 +1122,7 @@ impl MachineDraws {
 /// rows.
 fn read_model(sizes: Sizes) -> (ModelWeights, usize, usize) {
     let shape = Shape::new(sizes).expect("a shape");
-    let mut draws = MachineDraws(0x9e37_79b9_7f4a_7c15);
+    let mut draws = MachineDraws(Xorshift::new(0x9e37_79b9_7f4a_7c15));
     let (mut weights, mut rows) = (0, 0);
     let mut matrix = |draws: &mut MachineDraws, height: usize, width: usize| {
         (weights, rows) = (weights + height * width, rows + height);

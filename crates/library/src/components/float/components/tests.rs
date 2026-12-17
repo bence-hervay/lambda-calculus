@@ -4,6 +4,7 @@ use lambda_reduce::Fuel;
 
 use super::*;
 use crate::StandardLibrary;
+use crate::cost::law::Xorshift;
 use crate::evaluation::{
     Component, ComponentIdentity, Evaluator, Held, HeldName, Kept, Output, Passed, SharedValue,
     Stage, Staged, TermCell, native,
@@ -41,12 +42,10 @@ where
 /// `count` numbers between −2 and 2 from `seed`, as activations are, by a
 /// fixed generator (xorshift).
 fn activations(seed: u64, count: usize) -> Vec<Single> {
-    let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+    let mut draws = Xorshift::new(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
     (0..count)
         .map(|_| {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
+            let state = draws.next();
             let unit = f64::from(u32::try_from(state >> 40).expect("24 bits")) / f64::from(1 << 24);
             Floating::from_f32((4.0 * unit - 2.0) as f32)
         })
@@ -86,13 +85,10 @@ fn kept(seed: u64, count: usize, width: usize) -> Kept<Vec<Single>> {
 /// `count` numbers of binary64 between −2 and 2 from `seed`, with every
 /// bit of their significands random.
 fn doubles(seed: u64, count: usize) -> Vec<Double> {
-    let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+    let mut draws = Xorshift::new(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
     (0..count)
         .map(|_| {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            let unit = (state >> 11) as f64 / (1_u64 << 53) as f64;
+            let unit = draws.unit();
             Floating::from_f64(4.0 * unit - 2.0)
         })
         .collect()

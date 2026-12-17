@@ -6,6 +6,7 @@ use crate::components::control::sample::{LengthLimit, SamplingTable, TableOption
 use crate::components::model::bitnet::ClassifierWeights;
 use crate::components::model::bitnet::components::{ClassifierStream, Scores};
 use crate::components::model::bitnet::embedding::{Bfloat16, Embedding, EmbeddingError};
+use crate::cost::law::Xorshift;
 use crate::evaluation::{Lifetime, native};
 use crate::number::{Floating, Integer, Natural};
 
@@ -19,22 +20,18 @@ fn embedding(rows: &[&[f64]]) -> Embedding {
 }
 
 /// A generator of numbers from −1 to 1.
-struct Draw(u64);
+struct Draw(Xorshift);
 
 impl Draw {
     fn next(&mut self) -> f64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        let unit = (self.0 >> 11) as f64 / (1_u64 << 53) as f64;
-        2.0 * unit - 1.0
+        2.0 * self.0.unit() - 1.0
     }
 }
 
 /// Forty rows of 48 at scales from `2^−3` to `2^−8`, row 7 of zeros and
 /// row 30 the same as row 12; and a stream from −3 to 3.
 fn drawn(seed: u64) -> (Embedding, Vec<f64>) {
-    let mut draw = Draw(seed);
+    let mut draw = Draw(Xorshift::new(seed));
     let mut rows: Vec<Vec<f64>> = (0..40)
         .map(|row| {
             let scale = power_of_two(-3 - row % 6);

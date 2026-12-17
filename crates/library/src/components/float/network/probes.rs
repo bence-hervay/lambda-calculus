@@ -4,6 +4,7 @@
 //! at the lengths of two vocabularies.
 
 use crate::StandardLibrary;
+use crate::cost::law::Xorshift;
 use crate::library::Library;
 use crate::number::float::network;
 use crate::number::{Floating, Integer, Natural};
@@ -25,12 +26,10 @@ fn probe_bitnet_quantisation() {
     let quantize = components.float.network.quantize::<24, 8, 3>().term().term();
     let largest = components.float.network.vector_largest_magnitude::<24, 8, 3>().term().term();
     for width in [2_560_usize, 6_912] {
-        let mut state = 0x2545_F491_4F6C_DD1D_u64 ^ width as u64;
+        let mut draws = Xorshift::new(0x2545_F491_4F6C_DD1D_u64 ^ width as u64);
         let entries: Vec<Single> = (0..width)
             .map(|_| {
-                state ^= state << 13;
-                state ^= state >> 7;
-                state ^= state << 17;
+                let state = draws.next();
                 let unit =
                     f64::from(u32::try_from(state >> 40).expect("24 bits")) / f64::from(1 << 24);
                 Floating::from_f32((4.0 * unit - 2.0) as f32)
@@ -67,13 +66,10 @@ fn drawn<const P: usize, const W: usize>(
     low: f64,
     high: f64,
 ) -> Vec<Floating<P, W>> {
-    let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+    let mut draws = Xorshift::new(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
     (0..count)
         .map(|_| {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            let unit = (state >> 11) as f64 / (1_u64 << 53) as f64;
+            let unit = draws.unit();
             Floating::<53, 11>::from_f64(low + (high - low) * unit).convert::<P, W>()
         })
         .collect()
@@ -139,12 +135,10 @@ fn measure_bitnet<const P: usize, const W: usize>(library: &mut Library, name: &
     assert_eq!(decode(library, term), network::vector_add(&x, &a));
     println!("{name} float_vector_add of {n}: {steps}, {:.1} an entry", steps as f64 / n as f64);
 
-    let mut state = 0x2545_F491_4F6C_DD1D_u64;
+    let mut draws = Xorshift::new(0x2545_F491_4F6C_DD1D);
     let sums: Vec<Integer> = (0..n)
         .map(|_| {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
+            let state = draws.next();
             Integer::from((state >> 44) as i64 - (1 << 19))
         })
         .collect();

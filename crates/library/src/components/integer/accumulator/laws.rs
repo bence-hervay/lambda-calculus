@@ -14,6 +14,7 @@ use lambda_term::TermId;
 
 use super::Accumulators;
 use crate::Library;
+use crate::cost::law::Xorshift;
 use crate::cost::law::{Growth, Input, Pattern, Seed, Shape, Unit, Workload};
 use crate::number::{Integer, Natural};
 use crate::reference::Specified;
@@ -142,13 +143,9 @@ fn ternary_rows(input: Input) -> (Vec<Vec<Integer>>, Vec<Integer>) {
     let Pattern::Random(Seed(seed)) = input.pattern else {
         unreachable!("the law of rows is measured on random inputs only")
     };
-    let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ input.size.wrapping_add(1);
-    let mut next = move || {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        state
-    };
+    let mut draws =
+        Xorshift::new(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ input.size.wrapping_add(1));
+    let mut next = move || draws.next();
     let columns = usize::try_from(input.size).expect("a law's size fits a usize");
     let matrix = (0..16)
         .map(|_| {
@@ -632,13 +629,9 @@ fn attention(
     let Pattern::Random(Seed(seed)) = input.pattern else {
         unreachable!("the laws of attention are measured on random inputs only")
     };
-    let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ input.size.wrapping_add(1);
-    let mut next = move || {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        state
-    };
+    let mut draws =
+        Xorshift::new(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ input.size.wrapping_add(1));
+    let mut next = move || draws.next();
     let mut draw = |histogram: &[u32], signed: bool| {
         let mut chosen = next() % 1000;
         let bits = histogram

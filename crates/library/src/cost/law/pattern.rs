@@ -130,3 +130,32 @@ impl SplitMix {
         mixed ^ (mixed >> 31)
     }
 }
+
+/// Xorshift64: the generator the checks, the laws and the probes draw their
+/// examples with, for bits that are the same on every platform and every
+/// run. Each draw shifts the state left by 13, right by 7 and left by 17,
+/// and is the state that results.
+pub(crate) struct Xorshift(u64);
+
+impl Xorshift {
+    /// A generator from `state`, which must not be zero: zero draws only
+    /// zeros.
+    pub(crate) const fn new(state: u64) -> Self {
+        Self(state)
+    }
+
+    /// The next 64 bits.
+    pub(crate) const fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+
+    /// The next number from 0 up to 1, from the top 53 bits of a draw.
+    #[cfg(test)]
+    #[expect(clippy::cast_precision_loss, reason = "53 bits fit a binary64 exactly")]
+    pub(crate) fn unit(&mut self) -> f64 {
+        (self.next() >> 11) as f64 / (1_u64 << 53) as f64
+    }
+}

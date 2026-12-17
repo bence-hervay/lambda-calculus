@@ -7,6 +7,7 @@ use lambda_term::NodeLimit;
 use super::*;
 use crate::StandardLibrary;
 use crate::cost::DEFAULT_NODE_LIMIT;
+use crate::cost::law::Xorshift;
 use crate::library::Library;
 use crate::reference::Specified;
 
@@ -16,12 +17,10 @@ const FUEL: Fuel = Fuel::steps(2_000_000);
 /// Logits that look like a model's: most a few nats around zero, a few
 /// higher, at 8 bits after the point, from a fixed xorshift.
 fn logits(count: usize, seed: u64) -> Vec<Integer> {
-    let mut state = seed | 1;
+    let mut draws = Xorshift::new(seed | 1);
     (0..count)
         .map(|_| {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
+            let state = draws.next();
             let spread = (state % 2_000) as i64 - 1_000;
             let lift = if state % 7 == 0 { 2_500 } else { 0 };
             Integer::from(spread + lift)
