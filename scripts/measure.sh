@@ -14,8 +14,8 @@
 #
 # Options:
 #   --nf <path>         set the machine beside Tromp's nf, compiled from
-#                       ait/nf.c of https://github.com/tromp/AIT (not part
-#                       of this repository): gcc -O3 -o nf nf.c
+#                       nf.c at the root of https://github.com/tromp/AIT
+#                       (not part of this repository): gcc -O3 -o nf nf.c
 #   --before <commit>   also measure the engines of <commit>; repeatable
 #   --harness <commit>  measure them with the harness of <commit> rather
 #                       than with this checkout's (see below)
