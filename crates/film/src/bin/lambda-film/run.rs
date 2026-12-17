@@ -9,6 +9,7 @@ use clap::Args;
 use lambda_diagram::{Layouter, Style};
 use lambda_film::read;
 use lambda_film::source::{RecordOptions, RecordedRun, RunTerm, RunTermOptions};
+use lambda_syntax::blc::encoded_length;
 
 use crate::failure::Failure;
 use crate::models::Models;
@@ -18,14 +19,16 @@ use crate::models::Models;
 /// Prints what the run wrote, its beta-steps, the applications it made by
 /// component, the beta-step by which each piece of its text is on its
 /// page, which is what a storyboard's beats are set by, and, at each of
-/// the beta-steps given, where the regions of its term are drawn and what
-/// reading the term back costs.
+/// the beta-steps given, where the regions of its term are drawn, what
+/// reading the term back costs, and its length in bits of binary lambda
+/// calculus, as the film's counter shows it. Every number is written
+/// without commas, one line a fact.
 #[derive(Args, Debug)]
 #[command(
     after_help = "Needs: the files the run names, under the directory of models: stories.film's \
                   run reads stories260K/stories260K.bin and stories260K/tok512.bin \
                   (docs/models.md).\n\
-                  Example: lambda-film run crates/film/storyboards/stories.film stories 1000000"
+                  Example: lambda-film run crates/film/storyboards/stories.film stories"
 )]
 pub struct Run {
     /// The storyboard
@@ -33,7 +36,7 @@ pub struct Run {
     /// The name of the run
     name: String,
     /// The beta-steps at which to read back the run's term
-    #[arg(value_name = "STEPS,STEPS,…", value_delimiter = ',')]
+    #[arg(value_name = "STEPS,STEPS,…", value_delimiter = ',', default_value = "0")]
     steps: Vec<u64>,
     #[command(flatten)]
     models: Models,
@@ -77,6 +80,8 @@ impl Run {
                 term.nodes(),
                 term.store().len()
             );
+            let bits = encoded_length(term.store(), term.current());
+            println!("at {beta_steps}: {bits} bits in BLC");
         }
         Ok(())
     }
