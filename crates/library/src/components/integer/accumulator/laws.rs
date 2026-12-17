@@ -167,27 +167,35 @@ fn ternary_rows(input: Input) -> (Vec<Vec<Integer>>, Vec<Integer>) {
     (matrix, vector)
 }
 
-/// The laws of the group.
+/// The laws of the group, a component at a time, in the order the closed
+/// forms list them.
 pub(super) fn laws(accumulators: &Accumulators) -> Vec<Growth> {
-    let rows = accumulators.rows();
-    let tabled_rows = accumulators.tabled_rows();
-    let tabled_rows_once = tabled_rows.clone();
-    let digit_rows = accumulators.digit_rows();
-    let multiplier_rows = accumulators.multiplier_rows();
-    let lookup_rows = accumulators.lookup_rows();
-    let lookup_wide_rows = accumulators.lookup_wide_rows();
-    let ternary_four = accumulators.ternary_rows::<4>();
-    let ternary_four_columns = ternary_four.clone();
-    let ternary_five = accumulators.ternary_rows::<5>();
-    let ternary_five_columns = ternary_five.clone();
-    let digit_rows_kept = digit_rows.clone();
-    let digit_rows_digits = digit_rows.clone();
-    let dot = accumulators.dot();
-    let dot_weighted = dot.clone();
-    let value = accumulators.value();
-    let drop_digits = accumulators.drop_digits();
-    let top = accumulators.top();
-    let top_all = top.clone();
+    [
+        add_prepared_laws(accumulators),
+        subtract_prepared_laws(accumulators),
+        add_and_subtract_laws(accumulators),
+        value_laws(accumulators),
+        multiplier_laws(accumulators),
+        dot_laws(accumulators),
+        drop_digits_laws(accumulators),
+        top_laws(accumulators),
+        rows_laws(accumulators),
+        ternary_rows_laws(accumulators),
+        tabled_rows_laws(accumulators),
+        digit_rows_laws(accumulators),
+        multiplier_rows_laws(accumulators),
+        lookup_rows_laws(accumulators),
+        lookup_wide_rows_laws(accumulators),
+        digit_rows_vector_laws(accumulators),
+        attention_laws(accumulators),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+/// The laws of `accumulator_add_prepared`.
+fn add_prepared_laws(accumulators: &Accumulators) -> Vec<Growth> {
     vec![
         // What a prepared activation costs, preparing it included: the
         // bits of the activation, two a step, whatever the accumulator.
@@ -217,6 +225,12 @@ pub(super) fn laws(accumulators: &Accumulators) -> Vec<Growth> {
             6..=20,
             polynomial(0, 152, 251),
         ),
+    ]
+}
+
+/// The law of `accumulator_subtract_prepared`.
+fn subtract_prepared_laws(accumulators: &Accumulators) -> Vec<Growth> {
+    vec![
         // Taking away borrows through zeros as adding carries through
         // threes, so the law is on threes (ones) instead of zeros.
         law(
@@ -231,6 +245,13 @@ pub(super) fn laws(accumulators: &Accumulators) -> Vec<Growth> {
             6..=20,
             polynomial(0, 152, 251),
         ),
+    ]
+}
+
+/// The laws of `accumulator_add` and `accumulator_subtract`, together
+/// because the list takes them by turns.
+fn add_and_subtract_laws(accumulators: &Accumulators) -> Vec<Growth> {
+    vec![
         law(
             "accumulator_add acc 181 (acc of 2k bits)",
             by_name(accumulators.add(), in_pairs, |_| Integer::from(EIGHT_BITS)),
@@ -252,15 +273,26 @@ pub(super) fn laws(accumulators: &Accumulators) -> Vec<Growth> {
             1..=12,
             polynomial(1, 14, 22),
         ),
-        law(
-            "accumulator_value x (2k bits)",
-            Workload::new(move |library, input| {
-                value.apply_to(in_pairs(input), library.store_mut()).term().term()
-            }),
-            &EVERY_PATTERN,
-            1..=12,
-            polynomial(1, 12, 20),
-        ),
+    ]
+}
+
+/// The law of `accumulator_value`.
+fn value_laws(accumulators: &Accumulators) -> Vec<Growth> {
+    let value = accumulators.value();
+    vec![law(
+        "accumulator_value x (2k bits)",
+        Workload::new(move |library, input| {
+            value.apply_to(in_pairs(input), library.store_mut()).term().term()
+        }),
+        &EVERY_PATTERN,
+        1..=12,
+        polynomial(1, 12, 20),
+    )]
+}
+
+/// The laws of `accumulator_multiplier`.
+fn multiplier_laws(accumulators: &Accumulators) -> Vec<Growth> {
+    vec![
         // A product reads y two bits a digit and adds a multiple of x for
         // every digit that is not zero: on threes (ones), the multiple 3x
         // at every digit.
@@ -304,6 +336,12 @@ pub(super) fn laws(accumulators: &Accumulators) -> Vec<Growth> {
             10..=24,
             polynomial(0, 590, 1010),
         ),
+    ]
+}
+
+/// The law of `accumulator_dot` kept and applied to many vectors.
+fn dot_laws(accumulators: &Accumulators) -> Vec<Growth> {
+    vec![
         // A vector kept as accumulator_dot u is made multipliers once: every
         // further vector costs its products alone.
         law(
@@ -313,6 +351,13 @@ pub(super) fn laws(accumulators: &Accumulators) -> Vec<Growth> {
             1..=8,
             polynomial(1, 1380, 2290),
         ),
+    ]
+}
+
+/// The law of `accumulator_drop_digits`.
+fn drop_digits_laws(accumulators: &Accumulators) -> Vec<Growth> {
+    let drop_digits = accumulators.drop_digits();
+    vec![
         // Every digit dropped: each is looked at once, and the end left is
         // read back.
         law(
@@ -326,6 +371,14 @@ pub(super) fn laws(accumulators: &Accumulators) -> Vec<Growth> {
             1..=16,
             polynomial(1, 7, 11),
         ),
+    ]
+}
+
+/// The laws of `accumulator_top`.
+fn top_laws(accumulators: &Accumulators) -> Vec<Growth> {
+    let top = accumulators.top();
+    let top_all = top.clone();
+    vec![
         // The top two bits of a number of 2k: every digit is walked up, and
         // the count of the digits below the top one is read, which carries
         // through more of its bits at some sizes than at others.
@@ -355,6 +408,13 @@ pub(super) fn laws(accumulators: &Accumulators) -> Vec<Growth> {
             1..=16,
             polynomial(1, 32, 52),
         ),
+    ]
+}
+
+/// The law of `accumulator_rows`.
+fn rows_laws(accumulators: &Accumulators) -> Vec<Growth> {
+    let rows = accumulators.rows();
+    vec![
         // A matrix of ternary weights, sixteen rows of k: each column is an
         // activation prepared once and added or taken away by the rows
         // whose weight is not zero. Per column, the sixteen weights and the
@@ -374,6 +434,18 @@ pub(super) fn laws(accumulators: &Accumulators) -> Vec<Growth> {
             16..=48,
             Shape::Bounded { degree: 1, leading: 690..=1150 },
         ),
+    ]
+}
+
+/// The laws of `accumulator_ternary_four_rows` and
+/// `accumulator_ternary_five_rows`, together because the list takes them by
+/// turns.
+fn ternary_rows_laws(accumulators: &Accumulators) -> Vec<Growth> {
+    let ternary_four = accumulators.ternary_rows::<4>();
+    let ternary_four_columns = ternary_four.clone();
+    let ternary_five = accumulators.ternary_rows::<5>();
+    let ternary_five_columns = ternary_five.clone();
+    vec![
         // The same matrices by ternary blocks of four and of five: every
         // block of activations builds the entries of its table that the
         // sixteen rows ask for, and every block of weights adds one. Per
@@ -430,6 +502,14 @@ pub(super) fn laws(accumulators: &Accumulators) -> Vec<Growth> {
             1..=6,
             polynomial(1, 41_100, 68_400),
         ),
+    ]
+}
+
+/// The laws of `accumulator_tabled_rows`.
+fn tabled_rows_laws(accumulators: &Accumulators) -> Vec<Growth> {
+    let tabled_rows = accumulators.tabled_rows();
+    let tabled_rows_once = tabled_rows.clone();
+    vec![
         // Tabled rows whose columns hold the same 64 magnitudes in every 64
         // rows: the tables are built once, and every further block of rows
         // costs what the first did past them, one addition a weight.
@@ -459,6 +539,14 @@ pub(super) fn laws(accumulators: &Accumulators) -> Vec<Growth> {
             // 37 500 on the machine without it.
             Shape::Bounded { degree: 1, leading: 24_300..=40_500 },
         ),
+    ]
+}
+
+/// The law of `accumulator_digit_rows` in the rows, on the matrices the
+/// three forms after it are measured on too.
+fn digit_rows_laws(accumulators: &Accumulators) -> Vec<Growth> {
+    let digit_rows = accumulators.digit_rows();
+    vec![
         // Rows by tables of digits whose columns repeat every 64 rows: the
         // tables are built in the first block, and every further block costs
         // what the first did past them, the compiling of its rows included.
@@ -473,6 +561,13 @@ pub(super) fn laws(accumulators: &Accumulators) -> Vec<Growth> {
             1..=8,
             polynomial(1, 71_100, 118_400),
         ),
+    ]
+}
+
+/// The law of `accumulator_multiplier_rows`.
+fn multiplier_rows_laws(accumulators: &Accumulators) -> Vec<Growth> {
+    let multiplier_rows = accumulators.multiplier_rows();
+    vec![
         // The same matrices by multipliers: nothing is compiled, and every
         // weight is read by its digits against the multiples of its
         // activation, which are made once for all the rows.
@@ -487,6 +582,13 @@ pub(super) fn laws(accumulators: &Accumulators) -> Vec<Growth> {
             1..=8,
             polynomial(1, 66_500, 110_800),
         ),
+    ]
+}
+
+/// The law of `accumulator_lookup_rows`.
+fn lookup_rows_laws(accumulators: &Accumulators) -> Vec<Growth> {
+    let lookup_rows = accumulators.lookup_rows();
+    vec![
         // The same matrices by lookups: the rows are written as paths into
         // the tables, which are built in the first block, and every further
         // block adds two entries a weight and compiles nothing.
@@ -501,6 +603,13 @@ pub(super) fn laws(accumulators: &Accumulators) -> Vec<Growth> {
             1..=8,
             polynomial(1, 54_900, 91_500),
         ),
+    ]
+}
+
+/// The law of `accumulator_lookup_wide_rows`.
+fn lookup_wide_rows_laws(accumulators: &Accumulators) -> Vec<Growth> {
+    let lookup_wide_rows = accumulators.lookup_wide_rows();
+    vec![
         // Matrices of fourteen-bit weights by wide lookups, three digits a
         // weight on the same tables: every further block of rows adds an
         // entry a digit that is not zero.
@@ -515,6 +624,15 @@ pub(super) fn laws(accumulators: &Accumulators) -> Vec<Growth> {
             1..=8,
             polynomial(1, 88_700, 147_800),
         ),
+    ]
+}
+
+/// The laws of `accumulator_digit_rows` in its vectors: how many a
+/// compiled matrix is applied to, and how long their activations are.
+fn digit_rows_vector_laws(accumulators: &Accumulators) -> Vec<Growth> {
+    let digit_rows_kept = accumulators.digit_rows();
+    let digit_rows_digits = digit_rows_kept.clone();
+    vec![
         // The rows compiled once and applied to k vectors, as a session
         // keeps them: every vector builds its tables and adds its entries.
         law(
@@ -552,6 +670,14 @@ pub(super) fn laws(accumulators: &Accumulators) -> Vec<Growth> {
             8..=32,
             polynomial(1, 2_660, 4_430),
         ),
+    ]
+}
+
+/// The laws of `accumulator_dot` on the shapes of attention.
+fn attention_laws(accumulators: &Accumulators) -> Vec<Growth> {
+    let dot = accumulators.dot();
+    let dot_weighted = dot.clone();
+    vec![
         // Attention's scores: k keys of 64 entries against a query, both
         // drawn as stories260K's are. Every key is a dot product with the
         // query, prepared once, which the band absorbs at the small sizes.

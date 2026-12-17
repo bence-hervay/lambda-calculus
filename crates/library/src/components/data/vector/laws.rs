@@ -136,19 +136,30 @@ pub(in crate::components::data) fn negation(store: &mut TermStore) -> TermId {
     store.abs(body)
 }
 
-/// The laws of the group.
+/// The laws of the group, a component at a time.
+///
+/// The lengths are the inputs', so each component's handle is used as
+/// a bare term and the length of its type is a placeholder.
 pub(super) fn laws(vectors: &Vectors) -> Vec<Growth> {
-    // The lengths are the inputs', so the handles are used as bare terms
-    // and the lengths of their types are placeholders.
+    [
+        dot_with_laws(vectors),
+        argmax_with_laws(vectors),
+        binary_dot_laws(vectors),
+        binary_argmax_laws(vectors),
+        integer_dot_laws(vectors),
+        integer_argmax_laws(vectors),
+        fixed_dot_laws(vectors),
+        fixed_positive_part_laws(vectors),
+        fixed_add_laws(vectors),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+/// The law of `vector_dot_with`.
+fn dot_with_laws(vectors: &Vectors) -> Vec<Growth> {
     let dot_with = vectors.dot_with::<Boolean, 0>().term().term();
-    let argmax_with = vectors.argmax_with::<Boolean, 0>().term().term();
-    let binary_dot = vectors.binary_dot::<0>().term().term();
-    let binary_argmax = vectors.binary_argmax::<0>().term().term();
-    let integer_dot = vectors.integer_dot::<0>().term().term();
-    let integer_argmax = vectors.integer_argmax::<0>().term().term();
-    let fixed_dot = vectors.fixed_dot::<0, 0>().term().term();
-    let fixed_positive_part = vectors.fixed_positive_part::<0, 0>().term().term();
-    let fixed_add = vectors.fixed_add::<0, 0>().term().term();
     vec![
         // Twelve steps of walk an entry, and the two operations.
         Growth {
@@ -166,6 +177,13 @@ pub(super) fn laws(vectors: &Vectors) -> Vec<Growth> {
             machine: MachineOptions::DEFAULT,
             shape: Shape::Polynomial { degree: 1, leading: 18..=30 },
         },
+    ]
+}
+
+/// The laws of `vector_argmax_with`.
+fn argmax_with_laws(vectors: &Vectors) -> Vec<Growth> {
+    let argmax_with = vectors.argmax_with::<Boolean, 0>().term().term();
+    vec![
         // All ones: the first entry is the greatest and no position is
         // ever computed.
         Growth {
@@ -219,6 +237,13 @@ pub(super) fn laws(vectors: &Vectors) -> Vec<Growth> {
             machine: MachineOptions::DEFAULT,
             shape: Shape::Between { lowest: Pattern::Ones, highest: Pattern::Power },
         },
+    ]
+}
+
+/// The law of `binary_vector_dot`.
+fn binary_dot_laws(vectors: &Vectors) -> Vec<Growth> {
+    let binary_dot = vectors.binary_dot::<0>().term().term();
+    vec![
         // Two entries of 2k ones: two multiplications of 2k ones, each a
         // subtraction and an addition (see the laws of binary_multiply), and
         // the sum of their products, all two bits a step, so the size counts
@@ -239,6 +264,13 @@ pub(super) fn laws(vectors: &Vectors) -> Vec<Growth> {
             machine: MachineOptions::DEFAULT,
             shape: Shape::Polynomial { degree: 1, leading: 114..=190 },
         },
+    ]
+}
+
+/// The law of `binary_vector_argmax`.
+fn binary_argmax_laws(vectors: &Vectors) -> Vec<Growth> {
+    let binary_argmax = vectors.binary_argmax::<0>().term().term();
+    vec![
         // Three comparisons of k-bit numbers. The machine that shares no
         // closed subterm takes 39k.
         Growth {
@@ -253,6 +285,13 @@ pub(super) fn laws(vectors: &Vectors) -> Vec<Growth> {
             machine: MachineOptions::DEFAULT,
             shape: Shape::Polynomial { degree: 1, leading: 27..=44 },
         },
+    ]
+}
+
+/// The law of `integer_vector_dot`.
+fn integer_dot_laws(vectors: &Vectors) -> Vec<Growth> {
+    let integer_dot = vectors.integer_dot::<0>().term().term();
+    vec![
         // The same with signed integers, the second entry negated: two
         // multiplications of magnitudes of 2k bits, each with its sign, and
         // the sum of their products. The signs add a constant; the machine
@@ -270,6 +309,13 @@ pub(super) fn laws(vectors: &Vectors) -> Vec<Growth> {
             machine: MachineOptions::DEFAULT,
             shape: Shape::Polynomial { degree: 1, leading: 114..=190 },
         },
+    ]
+}
+
+/// The law of `integer_vector_argmax`.
+fn integer_argmax_laws(vectors: &Vectors) -> Vec<Growth> {
+    let integer_argmax = vectors.integer_argmax::<0>().term().term();
+    vec![
         // Three comparisons of integers of both signs, by turns: the sign
         // decides two of them, and only the one between two positive
         // entries compares the k bits of their magnitudes.
@@ -285,6 +331,13 @@ pub(super) fn laws(vectors: &Vectors) -> Vec<Growth> {
             machine: MachineOptions::DEFAULT,
             shape: Shape::Polynomial { degree: 1, leading: 10..=16 },
         },
+    ]
+}
+
+/// The law of `fixed_vector_dot`.
+fn fixed_dot_laws(vectors: &Vectors) -> Vec<Growth> {
+    let fixed_dot = vectors.fixed_dot::<0, 0>().term().term();
+    vec![
         // At the scale of the 2k bits, the integer dot product above and the
         // rescaling of its sum, a shift of its 4k + 1 bits by 2k places:
         // 10k + 39 more. The sum of all ones rounds down from three bits
@@ -305,6 +358,13 @@ pub(super) fn laws(vectors: &Vectors) -> Vec<Growth> {
             machine: MachineOptions::DEFAULT,
             shape: Shape::Polynomial { degree: 1, leading: 122..=202 },
         },
+    ]
+}
+
+/// The law of `fixed_vector_positive_part`.
+fn fixed_positive_part_laws(vectors: &Vectors) -> Vec<Growth> {
+    let fixed_positive_part = vectors.fixed_positive_part::<0, 0>().term().term();
+    vec![
         // The walk of `map` and the positive part, which looks at the sign
         // alone: fifteen beta-steps an entry, positive or negative.
         Growth {
@@ -325,6 +385,13 @@ pub(super) fn laws(vectors: &Vectors) -> Vec<Growth> {
             machine: MachineOptions::DEFAULT,
             shape: Shape::Polynomial { degree: 1, leading: 11..=19 },
         },
+    ]
+}
+
+/// The law of `fixed_vector_add`.
+fn fixed_add_laws(vectors: &Vectors) -> Vec<Growth> {
+    let fixed_add = vectors.fixed_add::<0, 0>().term().term();
+    vec![
         // Two additions of magnitudes of 2k bits of one sign, each linear
         // in k, the pairs of bits: 44k on either machine.
         Growth {

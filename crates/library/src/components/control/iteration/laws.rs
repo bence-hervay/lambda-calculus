@@ -150,19 +150,28 @@ pub(super) fn applied_to_itself(loops: &Loops) -> SharingPair {
     }
 }
 
-/// The laws of growth of the group.
+/// The laws of growth of the group: the beta-steps of each loop with its
+/// strict form, then their memory.
 fn growth(loops: &Loops) -> Vec<Growth> {
+    [
+        while_step_laws(loops),
+        bounded_step_laws(loops),
+        repeat_step_laws(loops),
+        each_step_laws(loops),
+        repeat_memory_laws(loops),
+        while_memory_laws(loops),
+        range_memory_laws(loops),
+        each_memory_laws(loops),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+/// The laws of the beta-steps of `loop_while` and `loop_while_strict`.
+fn while_step_laws(loops: &Loops) -> Vec<Growth> {
     let while_loop = loops.loop_while::<List<Boolean>>().term().term();
     let while_strict = loops.loop_while_strict::<List<Boolean>>().term().term();
-    let bounded = loops.loop_bounded::<List<Boolean>>().term().term();
-    let repeat = loops.loop_repeat::<Boolean>().term().term();
-    let repeat_strict = loops.loop_repeat_strict::<Boolean>().term().term();
-    let each = loops.loop_each::<Boolean, Boolean>().term().term();
-    let each_strict = loops.loop_each_strict::<Boolean, Boolean>().term().term();
-    let range = loops.loop_range::<Binary>().term().term();
-    let range_strict = loops.loop_range_strict::<Binary>().term().term();
-    let each_binary = loops.loop_each::<Binary, Binary>().term().term();
-    let each_binary_strict = loops.loop_each_strict::<Binary, Binary>().term().term();
     vec![
         // Twelve beta-steps of condition, choice and body a round, and two
         // for the loop.
@@ -187,6 +196,13 @@ fn growth(loops: &Loops) -> Vec<Growth> {
             }),
             12..=20,
         ),
+    ]
+}
+
+/// The law of the beta-steps of `loop_bounded`.
+fn bounded_step_laws(loops: &Loops) -> Vec<Growth> {
+    let bounded = loops.loop_bounded::<List<Boolean>>().term().term();
+    vec![
         // As loop_while, the bound never reached: the rest of the numeral
         // is never evaluated.
         linear(
@@ -199,6 +215,14 @@ fn growth(loops: &Loops) -> Vec<Growth> {
             }),
             11..=17,
         ),
+    ]
+}
+
+/// The laws of the beta-steps of `loop_repeat` and `loop_repeat_strict`.
+fn repeat_step_laws(loops: &Loops) -> Vec<Growth> {
+    let repeat = loops.loop_repeat::<Boolean>().term().term();
+    let repeat_strict = loops.loop_repeat_strict::<Boolean>().term().term();
+    vec![
         // Three beta-steps of `not` a round, and none for the loop.
         linear(
             "loop_repeat k not true",
@@ -222,6 +246,14 @@ fn growth(loops: &Loops) -> Vec<Growth> {
             }),
             7..=11,
         ),
+    ]
+}
+
+/// The laws of the beta-steps of `loop_each` and `loop_each_strict`.
+fn each_step_laws(loops: &Loops) -> Vec<Growth> {
+    let each = loops.loop_each::<Boolean, Boolean>().term().term();
+    let each_strict = loops.loop_each_strict::<Boolean, Boolean>().term().term();
+    vec![
         // Two beta-steps of body an element, four to take the list apart,
         // and three for the loop.
         linear(
@@ -245,6 +277,14 @@ fn growth(loops: &Loops) -> Vec<Growth> {
             }),
             10..=16,
         ),
+    ]
+}
+
+/// The laws of the memory of `loop_repeat` and `loop_repeat_strict`.
+fn repeat_memory_laws(loops: &Loops) -> Vec<Growth> {
+    let repeat = loops.loop_repeat::<Boolean>().term().term();
+    let repeat_strict = loops.loop_repeat_strict::<Boolean>().term().term();
+    vec![
         // A lazy loop leaves the state as a chain of `not`s, a thunk a
         // round, that only the end forces: about one object a round
         // survives. The machine looks when the heap has doubled, so what it
@@ -280,6 +320,14 @@ fn growth(loops: &Loops) -> Vec<Growth> {
             machine: COLLECTING,
             shape: Shape::Bounded { degree: 0, leading: 14..=24 },
         },
+    ]
+}
+
+/// The laws of the memory of `loop_while` and `loop_while_strict`.
+fn while_memory_laws(loops: &Loops) -> Vec<Growth> {
+    let while_loop = loops.loop_while::<List<Boolean>>().term().term();
+    let while_strict = loops.loop_while_strict::<List<Boolean>>().term().term();
+    vec![
         // A loop whose condition reads a countdown every round and whose
         // state also holds a flag that only the end reads: lazily, the flag
         // is a chain of negations, each holding the pair it was made from,
@@ -305,6 +353,14 @@ fn growth(loops: &Loops) -> Vec<Growth> {
             }),
             Shape::Bounded { degree: 0, leading: 55..=125 },
         ),
+    ]
+}
+
+/// The laws of the memory of `loop_range` and `loop_range_strict`.
+fn range_memory_laws(loops: &Loops) -> Vec<Growth> {
+    let range = loops.loop_range::<Binary>().term().term();
+    let range_strict = loops.loop_range_strict::<Binary>().term().term();
+    vec![
         // The sum of the indices, which only the end reads: a chain of
         // additions, about ten objects a round.
         memory(
@@ -331,6 +387,14 @@ fn growth(loops: &Loops) -> Vec<Growth> {
                 Shape::Bounded { degree: 0, leading: 150..=280 },
             )
         },
+    ]
+}
+
+/// The laws of the memory of `loop_each` and `loop_each_strict`.
+fn each_memory_laws(loops: &Loops) -> Vec<Growth> {
+    let each_binary = loops.loop_each::<Binary, Binary>().term().term();
+    let each_binary_strict = loops.loop_each_strict::<Binary, Binary>().term().term();
+    vec![
         // The sum of a list of ones, which only the end reads.
         memory(
             "loop_each (64k ones, made as they are walked) binary_add 0",

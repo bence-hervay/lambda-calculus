@@ -52,15 +52,27 @@ fn fibonacci(index: u64) -> (Natural, Natural) {
     (&previous + &current, current)
 }
 
-/// The laws of the group.
+/// The laws of the group, a component at a time.
 pub(super) fn laws(arithmetic: &BinaryArithmetic) -> Vec<Growth> {
+    [
+        subtract_laws(arithmetic),
+        divide_laws(arithmetic),
+        quotient_laws(arithmetic),
+        power_laws(arithmetic),
+        greatest_common_divisor_laws(arithmetic),
+        minimum_laws(arithmetic),
+        maximum_laws(arithmetic),
+        square_root_laws(arithmetic),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+/// The laws of `binary_subtract`.
+fn subtract_laws(arithmetic: &BinaryArithmetic) -> Vec<Growth> {
     let subtract = arithmetic.subtract();
-    let divide = arithmetic.divide();
-    let quotient = arithmetic.quotient();
-    let power = arithmetic.power();
-    let square_root = arithmetic.square_root();
     let ones = |input: Input| Pattern::Ones.natural(input.size);
-    let twice_as_long = |input: Input| input.pattern.natural(2 * input.size);
     vec![
         // Subtraction walks both numerals once, whatever the bits; the sign
         // of the difference is known at the end only.
@@ -104,6 +116,14 @@ pub(super) fn laws(arithmetic: &BinaryArithmetic) -> Vec<Growth> {
             machine: MachineOptions::DEFAULT,
             shape: Shape::Polynomial { degree: 0, leading: 33..=55 },
         },
+    ]
+}
+
+/// The laws of `binary_divide`.
+fn divide_laws(arithmetic: &BinaryArithmetic) -> Vec<Growth> {
+    let divide = arithmetic.divide();
+    let twice_as_long = |input: Input| input.pattern.natural(2 * input.size);
+    vec![
         // Long division of 2k bits by k: a trial subtraction of k bits for
         // each of the k + 1 bits of the quotient …
         Growth {
@@ -152,6 +172,13 @@ pub(super) fn laws(arithmetic: &BinaryArithmetic) -> Vec<Growth> {
             machine: MachineOptions::DEFAULT,
             shape: Shape::Bounded { degree: 2, leading: 13..=27 },
         },
+    ]
+}
+
+/// The laws of `binary_quotient`.
+fn quotient_laws(arithmetic: &BinaryArithmetic) -> Vec<Growth> {
+    let quotient = arithmetic.quotient();
+    vec![
         // Dividing by one: a trial per bit, each a single bit long, and one
         // that succeeds dearer than one that fails.
         Growth {
@@ -181,6 +208,13 @@ pub(super) fn laws(arithmetic: &BinaryArithmetic) -> Vec<Growth> {
             machine: MachineOptions::DEFAULT,
             shape: Shape::Between { lowest: Pattern::Power, highest: Pattern::Ones },
         },
+    ]
+}
+
+/// The laws of `binary_power`.
+fn power_laws(arithmetic: &BinaryArithmetic) -> Vec<Growth> {
+    let power = arithmetic.power();
+    vec![
         // Squaring and multiplying run once per bit of the exponent, and on
         // a base of one each costs the same: a step per bit, dearer for a
         // one bit. The machine shares some of it: without closed subterms
@@ -213,6 +247,12 @@ pub(super) fn laws(arithmetic: &BinaryArithmetic) -> Vec<Growth> {
             machine: MachineOptions::DEFAULT,
             shape: Shape::Between { lowest: Pattern::Power, highest: Pattern::Ones },
         },
+    ]
+}
+
+/// The law of `binary_greatest_common_divisor`.
+fn greatest_common_divisor_laws(arithmetic: &BinaryArithmetic) -> Vec<Growth> {
+    vec![
         // Euclid on consecutive Fibonacci numbers takes k divisions with a
         // quotient of one bit each, so the cost is quadratic in k: a
         // division costs a trial per bit of its quotient, not per bit of
@@ -235,6 +275,12 @@ pub(super) fn laws(arithmetic: &BinaryArithmetic) -> Vec<Growth> {
             machine: MachineOptions::DEFAULT,
             shape: Shape::Bounded { degree: 2, leading: 11..=23 },
         },
+    ]
+}
+
+/// The law of `binary_minimum`.
+fn minimum_laws(arithmetic: &BinaryArithmetic) -> Vec<Growth> {
+    vec![
         // The smaller and the larger: one comparison.
         Growth {
             name: "binary_minimum x x".into(),
@@ -245,15 +291,26 @@ pub(super) fn laws(arithmetic: &BinaryArithmetic) -> Vec<Growth> {
             machine: MachineOptions::DEFAULT,
             shape: Shape::Polynomial { degree: 1, leading: 9..=17 },
         },
-        Growth {
-            name: "binary_maximum x x".into(),
-            workload: Workload::diagonal(arithmetic.maximum()),
-            patterns: EVERY_PATTERN.to_vec(),
-            sizes: 2..=24,
-            unit: Unit::BetaSteps,
-            machine: MachineOptions::DEFAULT,
-            shape: Shape::Polynomial { degree: 1, leading: 9..=17 },
-        },
+    ]
+}
+
+/// The law of `binary_maximum`.
+fn maximum_laws(arithmetic: &BinaryArithmetic) -> Vec<Growth> {
+    vec![Growth {
+        name: "binary_maximum x x".into(),
+        workload: Workload::diagonal(arithmetic.maximum()),
+        patterns: EVERY_PATTERN.to_vec(),
+        sizes: 2..=24,
+        unit: Unit::BetaSteps,
+        machine: MachineOptions::DEFAULT,
+        shape: Shape::Polynomial { degree: 1, leading: 9..=17 },
+    }]
+}
+
+/// The laws of `binary_square_root`.
+fn square_root_laws(arithmetic: &BinaryArithmetic) -> Vec<Growth> {
+    let square_root = arithmetic.square_root();
+    vec![
         // A bit of the root for every two bits of v, each by a trial
         // subtraction as long as the root found so far: 17k²/2 and lower
         // terms on ones, where every trial succeeds alike.
