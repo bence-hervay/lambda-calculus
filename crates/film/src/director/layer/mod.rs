@@ -1,40 +1,35 @@
 //! One layer at one frame: its reduction, its camera, its picture.
 
 mod captions;
+mod cards;
 mod display;
+mod draw;
+mod frame;
+mod motion;
 mod place;
 mod regions;
 mod slot;
+mod target;
+mod view;
 
-use lambda_diagram::{Layouter, LocateOptions};
+use lambda_diagram::Layouter;
 use lambda_term::TermId;
 
-use super::card::{
-    Counts, Lettering, Widest, Writing, draw_parts, part_colour, replayed, risen_boxes, said_boxes,
-    said_parts, word_boxes, write_texts,
-};
-use super::framed::{Colouring, draw_framed};
-use super::moving::Unmoving;
-use super::unfolding::unfold;
-use super::{FilmError, PICTURE_LIMIT, presence};
-use crate::camera::{LARGEST_PIXEL, View, between, centred, fit, follow, glide, settled};
+use self::draw::Shown;
+use self::frame::Frame;
+use super::card::Widest;
+use super::{FilmError, PICTURE_LIMIT};
+use crate::camera::View;
 use crate::colour::Rgb;
-use crate::motion::{Ink, Mapping, Part, StepColours, Timing, outline, paint};
-use crate::picture::{Label, Picture, PictureBox};
+use crate::motion::{Ink, Part, StepColours};
+use crate::picture::{Picture, PictureBox};
 use crate::raster::{Accumulator, Canvas, ScreenRect, TextWriter};
-use crate::schedule::{Key, Moment, Schedule};
-use crate::source::{BlockPlace, Blocks, Reduction};
-use crate::storyboard::{
-    CameraKey, CameraTarget, CaptionPosition, CopyTint, Layer, MarkRule, Motion, Outcome, Place,
-    RunRegion, StepStyle, Storyboard,
-};
-use crate::time::{Seconds, progress};
+use crate::schedule::Schedule;
+use crate::source::{Blocks, Reduction, SourceError};
+use crate::storyboard::{CopyTint, Layer, MarkRule, RunRegion, Storyboard};
+use crate::time::Seconds;
 
 pub(super) use self::captions::{PendingCaption, caption_tops};
-use self::display::{contrasted, diagram_box, ground_pixels, lay_blocks, lit_pixels, page_colours};
-use self::place::{flown_to, landed};
-use self::regions::{REGION_OCCURRENCES, in_view, widest_band, widest_on_layer};
-use self::slot::{SETTLE_STRIDE, samples_around};
 pub(super) use self::slot::{Slot, most_bits};
 
 /// How a layer draws its reduction at a frame.
@@ -148,6 +143,11 @@ const FONT_LINE: u32 = 8;
 /// at sixty a second; faster steps are mixed. A time, so that a film
 /// previewed at another rate shows the same steps in motion.
 const WATCHABLE: f64 = 8.0 / 60.0;
+
+/// What becomes of an error of the reduction of `layer`.
+fn source_failed(layer: &Layer) -> impl Fn(SourceError) -> FilmError + '_ {
+    move |error| FilmError::Source { layer: layer.name.clone(), error }
+}
 
 /// The parts of a motion a camera that follows a mark of `rule` looks at.
 fn parts_of(rule: &MarkRule) -> &'static [Part] {
@@ -265,6 +265,9 @@ impl LayerState {
         mark.and_then(|mark| picture.mark_box(mark)).unwrap_or_else(|| picture.whole())
     }
 
+    /// Takes `layer` to the time `local` of its shot, as `pass` says: its
+    /// reduction, its count of what it has shown, its camera and, if it is
+    /// drawn, its picture on the canvas of `context`.
     pub(super) fn advance(
         &mut self,
         layer: &Layer,
@@ -273,940 +276,48 @@ impl LayerState {
         pass: Pass,
         context: Context<'_>,
     ) -> Result<(), FilmError> {
-        let Context { storyboard, layouter, accumulator, canvas, text, landing, captions } =
-            context;
-        let draw = pass == Pass::Draw;
-        let film = storyboard.film;
-        // A card that replays shows its own time over and over: everything
-        // inside its frame but its title is at the time it shows, and
-        // fades as it says; where it is, and how much of it shows, is at
-        // the time of the shot.
-        let real = local;
-        let (local, inside) =
-            layer.card.as_ref().map_or((local, 1.0), |card| replayed(card, local, film.tempo));
-        // A card writes its counts until it first moves, and they fade out
-        // as it does.
-        let widest =
-            self.widest.counting(layer.moves.first().map_or(1.0, |first| {
-                1.0 - progress(real, first.at, first.over, film.tempo.easing)
-            }));
-        let shot = &storyboard.shots[layer.shot.0];
-        if slot.base_shot != Some(layer.shot) {
-            slot.base = slot.shown;
-            slot.base_shot = Some(layer.shot);
-        }
-        let failed = |error| FilmError::Source { layer: layer.name.clone(), error };
-        // Its steps count from when it appears.
-        let shown_for = shot.length.since(layer.appearance.enter);
-        if self.schedule.is_none() {
-            let total = slot.reduction.total().map_err(failed)?;
-            let remaining = total.saturating_sub(slot.base);
-            self.steps = Some(remaining);
-            let schedule = if layer.beats.is_empty() {
-                Schedule::new(layer.steps, layer.fade, shown_for, film.rate, Some(remaining))
-                    .map_err(|error| FilmError::Schedule { layer: layer.name.clone(), error })?
-            } else {
-                let mut keys = Vec::with_capacity(layer.beats.len());
-                for beat in &layer.beats {
-                    let position = slot.reduction.position(&beat.position).map_err(failed)?;
-                    keys.push(Key {
-                        at: beat.at.since(layer.appearance.enter),
-                        position: position.saturating_sub(slot.base),
-                        pace: beat.pace,
-                    });
-                }
-                Schedule::keyed(&keys, layer.fade, shown_for, film.rate, Some(remaining))
-            };
-            self.schedule = Some(schedule);
-        }
-        let frame = film.rate.frames_in(local.since(layer.appearance.enter));
-        let schedule = self.schedule.as_ref().expect("made above");
-        let (moment, reached) = (schedule.at(frame), schedule.reached(frame));
-        // A reduction that keeps one state at a time cuts from one to the
-        // next where a mix would be half way.
-        let keeps_states = slot.reduction.keeps_states();
-        let moment = if keeps_states {
-            moment
-        } else {
-            Moment { state: moment.counted(), towards_next: 0.0, ..moment }
-        };
-        let state = slot.base + moment.state;
+        let storyboard = context.storyboard;
+        let time = self.time(layer, slot, storyboard, local)?;
         // A run's term is read back whole at every state it reaches, which
         // takes a second or so: a frame not drawn only counts.
-        // A layer counts what it shows once it has appeared.
-        let appeared = real >= layer.appearance.enter;
-        if !draw && matches!(slot.reduction, Reduction::Run(_)) {
-            if appeared {
-                slot.shown = slot.shown.max(slot.base + moment.counted());
-            }
+        if pass != Pass::Draw && matches!(slot.reduction, Reduction::Run(_)) {
+            time.count(slot, time.moment.counted());
             return Ok(());
         }
-        // A step in motion also looks at the step after it, whose parts
-        // light up as it settles.
-        let ahead =
-            u64::from(keeps_states) * if matches!(layer.style, StepStyle::Move(_)) { 2 } else { 1 };
-        slot.reduction.reach(state + ahead).map_err(failed)?;
-        // A layer in flight moves and shrinks from its place onto the
-        // region it flies to.
-        if landing.is_some() {
-            self.landing = landing;
-        }
-        let flown = layer.fly.map(|flight| progress(real, flight.at, flight.over, flight.easing));
-        let rectangle = match (flown, self.landing) {
-            (Some(amount), Some(to)) if amount > 0.0 => {
-                flown_to(Self::rectangle(layer, storyboard, real), to, amount)
-            }
-            _ => Self::rectangle(layer, storyboard, real),
-        };
-        let key_index = layer.cameras.iter().rposition(|key| key.at <= local).unwrap_or(0);
-        let key = &layer.cameras[key_index];
-        let mark = match &key.target {
-            CameraTarget::Whole | CameraTarget::Regions(_) | CameraTarget::Display => None,
-            CameraTarget::Mark(name) => layer.marks.iter().position(|mark| &mark.name == name),
-        };
-        let mark_target = mark;
-        let mut framed_marks: Vec<(TermId, Rgb)> = Vec::new();
-        // The keys whose views make this frame's: the last that has
-        // arrived, and each after it, still taking over from the one
-        // before.
-        let moving = |index: usize| {
-            let other: &CameraKey = &layer.cameras[index];
-            local.get() < other.at.get() + other.over.get()
-        };
-        let mut chain = key_index;
-        while chain > 0 && moving(chain) {
-            chain -= 1;
-        }
-        // The box of the whole term drawn through a frame.
-        let mut whole_box = None;
-
-        // A step slow enough to watch moves, and so does a state held
-        // still, unless its tree is too large to follow.
-        let watchable = moment.step_length.get() >= WATCHABLE;
-        let standing = moment.step_length.get() == 0.0;
-        // A card's words stand for parts of its term, whose colours are
-        // carried through every step, shown in motion however quick.
-        if let (Some(card), Reduction::Stepped(stepped), None) =
-            (&layer.card, &slot.reduction, &self.said)
-            && !card.said.is_empty()
-            && let Ok(tree) = slot.motions.tree(stepped, slot.base, layouter)
-        {
-            let parts = said_parts(tree, slot.arguments, &card.said);
-            self.said_boxes = said_boxes(tree, &parts, card.said.len());
-            // Reduced, it is white, and each step lights up and goes
-            // back to white.
-            self.step_colours.carried = Some(vec![Rgb::WHITE; parts.len()]);
-            self.said = Some(parts);
-        }
-        // A card's term that has become a display unfolds into its screen,
-        // its unlit pixels left out.
-        if let (Some(Outcome { unfolds: Some(_), .. }), Some(ribbon), None, Some(steps)) = (
-            layer.card.as_ref().and_then(|card| card.result.as_ref()),
-            slot.screen,
-            &self.lit,
-            self.steps,
-        ) && state >= slot.base + steps
-        {
-            let term = slot.reduction.state(state);
-            self.lit = lit_pixels(slot.reduction.store(), term, ribbon);
-        }
-        // A card's term that has become an interleaved display is counted
-        // in blocks, to be averaged.
-        if let (Some(_), Some(layout), None, Some(steps)) =
-            (layer.average, slot.interleaved, &self.averaged, self.steps)
-            && state >= slot.base + steps
-            && pass == Pass::Draw
-        {
-            let term = slot.reduction.state(state);
-            let blocks =
-                Blocks::of(layouter, slot.reduction.store(), term, layout).map_err(|error| {
-                    FilmError::Frame { layer: layer.name.clone(), error: Box::new(error) }
-                })?;
-            self.averaged = Some(blocks);
-        }
-        let carrying = self.step_colours.carried.is_some();
-        let watchable = watchable || (carrying && !standing);
-        let motion = match layer.style {
-            StepStyle::Move(motion) if watchable || standing => Some(motion),
-            StepStyle::Move(_) | StepStyle::Fade => None,
-        };
+        let place = self.place(layer, slot, storyboard, &time, context.landing)?;
+        self.prepare_card(layer, slot, (time.state, pass), context.layouter)?;
+        let (motion, watchable) = self.motion(layer, &time.moment);
+        let frame = Frame { time, place, motion, watchable, pass, film: storyboard.film };
         // A layer counted counts as its motion would without making it.
         if pass == Pass::Count {
-            let moves = match (motion, &slot.reduction) {
-                (Some(_), Reduction::Stepped(stepped)) => {
-                    let colours = &self.step_colours;
-                    slot.motions
-                        .moves(stepped, (state, watchable), colours, layouter)
-                        .map_err(|error| FilmError::Motion { layer: layer.name.clone(), error })?
-                }
-                _ => false,
-            };
-            let counted = match motion {
-                Some(motion) if moves => {
-                    let landed =
-                        watchable && f64::from(moment.within) >= Timing::new(motion).landing();
-                    moment.state + u64::from(landed)
-                }
-                _ => moment.counted(),
-            };
-            if appeared {
-                slot.shown = slot.shown.max(slot.base + counted);
-            }
+            let counted = self.counted_only(layer, slot, &frame, context.layouter)?;
+            frame.time.count(slot, counted);
             return Ok(());
         }
-        let mut moved = None;
-        // The box of a card's term once its reduction has finished.
-        let mut finished = None;
-        if let (Some(motion), Reduction::Stepped(stepped)) = (motion, &slot.reduction) {
-            let shown = slot.motions.tween(
-                stepped,
-                (self.index, state, watchable),
-                &self.step_colours,
-                layouter,
-            );
-            match shown {
-                Ok(tween) => {
-                    let timing = Timing::new(motion);
-                    let within = if watchable { f64::from(moment.within) } else { 0.0 };
-                    let mut wanted = mark
-                        .and_then(|mark| tween.bounds_of(parts_of(&self.marks[mark].0)))
-                        .unwrap_or_else(|| tween.bounds_at(within, &timing));
-                    self.inks.clear();
-                    // A card's camera, like a close-up's, looks at the
-                    // step's two diagrams as its lines go from one to the
-                    // other, so that it settles on the last state as the
-                    // last step lands, and holds still; it looks at the
-                    // lines on every frame, drawn or not, where a display
-                    // unfolds from them, so that it follows the same way
-                    // however the film is cut into parts.
-                    if draw || layer.card.is_some() {
-                        tween.inks(within, &timing, &mut self.inks);
-                    }
-                    // A card's first state is drawn in the colours of the
-                    // words of its parts until it turns white, and its last
-                    // turns to the colour of its result.
-                    if let Some(card) = &layer.card {
-                        let tempo = film.tempo;
-                        if let (Some(parts), Some(beats), false) =
-                            (&self.said, card.example, watchable)
-                            && state == slot.base
-                            && local.get() < beats.whitens.get() + tempo.long.get()
-                        {
-                            for (ink, part) in self.inks.iter_mut().zip(parts) {
-                                ink.colour = part_colour(card, *part, local, tempo);
-                            }
-                        }
-                        let last = self.steps.is_some_and(|steps| state >= slot.base + steps);
-                        if let (Some(result), true) = (&card.result, last) {
-                            let turned =
-                                progress(local, result.turns, tempo.long, tempo.easing) as f32;
-                            for ink in &mut self.inks {
-                                ink.colour = ink.colour.blended(result.colour, turned);
-                            }
-                            if let (Some(unfolds), Some(ribbon), Some(lit)) =
-                                (result.unfolds, slot.screen, &self.lit)
-                            {
-                                let amount = progress(local, unfolds, tempo.long, tempo.easing);
-                                if amount > 0.0 {
-                                    let folded = std::mem::take(&mut self.inks);
-                                    let cells =
-                                        unfold(&folded, (ribbon, lit), amount, &mut self.inks);
-                                    // The camera goes from the whole
-                                    // diagram to the screen.
-                                    wanted = wanted.mixed(cells, amount);
-                                }
-                            }
-                            finished = Some(wanted);
-                        }
-                    }
-                    let landed = watchable && within >= timing.landing();
-                    moved = Some((wanted, landed));
-                }
-                Err(Unmoving::TooLarge) => {}
-                Err(Unmoving::Failed(error)) => {
-                    return Err(FilmError::Motion { layer: layer.name.clone(), error });
-                }
-            }
-        }
-        let counted = match moved {
-            Some((_, landed)) => moment.state + u64::from(landed),
-            None => moment.counted(),
+        let (moved, finished) = self.moved(layer, slot, &frame, context.layouter)?;
+        let counted = match &moved {
+            Some(moved) => frame.time.moment.state + u64::from(moved.landed),
+            None => frame.time.moment.counted(),
         };
-        if appeared {
-            slot.shown = slot.shown.max(slot.base + counted);
-        }
-
-        // The camera.
-        let (wanted, drawing) = match moved {
-            Some((wanted, _)) => (wanted, Drawing::Moving),
-            None if matches!(slot.reduction, Reduction::Page(_)) => {
-                let Reduction::Page(page) = &slot.reduction else { unreachable!("matched") };
-                let (right, bottom) = page.current().1.size();
-                let whole = PictureBox { left: 0.0, top: 0.0, right, bottom };
-                (whole, Drawing::Screen)
-            }
-            None => {
-                // A run's term is never small enough to draw whole.
-                let current = if matches!(slot.reduction, Reduction::Run(_)) {
-                    None
-                } else {
-                    self.picture(slot, state, layouter)
-                };
-                let next = if moment.towards_next > 0.0 {
-                    self.picture(slot, state + 1, layouter)
-                } else {
-                    None
-                };
-                match current {
-                    Some(current) => {
-                        let mut wanted = Self::target(&slot.pictures[current].2, mark);
-                        if let Some(next) = next {
-                            wanted = wanted.union(Self::target(&slot.pictures[next].2, mark));
-                        }
-                        (wanted, Drawing::Pictures { current, next })
-                    }
-                    None => {
-                        // Too large to draw whole: drawn through a frame, the
-                        // state a mix would show most of.
-                        let shown = state + u64::from(moment.towards_next >= 0.5);
-                        let term = slot.reduction.state(shown);
-                        let extent = layouter.extent(slot.reduction.store(), term);
-                        let own = (extent.width as f64, extent.height as f64);
-                        // A camera that settles fits, on each axis, the
-                        // largest of the sizes of the frames around, read
-                        // every tenth of a second of the layer's time,
-                        // each blended towards this frame's as it is
-                        // further away.
-                        let (right, bottom) = if slot.sampler.is_some() {
-                            let window = film.rate.frames_in(layer.settle);
-                            let stride = film.rate.frames_in(SETTLE_STRIDE).max(1);
-                            slot.sizes.insert(shown, own);
-                            let schedule = self.schedule.as_ref().expect("made above");
-                            let mut around = Vec::new();
-                            for sample in samples_around(frame, window, stride) {
-                                let at = slot.base + schedule.at(sample).counted();
-                                let size = slot.sampled_size(at, layouter).map_err(failed)?;
-                                around.push((sample.abs_diff(frame), size));
-                            }
-                            settled(own, &around, window)
-                        } else {
-                            own
-                        };
-                        let whole = PictureBox { left: 0.0, top: 0.0, right, bottom };
-                        // A run marks the arguments of the application it
-                        // reduces, and a camera on them looks at them all.
-                        framed_marks.clear();
-                        let current = self
-                            .marks
-                            .iter()
-                            .position(|(rule, _)| matches!(rule, MarkRule::Current));
-                        let mut wanted = whole;
-                        whole_box = Some(whole);
-                        self.regions.clear();
-                        self.region_names.clear();
-                        self.region_parts.clear();
-                        if let (false, Reduction::Run(run)) =
-                            (layer.regions.is_empty(), &mut slot.reduction)
-                        {
-                            let found = run.regions().map_err(failed)?;
-                            // The regions' colours turn to the plain colour
-                            // when the layer says, and are then not drawn.
-                            let plain = layer.tint.unwrap_or(film.plain);
-                            let whitened = layer.whitens.map_or(0.0, |at| {
-                                progress(local, at, film.tempo.long, film.tempo.easing)
-                            });
-                            // A region is known by its place among the run's
-                            // regions, which no state of the run changes.
-                            let coloured: Vec<(RunRegion, TermId, Rgb, usize)> = found
-                                .into_iter()
-                                .enumerate()
-                                .filter_map(|(place, (region, part))| {
-                                    let (_, colour) =
-                                        layer.regions.iter().find(|(named, _)| *named == region)?;
-                                    let colour = colour.blended(plain, whitened as f32);
-                                    Some((region, part, colour, place))
-                                })
-                                .collect();
-                            let parts: Vec<TermId> =
-                                coloured.iter().map(|&(_, part, _, _)| part).collect();
-                            if whitened < 1.0 {
-                                for &(_, part, colour, _) in &coloured {
-                                    if self.region_parts.iter().all(|&(known, _)| known != part) {
-                                        self.region_parts.push((part, colour));
-                                    }
-                                }
-                            }
-                            // A part shared between places, such as a matrix
-                            // of the model and its copy in the step that uses
-                            // it, is coloured, and framed, at each.
-                            let options = LocateOptions { occurrences: REGION_OCCURRENCES };
-                            let placements =
-                                layouter.locate_with(run.store(), term, &parts, options);
-                            for (placed, (region, _, _, place)) in
-                                placements.into_iter().zip(coloured)
-                            {
-                                for placed in placed {
-                                    self.region_names.push((region, place));
-                                    self.regions.push(PictureBox {
-                                        left: placed.left as f64,
-                                        top: placed.top as f64,
-                                        right: (placed.left + placed.size.width) as f64,
-                                        bottom: (placed.top + placed.size.height) as f64,
-                                    });
-                                }
-                            }
-                        }
-                        // A camera on the regions looks at the band of them
-                        // that holds the most.
-                        if let CameraTarget::Regions(named) = &key.target {
-                            if self.held.0 != Some(key_index) {
-                                self.held = (Some(key_index), None);
-                            }
-                            let framed: Vec<PictureBox> = self
-                                .regions
-                                .iter()
-                                .zip(&self.region_names)
-                                .filter(|(_, (name, _))| named.is_empty() || named.contains(name))
-                                .map(|(&area, _)| area)
-                                .collect();
-                            if let Some(band) = widest_band(&framed, self.held.1) {
-                                wanted = band;
-                                self.held.1 = Some((band.top + band.bottom) / 2.0);
-                            }
-                        }
-                        // A camera on the display looks at its grid, where
-                        // the term holds it whole; found too while a camera
-                        // glides from it.
-                        let on_display = |key: &CameraKey| key.target == CameraTarget::Display;
-                        let needed = layer.cameras[chain..=key_index].iter().any(on_display);
-                        if let (true, Reduction::Run(run)) = (needed, &mut slot.reduction) {
-                            let display = run.display().map_err(failed)?;
-                            let layout = run.run().layout();
-                            let placed = layouter.locate(run.store(), term, &[display]);
-                            if let Some(placed) = placed.into_iter().flatten().next() {
-                                let origin = layout.display_origin();
-                                let grid = layout.display_dimensions();
-                                let left = placed.left as f64 + f64::from(origin.column.get());
-                                let top = placed.top as f64 + f64::from(origin.row.get());
-                                self.display = Some(PictureBox {
-                                    left,
-                                    top,
-                                    right: left + f64::from(grid.width.get()),
-                                    bottom: top + f64::from(grid.height.get()),
-                                });
-                            }
-                        }
-                        if let (CameraTarget::Display, Some(display)) = (&key.target, self.display)
-                        {
-                            wanted = display;
-                        }
-                        if let (Some(mark), Reduction::Run(run)) = (current, &mut slot.reduction) {
-                            let arguments = run.current_arguments().map_err(failed)?;
-                            let colour = self.colours[mark];
-                            framed_marks
-                                .extend(arguments.iter().take(8).map(|&term| (term, colour)));
-                            if mark_target == Some(mark) {
-                                let placements = layouter.locate(run.store(), term, &arguments);
-                                let found =
-                                    placements.into_iter().flatten().map(|placed| PictureBox {
-                                        left: placed.left as f64,
-                                        top: placed.top as f64,
-                                        right: (placed.left + placed.size.width) as f64,
-                                        bottom: (placed.top + placed.size.height) as f64,
-                                    });
-                                if let Some(union) = found.reduce(PictureBox::union) {
-                                    wanted = union;
-                                }
-                            }
-                        }
-                        (wanted, Drawing::Framed { term })
-                    }
-                }
-            }
-        };
-        // The picture keeps clear of the captions.
-        let free = Self::free_of_captions(layer, rectangle, text.height(film.text_scale), widest);
-        // A card's term is drawn on every frame in the middle of its room,
-        // the free part of the card less half the margin of its camera, as
-        // that margin moves from key to key, as large as fits at one scale
-        // across and down, but stretched across to an eighth of the room's
-        // width and down to a quarter of its height if it is less.
-        let view = if layer.card.is_some() {
-            let margin = match key_index.checked_sub(1) {
-                Some(before) => {
-                    let amount = progress(local, key.at, key.over, key.easing);
-                    layer.cameras[before].margin
-                        + (key.margin - layer.cameras[before].margin) * amount
-                }
-                None => key.margin,
-            } / 2.0;
-            let room = ScreenRect {
-                left: free.left + free.width * margin,
-                top: free.top + free.height * margin,
-                width: free.width * (1.0 - 2.0 * margin),
-                height: free.height * (1.0 - 2.0 * margin),
-            };
-            let wanted = key.area.map_or(wanted, |area| wanted.part(area));
-            centred(wanted, (room, rectangle), LARGEST_PIXEL).0
-        } else if layer.follow.get() <= 0.0 {
-            // A camera that does not follow shows the fit of its key on
-            // every frame; while a key takes over, it glides to it from the
-            // view of the key before on the same frame, that key's fit or,
-            // if it is still taking over, its own glide, so that a move
-            // that starts before the one before has ended goes on from it
-            // without stopping; each scale by a constant ratio, the smaller
-            // of the two targets on a straight path across the screen.
-            let target_of = |index: usize| -> Option<PictureBox> {
-                let other = &layer.cameras[index];
-                let target = if other.target == key.target {
-                    Some(wanted)
-                } else {
-                    match other.target {
-                        CameraTarget::Whole => whole_box,
-                        CameraTarget::Display => self.display,
-                        CameraTarget::Regions(_) | CameraTarget::Mark(_) => None,
-                    }
-                }?;
-                Some(other.area.map_or(target, |area| target.part(area)))
-            };
-            let area = |area: PictureBox| (area.right - area.left) * (area.bottom - area.top);
-            let mut shown: Option<(PictureBox, View)> = None;
-            for index in chain..=key_index {
-                let other = &layer.cameras[index];
-                let Some(target) = target_of(index) else {
-                    shown = None;
-                    continue;
-                };
-                let to = fit(target, free, other.fit, other.margin).extended(free, rectangle);
-                shown = Some(match shown {
-                    Some((before, from)) if moving(index) => {
-                        // The part of it its view shows: all of it, unless
-                        // the view shows it at its actual size.
-                        let focus = if area(target) <= area(before) {
-                            in_view(target, to)
-                        } else {
-                            in_view(before, from)
-                        };
-                        let focus =
-                            ((focus.left + focus.right) / 2.0, (focus.top + focus.bottom) / 2.0);
-                        let amount = progress(local, other.at, other.over, other.easing);
-                        (target, glide(from, to, focus, amount))
-                    }
-                    _ => (target, to),
-                });
-            }
-            let wanted = key.area.map_or(wanted, |area| wanted.part(area));
-            shown.map_or_else(
-                || fit(wanted, free, key.fit, key.margin).extended(free, rectangle),
-                |(_, view)| view,
-            )
-        } else {
-            let wanted = key.area.map_or(wanted, |area| wanted.part(area));
-            let target = fit(wanted, free, key.fit, key.margin).extended(free, rectangle);
-            match self.view {
-                None => {
-                    self.key = Some((key_index, target));
-                    target
-                }
-                Some(view) => {
-                    // A key that takes over starts from the view the camera has.
-                    let from = match self.key {
-                        Some((known, from)) if known == key_index => from,
-                        _ => {
-                            self.key = Some((key_index, view));
-                            view
-                        }
-                    };
-                    if local.get() < key.at.get() + key.over.get() {
-                        between(from, target, progress(local, key.at, key.over, key.easing))
-                    } else {
-                        follow(view, target, local.since(self.last).get(), layer.follow.get())
-                    }
-                }
-            }
-        };
+        frame.time.count(slot, counted);
+        let moved = moved.map(|moved| moved.wanted);
+        let target = self.looked_at(layer, slot, &frame, moved, context.layouter)?;
+        let view = self.view_of(layer, &frame, &target, context.text);
         self.view = Some(view);
-        self.last = local;
-        if !draw {
+        self.last = frame.time.local;
+        if pass != Pass::Draw {
             return Ok(());
         }
-
-        // The pictures.
-        let width = rectangle.width.round().max(1.0) as u32;
-        let height = rectangle.height.round().max(1.0) as u32;
-        accumulator.reset(width, height);
-        let (across, down) = view.scales(rectangle);
-        let mapping = Mapping { left: view.left, top: view.top, across, down };
-        self.seen_regions.clear();
-        for &(region, _) in &layer.regions {
-            let pieces = self
-                .regions
-                .iter()
-                .zip(&self.region_names)
-                .filter(|&(_, &(name, _))| name == region)
-                .map(|(&area, _)| area);
-            if let Some((piece, in_view)) = widest_on_layer(pieces, mapping, (width, height)) {
-                let seen = ScreenRect {
-                    left: rectangle.left + piece.left,
-                    top: rectangle.top + piece.top,
-                    width: piece.right - piece.left,
-                    height: piece.bottom - piece.top,
-                };
-                self.seen_regions.push((region, seen, in_view));
-            }
-        }
-        let plain = layer.tint.unwrap_or(film.plain);
-        // A card's term rises from the words of its example, part by part,
-        // and is put together as they gather; one whose parts are not known
-        // fades in as they gather.
-        let mut shown = 1.0;
-        let size = (f64::from(width), f64::from(height));
-        let (risen, words) = match (&layer.card, &self.said) {
-            (Some(card), Some(_)) => (
-                risen_boxes((card, widest), size, &self.said_boxes, mapping),
-                word_boxes((card, widest), size),
-            ),
-            _ => (Vec::new(), Vec::new()),
-        };
-        let drawing = match (&layer.card, &self.said) {
-            (Some(card), said) if card.example.is_some() => {
-                let beats = card.example.expect("matched");
-                let gathered = progress(local, beats.gathers, film.tempo.long, film.tempo.easing);
-                match said {
-                    _ if local < beats.rises => None,
-                    // Until the first state has turned white, a part's
-                    // piece is drawn apart from the white base under it.
-                    Some(parts)
-                        if state == slot.base && local < beats.whitens.plus(film.tempo.long) =>
-                    {
-                        let said = (self.inks.as_slice(), parts.as_slice(), &*self.said_boxes);
-                        let timing = (beats, film.tempo);
-                        draw_parts(timing, said, (mapping, &risen, &words), local, accumulator);
-                        None
-                    }
-                    Some(_) => Some(drawing),
-                    None => {
-                        shown = gathered as f32;
-                        Some(drawing)
-                    }
-                }
-            }
-            _ => Some(drawing),
-        };
-        // Where a page's display's diagram lies on the layer.
-        let mut diagram = None;
-        match drawing {
-            None => {}
-            Some(Drawing::Moving) => {
-                paint(&self.inks, mapping, accumulator);
-                if let StepStyle::Move(Motion { outline: Some(colour), .. }) = layer.style {
-                    outline(&self.inks, colour, mapping, accumulator);
-                }
-            }
-            Some(Drawing::Framed { term }) => {
-                let store = slot.reduction.store();
-                let shape = ((width, height), (across, down));
-                // The arguments marked, and the regions, each counted
-                // where it lights the picture.
-                let marks: Vec<(TermId, Rgb)> =
-                    framed_marks.iter().chain(&self.region_parts).copied().collect();
-                let colouring = Colouring { plain, marks: &marks };
-                draw_framed(
-                    layouter,
-                    (store, term),
-                    view,
-                    shape,
-                    &colouring,
-                    layer.tone,
-                    accumulator,
-                )
-                .map_err(|error| FilmError::Frame {
-                    layer: layer.name.clone(),
-                    error: Box::new(error),
-                })?;
-            }
-            Some(Drawing::Screen) => {
-                let Reduction::Page(page) = &mut slot.reduction else {
-                    unreachable!("a screen is a page's")
-                };
-                // Each piece of text the page writes is lit in the colour of
-                // the new, which fades to the layer's: the page that wrote
-                // each pixel, and the colour of each page.
-                let lighting = match (layer.newest, self.schedule.as_ref()) {
-                    (Some(newest), Some(schedule)) => {
-                        let base = slot.base;
-                        let shown = |frame| page.page_at(base + schedule.at(frame).counted());
-                        let tempo = (film.rate, film.tempo.easing);
-                        let colours = page_colours(shown, frame, (newest, plain), tempo);
-                        Some((page.writers().map_err(failed)?.to_vec(), colours))
-                    }
-                    (None, _) | (_, None) => None,
-                };
-                // The display's diagram in blocks, the grid's and those
-                // around it, first as the share of each its lines light,
-                // then as bright as its calibration shows them, perhaps
-                // turned to a colour.
-                let stretched = layer.stretch.map_or(1.0, |stretch| {
-                    progress(local, stretch.at, stretch.over, stretch.easing)
-                });
-                let contrasted = contrasted(layer, local);
-                let turned = layer.turn.map_or(0.0, |turn| {
-                    let to = progress(local, turn.at, turn.over, turn.easing);
-                    let back =
-                        turn.back.map_or(0.0, |(at, over)| progress(local, at, over, turn.easing));
-                    (to * (1.0 - back)) as f32
-                });
-                let blocks = page.current().1;
-                let hue = |place: BlockPlace| {
-                    let hue = match (&lighting, place) {
-                        (Some((writers, colours)), BlockPlace::Grid(index)) => {
-                            colours.get(writers[index].index()).copied().unwrap_or(plain)
-                        }
-                        _ => plain,
-                    };
-                    layer.turn.map_or(hue, |turn| hue.blended(turn.colour, turned))
-                };
-                let levels = (stretched, contrasted, 1.0);
-                lay_blocks(blocks, (mapping, (0.0, 0.0)), levels, hue, accumulator);
-                diagram = Some(diagram_box(blocks, (mapping, (0.0, 0.0))));
-            }
-            Some(Drawing::Pictures { current, next }) => {
-                let colour = |label: Label| match label.mark_number() {
-                    Some(mark) => self.colours.get(mark).copied().unwrap_or(plain),
-                    None => plain,
-                };
-                let mut shown = vec![(current, 1.0 - moment.towards_next, moment.settled)];
-                if let Some(next) = next {
-                    shown.push((next, moment.towards_next, 0.0));
-                }
-                for (picture, weight, settled) in shown {
-                    let picture = &slot.pictures[picture].2;
-                    for run in picture.runs() {
-                        let top = (f64::from(run.row) - view.top) * down;
-                        let bottom = top + down;
-                        if bottom <= 0.0 || top >= f64::from(height) {
-                            continue;
-                        }
-                        let left = (f64::from(run.start) - view.left) * across;
-                        let right = (f64::from(run.end) - view.left) * across;
-                        let ink = colour(run.arrival).mixed(colour(run.departure), settled);
-                        accumulator.add_rectangle((left, top), (right, bottom), ink, weight);
-                    }
-                }
-            }
-        }
-        // The display a card's term has become gives way to its blocks,
-        // its lines fading as they come in, each as bright as the share of
-        // it its lines light, and then stretched to the display's
-        // calibration, but for those above its grid and right of it, which
-        // are black, so that only its pixels and the band beneath them
-        // show, and no line beside them; as it turns to the colour of its
-        // result, the band fades to black too, leaving the grid's blocks
-        // alone, its pixels as square tiles.
-        if let (Some(blocks), Some(average), Some(layout), Some(steps)) =
-            (&self.averaged, layer.average, slot.interleaved, self.steps)
-            && state >= slot.base + steps
-        {
-            let averaged = progress(local, average.at, average.over, average.easing) as f32;
-            let stretched = layer
-                .stretch
-                .map_or(1.0, |stretch| progress(local, stretch.at, stretch.over, stretch.easing));
-            let contrasted = contrasted(layer, local);
-            let tempo = film.tempo;
-            let result = layer.card.as_ref().and_then(|card| card.result.as_ref());
-            let (hue, turned) = result.map_or((plain, 0.0), |result| {
-                let turned = progress(local, result.turns, tempo.long, tempo.easing) as f32;
-                (plain.blended(result.colour, turned), turned)
-            });
-            let around = hue.scaled(1.0 - turned);
-            let hue = |place: BlockPlace| match place {
-                BlockPlace::Grid(_) => hue,
-                BlockPlace::Below => around,
-                BlockPlace::Around => Rgb::BLACK,
-            };
-            let origin = layout.display_origin();
-            let origin = (f64::from(origin.column.get()), f64::from(origin.row.get()));
-            let levels = (stretched, contrasted, averaged);
-            accumulator.fade(averaged);
-            lay_blocks(blocks, (mapping, origin), levels, hue, accumulator);
-        }
-        let opacity = presence(
-            real,
-            (layer.appearance.enter, layer.appearance.leave),
-            layer.appearance.fade,
-            film.tempo.easing,
-        ) * flown.map_or(1.0, landed);
-        // A card that flies onto a region of a run turns to the region's
-        // colour before it takes off, and carries it there.
-        let coded = layer
-            .fly
-            .and_then(|flight| {
-                let regions = &storyboard.layers[flight.to.0].regions;
-                let colour = regions.iter().find(|(region, _)| *region == flight.region)?.1;
-                let lead = film.tempo.long.get() + CODING_LEAD.get();
-                let starts = Seconds::new((flight.at.get() - lead).max(0.0))?;
-                let amount = progress(real, starts, film.tempo.long, film.tempo.easing) as f32;
-                Some((colour, amount))
-            })
-            .unwrap_or((film.plain, 0.0));
-        accumulator.tint(coded.0, coded.1);
-        let corner = (rectangle.left.round() as i64, rectangle.top.round() as i64);
-        // A layer that does not fill the screen, or is given a border of
-        // its own, stands on the background, in its frame or, until it
-        // moves, under its display alone.
-        if layer.place != Place::Full || layer.border.is_some() {
-            let moved = layer
-                .moves
-                .first()
-                .map_or(0.0, |first| progress(real, first.at, first.over, film.tempo.easing));
-            let (ground, bordered) = ground_pixels(layer.ground, diagram, (width, height), moved);
-            let strength = shown * inside;
-            canvas.underlay(accumulator, (corner, ground), film.background, (opacity, strength));
-            // A thin frame around it, its four sides apart so that what is
-            // behind shows through a layer that is fading in.
-            let near = (corner.0 + ground.near.0, corner.1 + ground.near.1);
-            let far = (corner.0 + ground.far.0, corner.1 + ground.far.1);
-            let border = i64::from(film.border_width);
-            let (left, top) = (near.0 - border, near.1 - border);
-            let (right, bottom) = (far.0 + border, far.1 + border);
-            for (from, to) in [
-                ((left, top), (right, near.1)),
-                ((left, far.1), (right, bottom)),
-                ((left, near.1), (near.0, far.1)),
-                ((far.0, near.1), (right, far.1)),
-            ] {
-                let (frame, strength) =
-                    layer.border.map_or((film.plain, 0.6), |border| (border, 1.0));
-                let frame = frame.blended(coded.0, coded.1);
-                canvas.blend_rectangle(from, to, frame, strength * bordered as f32 * opacity);
-            }
-        }
-        // A card's term is drawn over its texts, but for the result, which
-        // moves over it: what moves goes over what stands still, and no text
-        // covers a term.
-        let finished = finished.map(|whole: PictureBox| {
-            let (left, top) = (
-                (whole.left - mapping.left) * mapping.across,
-                (whole.top - mapping.top) * mapping.down,
-            );
-            PictureBox {
-                left,
-                top,
-                right: left + (whole.right - whole.left) * mapping.across,
-                bottom: top + (whole.bottom - whole.top) * mapping.down,
-            }
-        });
-        let counts = self.steps.map(|most| {
-            let steps = counted.max(reached).min(most);
-            Counts { steps, bits: slot.bits_of(slot.base + steps) }
-        });
-        let card_rectangle =
-            ScreenRect { width: f64::from(width), height: f64::from(height), ..rectangle };
-        if let Some(card) = &layer.card {
-            let writing = Writing {
-                canvas: &mut *canvas,
-                scratch: &mut self.lettering,
-                text,
-                tempo: film.tempo,
-                finished,
-                rectangle: card_rectangle,
-                opacity: (opacity, inside),
-                counts,
-                widest,
-                tint: coded,
-                plain: film.plain,
-            };
-            write_texts(card, local, Lettering::Under, writing);
-        }
-        canvas.compose(accumulator, corner, opacity * shown * inside);
-
-        // The captions not on a region, each where it says; those on a
-        // region wait for the director, which places them clear of the
-        // counter and of one another.
-        for (index, caption) in layer.captions.iter().enumerate() {
-            let fade = Seconds::new(0.35).expect("a time");
-            let leave = Seconds::new((caption.to.get() - fade.get()).max(caption.from.get()));
-            let amount = presence(real, (caption.from, leave), fade, film.tempo.easing) * opacity;
-            if amount <= 0.0 {
-                continue;
-            }
-            let scale = film.text_scale;
-            let text_width = text.width(&caption.text, scale);
-            let (left, top) = if let Some(region) = caption.on {
-                let seen = self.seen_regions.iter().find(|&&(name, _, _)| name == region);
-                let Some(&(_, seen, true)) = seen else {
-                    continue;
-                };
-                let piece = PictureBox {
-                    left: seen.left - rectangle.left,
-                    top: seen.top - rectangle.top,
-                    right: seen.left - rectangle.left + seen.width,
-                    bottom: seen.top - rectangle.top + seen.height,
-                };
-                let gap = i64::from(scale) * 3;
-                let left = ((piece.left + piece.right) / 2.0).round() as i64 - text_width / 2;
-                let most = (i64::from(width) - text_width - gap).max(gap);
-                let lowest = (i64::from(height) - text.height(scale) - gap).max(gap);
-                let top = (piece.top.round() as i64 + gap).clamp(gap, lowest);
-                let place = (corner.0 + left.clamp(gap, most), corner.1 + top);
-                let size = (text_width, text.height(scale) + i64::from(scale));
-                captions.push(PendingCaption {
-                    layer: self.index,
-                    caption: index,
-                    place,
-                    size,
-                    gap,
-                    lowest: corner.1 + lowest,
-                    amount,
-                });
-                continue;
-            } else {
-                let left = corner.0 + (i64::from(width) - text_width) / 2;
-                let gap = i64::from(height) / 18;
-                let top = match caption.position {
-                    CaptionPosition::Top => corner.1 + gap,
-                    CaptionPosition::Bottom => {
-                        corner.1 + i64::from(height) - gap - text.height(scale)
-                    }
-                };
-                (left, top)
-            };
-            text.write(
-                canvas,
-                &caption.text,
-                (left, top),
-                scale,
-                (Rgb::WHITE, film.background),
-                amount,
-            );
-        }
-        if let Some(card) = &layer.card {
-            let writing = Writing {
-                canvas,
-                scratch: &mut self.lettering,
-                text,
-                tempo: film.tempo,
-                finished,
-                rectangle: card_rectangle,
-                opacity: (opacity, inside),
-                counts,
-                widest,
-                tint: coded,
-                plain: film.plain,
-            };
-            write_texts(card, local, Lettering::Over, writing);
-        }
-        Ok(())
+        let shown = Shown { target, view, finished, counted };
+        self.draw((layer, slot), &frame, shown, context)
     }
 }
 
-/// How long before it takes off a flying layer has turned to the colour
-/// of the region it flies onto.
-const CODING_LEAD: Seconds = Seconds::milliseconds(200);
-
 #[cfg(test)]
 mod tests {
+    use super::regions::in_view;
     use super::*;
+    use crate::camera::{fit, glide};
     use crate::director::Director;
     use crate::storyboard::Corner;
     use crate::storyboard::Fit;

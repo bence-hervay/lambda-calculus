@@ -2,9 +2,15 @@
 //! counter and of one another.
 
 use super::LayerState;
+use super::draw::Laid;
+use super::frame::Frame;
+use crate::colour::Rgb;
 use crate::director::card::{Layout, Widest};
-use crate::raster::ScreenRect;
+use crate::director::presence;
+use crate::picture::PictureBox;
+use crate::raster::{Canvas, ScreenRect, TextWriter};
 use crate::storyboard::{CaptionPosition, Layer};
+use crate::time::Seconds;
 
 /// A caption on a region, waiting for its place on the frame: the caption
 /// `caption` of the layer `layer`, where it would stand, from its top left,
@@ -71,6 +77,70 @@ impl LayerState {
             return rectangle;
         }
         ScreenRect { top: rectangle.top + top_band, height, ..rectangle }
+    }
+
+    /// Writes the captions of `layer` at `frame` that are not on a region,
+    /// each where it says, over the layer `laid` as it is; those on a
+    /// region wait in `pending` for the director, which places them clear
+    /// of the counter and of one another.
+    pub(super) fn write_captions(
+        &self,
+        layer: &Layer,
+        frame: &Frame,
+        laid: Laid,
+        (canvas, text): (&mut Canvas, &TextWriter),
+        pending: &mut Vec<PendingCaption>,
+    ) {
+        let (film, rectangle) = (frame.film, frame.place.rectangle);
+        let (corner, (width, height)) = (laid.corner, laid.size);
+        for (index, caption) in layer.captions.iter().enumerate() {
+            let fade = Seconds::new(0.35).expect("a time");
+            let leave = Seconds::new((caption.to.get() - fade.get()).max(caption.from.get()));
+            let amount = presence(frame.time.real, (caption.from, leave), fade, film.tempo.easing)
+                * laid.opacity;
+            if amount <= 0.0 {
+                continue;
+            }
+            let scale = film.text_scale;
+            let text_width = text.width(&caption.text, scale);
+            let Some(region) = caption.on else {
+                let left = corner.0 + (i64::from(width) - text_width) / 2;
+                let gap = i64::from(height) / 18;
+                let top = match caption.position {
+                    CaptionPosition::Top => corner.1 + gap,
+                    CaptionPosition::Bottom => {
+                        corner.1 + i64::from(height) - gap - text.height(scale)
+                    }
+                };
+                let colours = (Rgb::WHITE, film.background);
+                text.write(canvas, &caption.text, (left, top), scale, colours, amount);
+                continue;
+            };
+            let seen = self.seen_regions.iter().find(|&&(name, _, _)| name == region);
+            let Some(&(_, seen, true)) = seen else {
+                continue;
+            };
+            let piece = PictureBox {
+                left: seen.left - rectangle.left,
+                top: seen.top - rectangle.top,
+                right: seen.left - rectangle.left + seen.width,
+                bottom: seen.top - rectangle.top + seen.height,
+            };
+            let gap = i64::from(scale) * 3;
+            let left = ((piece.left + piece.right) / 2.0).round() as i64 - text_width / 2;
+            let most = (i64::from(width) - text_width - gap).max(gap);
+            let lowest = (i64::from(height) - text.height(scale) - gap).max(gap);
+            let top = (piece.top.round() as i64 + gap).clamp(gap, lowest);
+            pending.push(PendingCaption {
+                layer: self.index,
+                caption: index,
+                place: (corner.0 + left.clamp(gap, most), corner.1 + top),
+                size: (text_width, text.height(scale) + i64::from(scale)),
+                gap,
+                lowest: corner.1 + lowest,
+                amount,
+            });
+        }
     }
 }
 
