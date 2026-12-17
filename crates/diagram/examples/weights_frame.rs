@@ -3,25 +3,27 @@
 //!
 //! ```sh
 //! cargo run --release -p lambda-diagram --example weights_frame -- [ROWS] [COLUMNS]
+//! cargo run --release -p lambda-diagram --example weights_frame -- --full
 //! ```
 //!
 //! The lists are Scott lists (`nil = λn c. n`, `cons h t = λn c. c h t`) and
 //! the numerals binary, lowest bit outermost (`zero = λe z o. e`, a one bit
 //! `λe z o. o rest`, a zero bit `λe z o. z rest`). Every numeral has twelve
 //! bits, its highest set, and is drawn from a fixed pseudo-random sequence,
-//! so the rows share their numerals and nothing else. The defaults, 131,072
-//! rows of 576, are about 10⁹ variable occurrences: a picture some four
-//! billion pixels across, drawn into 1920 × 1080. They take some 15 GB of
-//! memory, two thirds of it what the worker keeps of 227 million distinct
-//! subterms.
+//! so the rows share their numerals and nothing else. The defaults, 8,192
+//! rows of 576, fit a laptop: 6.4 × 10⁷ variable occurrences, in about
+//! 1.5 GB of memory. `--full` takes 131,072 rows of 576, about 10⁹
+//! variable occurrences: a picture some four billion pixels across, drawn
+//! into 1920 × 1080. That takes some 15 GB of memory, two thirds of it
+//! what the worker keeps of 227 million distinct subterms.
 //!
 //! It prints how long building the term took, how large its picture is, how
 //! long the first frame took (counting references and the walk; every
 //! subterm is measured before, with the picture) and a second frame of the
 //! same term (the walk alone), for the picture stretched over the frame,
 //! cut into bands and fitted into it, and the memory the worker keeps for
-//! frames. Run it on one core:
-//! `taskset -c 3 nice -n 19 target/release/examples/weights_frame`.
+//! frames. Pin it to one core, for example with `taskset -c 0`:
+//! `taskset -c 0 nice -n 19 target/release/examples/weights_frame`.
 
 use std::time::Instant;
 
@@ -67,10 +69,26 @@ fn gigabytes(bytes: u64) -> String {
     format!("{:.2} GB", bytes as f64 / 1e9)
 }
 
+/// The rows of the term by default, which fit a laptop.
+const ROWS: u32 = 8_192;
+
+/// The rows of the term with `--full`: about 10⁹ variable occurrences.
+const FULL_ROWS: u32 = 131_072;
+
+/// The numerals in a row, by default and with `--full`.
+const COLUMNS: u32 = 576;
+
 fn main() {
-    let mut arguments = std::env::args().skip(1).map(|argument| argument.parse::<u32>());
-    let rows = arguments.next().map_or(131_072, |rows| rows.expect("a number of rows"));
-    let columns = arguments.next().map_or(576, |columns| columns.expect("a number of columns"));
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    let (rows, columns) = match arguments.as_slice() {
+        [full] if full == "--full" => (FULL_ROWS, COLUMNS),
+        [] => (ROWS, COLUMNS),
+        [rows] => (rows.parse().expect("a number of rows"), COLUMNS),
+        [rows, columns] => {
+            (rows.parse().expect("a number of rows"), columns.parse().expect("a number of columns"))
+        }
+        _ => panic!("usage: weights_frame [ROWS [COLUMNS] | --full]"),
+    };
 
     let started = Instant::now();
     let mut store = TermStore::new();
