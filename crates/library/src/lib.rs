@@ -177,3 +177,8 @@ pub use typed::{
 pub use typed::{Byte, Token, Tokenizer};
 pub use typed::{Escapable, Statement};
 pub use typed::{Function4, Function5};
+
+/// The README's examples, compiled and run as doctests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;
