@@ -143,4 +143,36 @@ mod tests {
             assert!(next.iter().filter(|sample| !now.contains(sample)).count() <= 1);
         }
     }
+
+    #[test]
+    fn a_card_counts_the_bits_of_its_first_and_last_term_as_their_encodings_are_long() {
+        use lambda_library::StandardLibrary;
+        use lambda_syntax::blc::encode;
+
+        use crate::source::exhibit::exhibit;
+        use crate::storyboard::SourceSpec;
+
+        let StandardLibrary { mut library, components } = StandardLibrary::new();
+        let storyboard = crate::storyboard::stories();
+        let mut cards = 0;
+        for layer in &storyboard.layers {
+            let (Some(_), SourceSpec::Exhibit { name, engine }) = (&layer.card, &layer.source)
+            else {
+                continue;
+            };
+            let applied = exhibit(name).unwrap().linked(&components, &mut library);
+            let reduced =
+                crate::director::reduction(library.store().clone(), applied.term, *engine);
+            let mut slot = Slot::new(reduced.unwrap(), (None, None, None), TreeLimit::DEFAULT);
+            let total = slot.reduction.total().unwrap();
+            slot.reduction.reach(total).unwrap();
+            for state in [0, total] {
+                let term = slot.reduction.state(state);
+                let encoded = encode(slot.reduction.store(), term).len() as u64;
+                assert_eq!(slot.bits_of(state), encoded, "{name} at {state}");
+            }
+            cards += 1;
+        }
+        assert_eq!(cards, 8);
+    }
 }

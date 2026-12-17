@@ -99,3 +99,10 @@ pub use self::model::{
 };
 pub use self::preview::{EnlargeError, EnlargeOptions, PreviewError, PreviewOptions};
 pub use self::read::read;
+
+/// The storyboard of the stories model's film, as the crate keeps it.
+#[cfg(test)]
+pub(crate) fn stories() -> Storyboard {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("storyboards/stories.film");
+    read(&std::fs::read_to_string(path).unwrap()).unwrap()
+}

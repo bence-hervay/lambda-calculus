@@ -1266,9 +1266,7 @@ mod tests {
 
     #[test]
     fn a_card_meets_the_counter_only_in_flight_and_takes_its_band_in_a_shot_that_hides_it() {
-        let path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("storyboards/stories.film");
-        let hidden = crate::storyboard::read(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let hidden = crate::storyboard::stories();
         let film = hidden.film;
         let counter = film.counter.expect("the film counts");
         assert_eq!(counter.corner, Corner::TopRight);

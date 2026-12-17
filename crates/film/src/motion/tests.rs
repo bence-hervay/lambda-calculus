@@ -2063,8 +2063,7 @@ type TreeStep = (Tree, Tree, Provenance);
 /// motion: the trees before and after it and its provenance.
 fn card_steps() -> Vec<(String, Motion, Vec<TreeStep>)> {
     use crate::storyboard::{SourceSpec, StepStyle};
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("storyboards/stories.film");
-    let storyboard = crate::storyboard::read(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let storyboard = crate::storyboard::stories();
     let lambda_library::StandardLibrary { mut library, components } =
         lambda_library::StandardLibrary::new();
     let mut cards = Vec::new();
