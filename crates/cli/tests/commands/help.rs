@@ -4,6 +4,7 @@ use clap::CommandFactory;
 use lambda_cli::ExitStatus;
 use lambda_cli::command_line::CommandLine;
 
+use crate::example::Example;
 use crate::support::{Scratch, lambda, output};
 
 /// A subcommand as the words that select it, and whether it is a group
@@ -176,43 +177,12 @@ fn every_option_with_a_choice_lists_its_values() {
     }
 }
 
-/// How much of its output an example shows: `| head -N` keeps lines and
-/// `| head -c N` characters.
-#[derive(Clone, Copy)]
-enum Head {
-    Lines(usize),
-    Characters(usize),
-}
-
-/// The example at the end of a help text: the words of its command and
-/// the output it promises.
-fn example(help: &str) -> (Vec<String>, Option<Head>, String) {
+/// The example at the end of a help text.
+fn example(help: &str) -> Example {
     let example = help.split_once("\nExample:\n").expect("every leaf command has an example").1;
     let mut lines = example.lines().map(|line| line.strip_prefix("  ").unwrap_or(line));
     let command = lines.next().unwrap().strip_prefix("$ lambda ").expect("a command of lambda");
-    let (command, head) = match command.split_once(" | head -") {
-        Some((command, count)) => {
-            let head = match count.strip_prefix("c ") {
-                Some(count) => Head::Characters(count.parse().expect("a number of characters")),
-                None => Head::Lines(count.parse().expect("a number of lines")),
-            };
-            (command, Some(head))
-        }
-        None => (command, None),
-    };
-    // The words of the command: a quoted word may hold spaces.
-    let mut words = Vec::new();
-    let mut rest = command.trim();
-    while !rest.is_empty() {
-        let (word, after) = match rest.strip_prefix('\'') {
-            Some(quoted) => quoted.split_once('\'').expect("a closing quote"),
-            None => rest.split_once(' ').unwrap_or((rest, "")),
-        };
-        words.push(word.to_owned());
-        rest = after.trim_start();
-    }
-    let expected: String = lines.map(|line| format!("{line}\n")).collect();
-    (words, head, expected)
+    Example::new(command, lines)
 }
 
 #[test]
@@ -223,18 +193,23 @@ fn the_example_of_every_subcommand_is_what_the_command_really_prints() {
             continue; // Its members have the examples.
         }
         let name = subcommand.words.join(" ");
-        let (mut words, head, expected) = example(&help_of(&subcommand));
-        assert_eq!(words[..subcommand.words.len()], subcommand.words, "the example is of {name}");
+        let mut example = example(&help_of(&subcommand));
+        assert_eq!(
+            example.words[..subcommand.words.len()],
+            subcommand.words,
+            "the example is of {name}"
+        );
         // An example that writes files writes them where tests may.
-        let directory = words.iter().position(|word| word == "--directory").map(|flag| flag + 1);
+        let directory =
+            example.words.iter().position(|word| word == "--directory").map(|flag| flag + 1);
         let named = directory.map(|position| {
-            let named = words[position].clone();
-            words[position] = scratch.path(&named);
+            let named = example.words[position].clone();
+            example.words[position] = scratch.path(&named);
             named
         });
         // A program is one of the library's, and so is a vocabulary and
         // what it encodes and decodes.
-        for word in &mut words {
+        for word in &mut example.words {
             if word.ends_with(".imp") {
                 *word = format!(
                     "{}/../library/src/components/control/imperative/programs/{word}",
@@ -247,22 +222,10 @@ fn the_example_of_every_subcommand_is_what_the_command_really_prints() {
                 );
             }
         }
-        let arguments: Vec<&str> = words.iter().map(String::as_str).collect();
-        let mut printed = output(&arguments);
+        let mut printed = output(&example.arguments());
         if let (Some(position), Some(named)) = (directory, named) {
-            printed = printed.replace(&words[position], &named);
+            printed = printed.replace(&example.words[position], &named);
         }
-        let printed: String = match head {
-            None => printed.lines().map(|line| format!("{line}\n")).collect(),
-            Some(Head::Lines(count)) => {
-                printed.lines().take(count).map(|line| format!("{line}\n")).collect()
-            }
-            // What `head -c` leaves has no line break at its end; the help
-            // ends the line.
-            Some(Head::Characters(count)) => {
-                format!("{}\n", printed.chars().take(count).collect::<String>())
-            }
-        };
-        assert_eq!(printed, expected, "{name}");
+        assert_eq!(example.shown(&printed), example.expected, "{name}");
     }
 }
