@@ -60,7 +60,7 @@ reference, the code must be the reference's own.
 | `reference/SmolLM2-135M`, `-360M`, `-1.7B` | `reference_logits.py --double` | `llama compare`, `llama widths --reference`, `llama generate --case` |
 | `reference/bitnet-b1.58-2B-4T-binary64` | `reference_logits.py --double --keep-type --hidden` | `bitnet compare`, `bitnet classifier`, `bitnet token --case`, `bitnet generate --case` |
 
-Every other command needs the model's files alone, `staged` and the
+Every other command needs the model's files alone, `llama2c staged` and the
 `window` commands included. `--case` takes a prompt from a reference case;
 `--ids` or `--prompt` gives one without it.
 
@@ -77,9 +77,9 @@ gcc for x86-64 at its baseline, which has no fused multiply-add:
 ```sh
 cc -O3 -I llama2.c -o dump_logits scripts/reference/dump_logits.c -lm
 ./dump_logits stories260K/stories260K.bin stories260K/tok512.bin 256 "" reference.lgts
-cargo run --release -p lambda-emulate --example llama2c -- generate \
+cargo run --release -p lambda-emulate -- llama2c generate \
     stories260K/stories260K.bin stories260K/tok512.bin --steps 256 --logits ours.lgts
-cargo run --release -p lambda-emulate --example llama2c -- compare reference.lgts ours.lgts
+cargo run --release -p lambda-emulate -- llama2c compare reference.lgts ours.lgts
 ```
 
 ### SmolLM2 and BitNet: transformers

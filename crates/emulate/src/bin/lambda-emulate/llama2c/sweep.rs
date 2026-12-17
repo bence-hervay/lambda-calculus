@@ -1,23 +1,15 @@
-//! Measures how closely integer forms of a llama2.c model follow its
-//! float form, across the widths of the integer definition.
-//!
-//! The float model writes text of its own at temperature one, and every
-//! configuration is fed that text: the table gives, per configuration,
-//! how often both choose the same token, the mean and largest divergence
-//! of the distributions, both models' loss on the text, and the bits the
-//! integer pass's quantities reached.
-//!
-//! ```sh
-//! cargo run --release -p lambda-emulate --example integer_sweep -- stories260K.bin \
-//!     --tokens 10000 --seed 1
-//! ```
+//! `llama2c sweep`: how closely integer forms of a llama2.c model follow
+//! its float form, across the widths of the integer definition.
 
-use std::process::ExitCode;
+use std::path::PathBuf;
 
+use clap::Args;
 use lambda_emulate::agreement::{Agreement, teacher_forced, written_sequences};
 use lambda_emulate::integer::{Fraction, IntegerModel, QuantiseOptions, Quantity};
-use lambda_emulate::llama2c::read_checkpoint;
 use lambda_emulate::{Choice, FloatModel, TokenId};
+
+use super::files::read_model;
+use crate::failure::Failure;
 
 /// A configuration and its name.
 struct Configuration {
@@ -164,52 +156,36 @@ fn row(name: &str, agreement: &Agreement, zeros: f64) -> String {
     )
 }
 
-/// What the command line asked for.
-struct Request {
-    checkpoint: String,
+/// Measure integer forms of a llama2.c model against its float form
+///
+/// The float model writes text of its own at temperature one, and every
+/// configuration is fed that text: the table gives, per configuration,
+/// how often both choose the same token, the mean and largest divergence
+/// of the distributions, both models' loss on the text, and the bits the
+/// integer pass's quantities reached. By default the configurations are
+/// stories260K's and each with one width changed.
+#[derive(Args, Debug)]
+#[command(after_help = "Needs: stories260K/stories260K.bin (docs/models.md).\n\
+                        Example: lambda-emulate llama2c sweep stories260K/stories260K.bin \
+                        --tokens 10000 --seed 1")]
+pub struct Sweep {
+    /// The model's checkpoint, llama2.c's legacy `f32` format
+    checkpoint: PathBuf,
+    /// How many tokens the float model writes
+    #[arg(long, default_value_t = 10_000)]
     tokens: usize,
+    /// The seed of the generator the text is drawn from
+    #[arg(long, default_value_t = 1)]
     seed: u64,
-    threads: usize,
+    /// How many configurations are measured at once; every core by default
+    #[arg(long)]
+    threads: Option<usize>,
+    /// Measure stories260K's configuration alone
+    #[arg(long, conflicts_with = "combined")]
     only_default: bool,
-    /// Whether to measure whole configurations rather than one width at a time.
+    /// Measure whole configurations rather than one width at a time
+    #[arg(long)]
     combined: bool,
-}
-
-fn request(arguments: &[String]) -> Result<Request, String> {
-    let [checkpoint, options @ ..] = arguments else {
-        return Err(
-            "CHECKPOINT [--tokens N] [--seed S] [--threads T] [--only-default | --combined]"
-                .to_owned(),
-        );
-    };
-    let mut request = Request {
-        checkpoint: checkpoint.clone(),
-        tokens: 10_000,
-        seed: 1,
-        threads: std::thread::available_parallelism().map_or(1, usize::from),
-        only_default: false,
-        combined: false,
-    };
-    let mut options = options.iter();
-    while let Some(option) = options.next() {
-        if option == "--only-default" {
-            request.only_default = true;
-            continue;
-        }
-        if option == "--combined" {
-            request.combined = true;
-            continue;
-        }
-        let value = options.next().ok_or_else(|| format!("`{option}` needs a value"))?;
-        let number = || format!("`{option}` is a number, not `{value}`");
-        match option.as_str() {
-            "--tokens" => request.tokens = value.parse().map_err(|_| number())?,
-            "--seed" => request.seed = value.parse().map_err(|_| number())?,
-            "--threads" => request.threads = value.parse().map_err(|_| number())?,
-            _ => return Err(format!("`{option}` is not an option")),
-        }
-    }
-    Ok(request)
 }
 
 /// Measures one configuration.
@@ -226,57 +202,52 @@ fn measure(
     Ok(row(&configuration.name, &agreement, zeros as f64 / all as f64))
 }
 
-fn run(request: &Request) -> Result<(), String> {
-    let bytes = std::fs::read(&request.checkpoint)
-        .map_err(|error| format!("{}: {error}", request.checkpoint))?;
-    let model = read_checkpoint(&bytes).map_err(|error| error.to_string())?.model;
-    let sequences =
-        written_sequences(&model, request.tokens, Choice::Temperature(1.0), request.seed)
+impl Sweep {
+    /// Prints the table of every configuration.
+    pub fn run(&self) -> Result<(), Failure> {
+        let threads = self
+            .threads
+            .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, usize::from));
+        let model = read_model(&self.checkpoint)?;
+        let sequences = written_sequences(&model, self.tokens, Choice::Temperature(1.0), self.seed)
             .map_err(|error| error.to_string())?;
-    let written: usize = sequences.iter().map(Vec::len).sum();
-    println!(
-        "{written} tokens in {} sequences written by the float model at temperature 1, seed {}\n",
-        sequences.len(),
-        request.seed
-    );
-    println!(
-        "| configuration | same choice % | divergence (nats) | largest | float loss | integer loss | zero weights % | residual bits | root | normalised | query | key | value | score | attended | gate | up | hidden | logit |"
-    );
-    println!("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
-    let mut configurations = if request.combined {
-        combinations()
-    } else {
-        configurations(QuantiseOptions::STORIES_260K)
-    };
-    if request.only_default {
-        configurations.truncate(1);
-    }
-    let rows: Vec<Result<String, String>> = std::thread::scope(|scope| {
-        let chunk = configurations.len().div_ceil(request.threads.max(1));
-        let handles: Vec<_> = configurations
-            .chunks(chunk.max(1))
-            .map(|chunk| {
-                let (model, sequences) = (&model, &sequences);
-                scope.spawn(move || {
-                    chunk.iter().map(|c| measure(model, sequences, c)).collect::<Vec<_>>()
-                })
-            })
-            .collect();
-        handles.into_iter().flat_map(|handle| handle.join().expect("a measuring thread")).collect()
-    });
-    for row in rows {
-        println!("{}", row?);
-    }
-    Ok(())
-}
-
-fn main() -> ExitCode {
-    let arguments: Vec<String> = std::env::args().skip(1).collect();
-    match request(&arguments).and_then(|request| run(&request)) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(message) => {
-            eprintln!("integer_sweep: {message}");
-            ExitCode::FAILURE
+        let written: usize = sequences.iter().map(Vec::len).sum();
+        println!(
+            "{written} tokens in {} sequences written by the float model at temperature 1, seed {}\n",
+            sequences.len(),
+            self.seed
+        );
+        println!(
+            "| configuration | same choice % | divergence (nats) | largest | float loss | integer loss | zero weights % | residual bits | root | normalised | query | key | value | score | attended | gate | up | hidden | logit |"
+        );
+        println!("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
+        let mut configurations = if self.combined {
+            combinations()
+        } else {
+            configurations(QuantiseOptions::STORIES_260K)
+        };
+        if self.only_default {
+            configurations.truncate(1);
         }
+        let rows: Vec<Result<String, String>> = std::thread::scope(|scope| {
+            let chunk = configurations.len().div_ceil(threads.max(1));
+            let handles: Vec<_> = configurations
+                .chunks(chunk.max(1))
+                .map(|chunk| {
+                    let (model, sequences) = (&model, &sequences);
+                    scope.spawn(move || {
+                        chunk.iter().map(|c| measure(model, sequences, c)).collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .flat_map(|handle| handle.join().expect("a measuring thread"))
+                .collect()
+        });
+        for row in rows {
+            println!("{}", row?);
+        }
+        Ok(())
     }
 }

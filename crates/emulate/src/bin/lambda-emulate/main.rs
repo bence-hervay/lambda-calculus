@@ -1,0 +1,42 @@
+//! `lambda-emulate`: released language models read from their own files
+//! by this crate's readers, and run natively, as the library's components
+//! applied one by one, or as one lambda term. Each family of model files
+//! has its commands; `docs/models.md` says where the files come from.
+
+mod failure;
+mod llama2c;
+
+use std::process::ExitCode;
+
+use clap::{Parser, Subcommand};
+
+/// Run released language models as lambda-calculus reduction
+#[derive(Parser, Debug)]
+#[command(name = "lambda-emulate", version)]
+struct CommandLine {
+    /// The family of the model's files, and what to do with them
+    #[command(subcommand)]
+    command: Command,
+}
+
+/// The families of model files.
+#[derive(Subcommand, Debug)]
+enum Command {
+    /// A llama2.c model: a checkpoint and a tokenizer file
+    #[command(subcommand)]
+    Llama2c(llama2c::Command),
+}
+
+fn main() -> ExitCode {
+    let command_line = CommandLine::parse();
+    let outcome = match &command_line.command {
+        Command::Llama2c(command) => command.run(),
+    };
+    match outcome {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(failure) => {
+            eprintln!("lambda-emulate: {}", failure.message);
+            ExitCode::from(failure.status.code())
+        }
+    }
+}

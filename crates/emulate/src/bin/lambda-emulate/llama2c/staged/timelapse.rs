@@ -11,17 +11,18 @@ use lambda_library::cost::DEFAULT_NODE_LIMIT;
 use lambda_reduce::MachineOptions;
 use lambda_term::NodeLimit;
 
-use crate::request::Request;
+use super::request::Staged;
+use crate::failure::Failure;
 
 /// Draws the timelapse of the run into `directory`, a PNG file a frame, and
 /// states what each frame took.
 pub fn draw_timelapse(
-    request: &Request,
+    request: &Staged,
     directory: &str,
     journal: &Journal,
     library: &Library,
     held: &HeldTable<'_>,
-) -> Result<(), String> {
+) -> Result<(), Failure> {
     let sources = Sources { journal, library, held };
     let total = run_beta_steps(journal);
     let (width, height) = request.timelapse_size;

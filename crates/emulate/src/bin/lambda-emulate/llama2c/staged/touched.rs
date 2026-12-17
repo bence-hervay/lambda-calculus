@@ -2,6 +2,7 @@
 
 use std::time::Instant;
 
+use crate::failure::Failure;
 use lambda_emulate::run::journal::{ReducedTwice, Sources, Unpacker};
 use lambda_term::NodeLimit;
 
@@ -17,7 +18,7 @@ const SAMPLES: u64 = 10;
 /// beta-steps of the run what a frame there would reduce: the touched
 /// applications before it, and those a later one reads the root of, and
 /// the one under way.
-pub(crate) fn touched(unpacker: &mut Unpacker, sources: Sources<'_, '_>) -> Result<(), String> {
+pub(crate) fn touched(unpacker: &mut Unpacker, sources: Sources<'_, '_>) -> Result<(), Failure> {
     let started = Instant::now();
     let reduced =
         unpacker.reduce_twice(sources, CONSTANT_LIMIT).map_err(|error| error.to_string())?;

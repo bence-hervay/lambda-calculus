@@ -12,7 +12,8 @@ use lambda_reduce::{Fuel, MachineOptions, Normalizer, ReadBackLimit};
 use lambda_syntax::blc;
 use lambda_term::NodeLimit;
 
-use crate::request::Request;
+use super::request::Staged;
+use crate::failure::{Failure, file_failed, refused};
 
 /// Rebuilds and reduces every application of `journal` no descent
 /// encloses and every one the run reduced, checks each reduces to the
@@ -20,12 +21,12 @@ use crate::request::Request;
 /// took `session` beta-steps, and alone, then writes the run as one term
 /// if the request asks.
 pub fn check_journal(
-    request: &Request,
+    request: &Staged,
     mut journal: Journal,
     session: u64,
     library: &Library,
     held: &HeldTable<'_>,
-) -> Result<(), String> {
+) -> Result<(), Failure> {
     let size = journal.size();
     println!(
         "\nThe journal: {} entries, {} arguments, {} components, {} names, {} values in {} bytes.",
@@ -50,7 +51,7 @@ pub fn check_journal(
             .check(&mut journal, library, held, entry, Fuel::UNLIMITED)
             .map_err(|error| format!("entry {index}: {error}"))?;
         let Checked::Agrees(cost) = checked else {
-            return Err(format!("entry {index} ran out of unlimited fuel"));
+            return Err(refused!("entry {index} ran out of unlimited fuel"));
         };
         if let Some(run) = recorded.cost_in_run {
             reduced += 1;
@@ -84,7 +85,7 @@ pub fn check_journal(
     let result =
         unpacker.chain_result(sources, &mut chain.store).map_err(|error| error.to_string())?;
     if reduction.outcome.finished() != Some(result) {
-        return Err("the run's term reduces to something else than its results".to_owned());
+        return Err(Failure::check("the run's term reduces to something else than its results"));
     }
     let bindings = chain.bindings as u64;
     let taken = reduction.metrics.beta_steps;
@@ -97,7 +98,7 @@ pub fn check_journal(
         taken.saturating_sub(bindings)
     );
     if taken != bindings + in_run {
-        return Err("the run's term costs other than the run and its bindings".to_owned());
+        return Err(Failure::check("the run's term costs other than the run and its bindings"));
     }
     let Some(beta_steps) = request.term_at else { return Ok(()) };
     let chain = unpacker.chain_at(sources, limit, beta_steps).map_err(|error| error.to_string())?;
@@ -116,14 +117,14 @@ pub fn check_journal(
         // exponentially smaller than.
         let limit = blc::BitLimit::DEFAULT;
         if bits > limit.get() {
-            return Err(format!(
+            return Err(refused!(
                 "the term takes {bits} bits written out, more than the {} allowed",
                 limit.get()
             ));
         }
-        let file = std::fs::File::create(path).map_err(|error| format!("{path}: {error}"))?;
+        let file = std::fs::File::create(path).map_err(|error| file_failed!("{path}: {error}"))?;
         blc::write(&chain.store, chain.term, std::io::BufWriter::new(file))
-            .map_err(|error| format!("{path}: {error}"))?;
+            .map_err(|error| file_failed!("{path}: {error}"))?;
         println!("Wrote it to {path} in binary lambda calculus.");
     }
     Ok(())
@@ -133,12 +134,12 @@ pub fn check_journal(
 /// calculus, reads it back and reduces it on the plain machine, and checks
 /// it reaches the run's results in the run's beta-steps and one a binding.
 pub fn write_chain(
-    request: &Request,
+    request: &Staged,
     path: &str,
     journal: &Journal,
     library: &Library,
     held: &HeldTable<'_>,
-) -> Result<(), String> {
+) -> Result<(), Failure> {
     let sources = Sources { journal, library, held };
     let limit = request.chain_limit.map_or(DEFAULT_NODE_LIMIT, NodeLimit::nodes);
     let mut unpacker = Unpacker::new(MachineOptions::DEFAULT);
@@ -153,9 +154,9 @@ pub fn write_chain(
     let bits = blc::encoded_length(&chain.store, chain.term);
     let allowed = blc::BitLimit::DEFAULT.get() << 4;
     if bits > allowed {
-        return Err(format!("the run's term takes {bits} bits, more than the {allowed} allowed"));
+        return Err(refused!("the run's term takes {bits} bits, more than the {allowed} allowed"));
     }
-    let file = std::fs::File::create(path).map_err(|error| format!("{path}: {error}"))?;
+    let file = std::fs::File::create(path).map_err(|error| file_failed!("{path}: {error}"))?;
     let mut writer = std::io::BufWriter::new(file);
     blc::write(&chain.store, chain.term, &mut writer)
         .map_err(|error| format!("{path}: {error}"))?;
@@ -168,7 +169,7 @@ pub fn write_chain(
         chain.store.len(),
         bits.div_ceil(8)
     );
-    let bytes = std::fs::read(path).map_err(|error| format!("{path}: {error}"))?;
+    let bytes = std::fs::read(path).map_err(|error| file_failed!("{path}: {error}"))?;
     let mut store = lambda_term::TermStore::new();
     let (term, _) = blc::decode_prefix(&blc::Bits::from_bytes(&bytes), &mut store)
         .map_err(|error| format!("{path}: {error:?}"))?;
@@ -199,7 +200,9 @@ pub fn write_chain(
             bindings + in_run - taken
         ),
         std::cmp::Ordering::Greater => {
-            return Err("the term read back costs more than the run and its bindings".to_owned());
+            return Err(Failure::check(
+                "the term read back costs more than the run and its bindings",
+            ));
         }
     }
     Ok(())

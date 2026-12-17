@@ -8,6 +8,7 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::Instant;
 
+use crate::failure::{Failure, check_failed, file_failed};
 use lambda_diagram::export::GreymapEncoding;
 use lambda_diagram::{
     Bitmap, BitmapEncoding, Column, Dimensions, Greymap, Height, Layouter, PictureFormat, Pixel,
@@ -77,7 +78,7 @@ pub(crate) fn shown(
     request: &ShowRequest<'_>,
     policy: impl Policy,
     native: &[TokenId],
-) -> Result<(), String> {
+) -> Result<(), Failure> {
     if let Some(cycles) = request.cycles {
         let run = (prompt, options, drawing);
         return shown_interleaved(
@@ -111,7 +112,9 @@ pub(crate) fn shown(
     .map_err(|error| error.to_string())?;
     let seconds = started.elapsed().as_secs_f64();
     if run.prompt != prompt {
-        return Err("the library's tokenizer encodes the prompt otherwise than llama2c".to_owned());
+        return Err(Failure::check(
+            "the library's tokenizer encodes the prompt otherwise than llama2c",
+        ));
     }
     let ShownRun { tokens, shown: page, journal, .. } = run;
     let previous = prompt.last().copied();
@@ -119,11 +122,11 @@ pub(crate) fn shown(
     let text = [request.prompt, &decoded].concat();
     println!("{}\n", String::from_utf8_lossy(&text));
     if tokens != *native {
-        return Err("the shown run's tokens are not the native pass's".to_owned());
+        return Err(Failure::check("the shown run's tokens are not the native pass's"));
     }
     let whole = PageState::empty(&layout).appended(&layout, &text);
     if page != whole.map_err(|error| error.to_string())? {
-        return Err("the page the run shows is not the native page of its text".to_owned());
+        return Err(Failure::check("the page the run shows is not the native page of its text"));
     }
     // The prompt's append, then every token's.
     let (table, total, greatest) =
@@ -140,7 +143,8 @@ pub(crate) fn shown(
     );
     let directory = request.frames.map(Path::new);
     if let Some(directory) = directory {
-        std::fs::create_dir_all(directory).map_err(|error| format!("{directory:?}: {error}"))?;
+        std::fs::create_dir_all(directory)
+            .map_err(|error| file_failed!("{directory:?}: {error}"))?;
         write_file(&directory.join("appends.tsv"), table.as_bytes())?;
         let shown = Shown { show: &show, layout: &layout, page: &page };
         draw_frames(library, &journal, (model, drawing), &shown, directory)?;
@@ -149,7 +153,7 @@ pub(crate) fn shown(
     }
     let Some(path) = request.program else { return Ok(()) };
     if !matches!(drawing, Drawing::Greatest) {
-        return Err("a program chooses the first greatest score".to_owned());
+        return Err(Failure::from("a program chooses the first greatest score"));
     }
     let shown = Shown { show: &show, layout: &layout, page: &page };
     shown_program_run(library, model, &shown, (options, request.prompt), path, directory)
@@ -171,7 +175,7 @@ fn shown_interleaved(
     (request, cycles): (&ShowRequest<'_>, Cycles),
     policy: impl Policy,
     native: &[TokenId],
-) -> Result<(), String> {
+) -> Result<(), Failure> {
     let text = printable_interleaved(request.cells, cycles).map_err(|error| error.to_string())?;
     let name = HeldName::new("vocabulary");
     let held_vocabulary = hold_vocabulary(library, name, Rc::clone(vocabulary), DEFAULT_NODE_LIMIT)
@@ -194,7 +198,9 @@ fn shown_interleaved(
     .map_err(|error| error.to_string())?;
     let seconds = started.elapsed().as_secs_f64();
     if run.prompt != prompt {
-        return Err("the library's tokenizer encodes the prompt otherwise than llama2c".to_owned());
+        return Err(Failure::check(
+            "the library's tokenizer encodes the prompt otherwise than llama2c",
+        ));
     }
     let ShownRun { tokens, shown: page, journal, .. } = run;
     let previous = prompt.last().copied();
@@ -208,10 +214,10 @@ fn shown_interleaved(
     let decoded = decode_all(vocabulary, previous, &tokens).map_err(|error| error.to_string())?;
     println!("{}\n", String::from_utf8_lossy(&[request.prompt, &decoded].concat()));
     if tokens != *native {
-        return Err("the shown run's tokens are not the native pass's".to_owned());
+        return Err(Failure::check("the shown run's tokens are not the native pass's"));
     }
     if pages.last() != Some(&page) {
-        return Err("the page the run shows is not the native page of its text".to_owned());
+        return Err(Failure::check("the page the run shows is not the native page of its text"));
     }
     let (table, total, greatest) =
         appends_table(&journal, vocabulary, (previous, &tokens), request)?;
@@ -233,7 +239,8 @@ fn shown_interleaved(
     );
     let directory = request.frames.map(Path::new);
     if let Some(directory) = directory {
-        std::fs::create_dir_all(directory).map_err(|error| format!("{directory:?}: {error}"))?;
+        std::fs::create_dir_all(directory)
+            .map_err(|error| file_failed!("{directory:?}: {error}"))?;
         write_file(&directory.join("appends.tsv"), table.as_bytes())?;
     } else {
         print!("{table}");
@@ -291,7 +298,7 @@ fn shown_interleaved(
     );
     for (index, shown) in rendered.iter().enumerate() {
         let Some(place) = shown.place else {
-            return Err(format!(
+            return Err(check_failed!(
                 "the run's term at beta-step {} does not hold the display of entry {}",
                 shown.interval.end,
                 shown.interval.entry.index()
@@ -345,10 +352,10 @@ fn appends_table(
     vocabulary: &Vocabulary,
     (previous, tokens): (Option<TokenId>, &[TokenId]),
     request: &ShowRequest<'_>,
-) -> Result<(String, u64, u64), String> {
+) -> Result<(String, u64, u64), Failure> {
     let appends = journal.shown().to_vec();
     if appends.len() != tokens.len() + 1 {
-        return Err(format!("{} tokens and {} appends", tokens.len(), appends.len()));
+        return Err(check_failed!("{} tokens and {} appends", tokens.len(), appends.len()));
     }
     let mut table = String::from("token\tid\ttext\tentry\tbeta-steps\treplays\n");
     let (mut total, mut greatest) = (0, 0);
@@ -393,7 +400,7 @@ fn draw_frames(
     (model, drawing): (&HeldModel, Drawing<&HeldSamplingTable>),
     shown: &Shown<'_>,
     directory: &Path,
-) -> Result<(), String> {
+) -> Result<(), Failure> {
     let Shown { show, layout, page } = *shown;
     let mut held = window::held_table(model, drawing);
     held.page(show, library, DEFAULT_NODE_LIMIT);
@@ -432,7 +439,7 @@ fn shown_program_run(
     (options, prompt): (WindowOptions, &[u8]),
     path: &str,
     directory: Option<&Path>,
-) -> Result<(), String> {
+) -> Result<(), Failure> {
     let WindowOptions { count, end, width, keep } = options;
     let options = ProgramOptions { count, end, width, keep, begin: BEGINNING };
     let (show, empty) = (shown.show, PageState::empty(shown.layout));
@@ -444,7 +451,7 @@ fn shown_program_run(
     let allowed = BitLimit::DEFAULT.get() << 4;
     let mut store = TermStore::new();
     let (store, program) = if bits <= allowed {
-        let file = File::create(path).map_err(|error| format!("{path}: {error}"))?;
+        let file = File::create(path).map_err(|error| file_failed!("{path}: {error}"))?;
         let mut writer = BufWriter::new(file);
         blc::write_text(library.store(), linked.term, &mut writer)
             .and_then(|()| writer.flush())
@@ -454,9 +461,10 @@ fn shown_program_run(
              {bits} bits; written to {path} as {bits} characters and read back.",
             linked.bindings
         );
-        let text = std::fs::read_to_string(path).map_err(|error| format!("{path}: {error}"))?;
+        let text =
+            std::fs::read_to_string(path).map_err(|error| file_failed!("{path}: {error}"))?;
         let read =
-            Bits::from_text(text.trim_end()).map_err(|error| format!("{path}: {error:?}"))?;
+            Bits::from_text(text.trim_end()).map_err(|error| file_failed!("{path}: {error:?}"))?;
         let program =
             blc::decode(&read, &mut store).map_err(|error| format!("{path}: {error:?}"))?;
         (&mut store, program)
@@ -482,7 +490,7 @@ fn shown_program_run(
     let normal = reduction.outcome.finished().ok_or("the program did not finish")?;
     let page = <Page>::decode(store, normal).map_err(|error| format!("{error:?}"))?;
     if page != *shown.page {
-        return Err("the program's page is not the run's last page".to_owned());
+        return Err(Failure::check("the program's page is not the run's last page"));
     }
     println!(
         "Applied to the prompt, the program reduces on the plain machine in {} \
@@ -499,7 +507,7 @@ fn shown_program_run(
 }
 
 /// The top left of `screen`, a `part`th of its width and of its height.
-fn cropped(screen: &Bitmap, part: u32) -> Result<Bitmap, String> {
+fn cropped(screen: &Bitmap, part: u32) -> Result<Bitmap, Failure> {
     let dimensions = screen.dimensions();
     let (width, height) = (dimensions.width.get() / part, dimensions.height.get() / part);
     let dimensions = Dimensions::new(Width::new(width), Height::new(height));
@@ -516,23 +524,24 @@ fn cropped(screen: &Bitmap, part: u32) -> Result<Bitmap, String> {
     Ok(crop)
 }
 
-fn write_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let mut file = File::create(path).map_err(|error| format!("{}: {error}", path.display()))?;
-    file.write_all(bytes).map_err(|error| format!("{}: {error}", path.display()))
+fn write_file(path: &Path, bytes: &[u8]) -> Result<(), Failure> {
+    let mut file =
+        File::create(path).map_err(|error| file_failed!("{}: {error}", path.display()))?;
+    file.write_all(bytes).map_err(|error| file_failed!("{}: {error}", path.display()))
 }
 
-fn write_greys(path: &Path, greys: &Greymap) -> Result<(), String> {
-    let file = File::create(path).map_err(|error| format!("{}: {error}", path.display()))?;
+fn write_greys(path: &Path, greys: &Greymap) -> Result<(), Failure> {
+    let file = File::create(path).map_err(|error| file_failed!("{}: {error}", path.display()))?;
     GreymapEncoding::of(PictureFormat::Png)
         .expect("a PNG holds greys")
         .write(greys, BufWriter::new(file))
-        .map_err(|error| format!("{}: {error}", path.display()))
+        .map_err(|error| file_failed!("{}: {error}", path.display()))
 }
 
-fn write_bitmap(path: &Path, bitmap: &Bitmap) -> Result<(), String> {
-    let file = File::create(path).map_err(|error| format!("{}: {error}", path.display()))?;
+fn write_bitmap(path: &Path, bitmap: &Bitmap) -> Result<(), Failure> {
+    let file = File::create(path).map_err(|error| file_failed!("{}: {error}", path.display()))?;
     BitmapEncoding::of(PictureFormat::Png)
         .expect("a PNG holds a bitmap")
         .write(bitmap, BufWriter::new(file))
-        .map_err(|error| format!("{}: {error}", path.display()))
+        .map_err(|error| file_failed!("{}: {error}", path.display()))
 }

@@ -9,6 +9,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+clap.workspace = true
 lambda-diagram.workspace = true
 lambda-library.workspace = true
 lambda-reduce.workspace = true

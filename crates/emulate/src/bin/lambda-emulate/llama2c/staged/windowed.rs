@@ -19,8 +19,9 @@ use lambda_library::{HeldTerm, Library};
 use lambda_reduce::Fuel;
 use lambda_syntax::blc;
 
-use crate::request::{Definition, Request};
-use crate::show;
+use super::request::{Definition, Staged};
+use super::show;
+use crate::failure::{Failure, check_failed, file_failed, refused};
 
 /// Generates in a rolling window as `model_llama_window`, or as
 /// `model_llama_drawn` with a sampling table, one application of the loop,
@@ -29,25 +30,25 @@ use crate::show;
 /// journal holds and checks it if the request asks, and writes the model
 /// as a program first if the request asks.
 pub fn windowed(
-    request: &Request,
+    request: &Staged,
     (width, keep): (u64, u64),
     (integer, weights, table): (&IntegerModel, ModelWeights, Option<&HeldSamplingTable>),
     (vocabulary, held_vocabulary): (&Rc<Vocabulary>, &HeldVocabulary),
     library: &mut Library,
-) -> Result<(), String> {
+) -> Result<(), Failure> {
     if request.definition != Definition::Integer {
-        return Err("a window runs the integer pass alone".to_owned());
+        return Err(Failure::from("a window runs the integer pass alone"));
     }
     let weights = Rc::new(weights);
     let store = library.store_mut();
     let model = LlamaModel::hold(HeldName::new("model"), Rc::clone(&weights), store);
     if let (Some(path), None) = (&request.write_program, request.show) {
         if table.is_some() {
-            return Err("a program chooses the first greatest score".to_owned());
+            return Err(Failure::from("a program chooses the first greatest score"));
         }
         let options = ProgramOptions {
             count: request.tokens as u64,
-            end: request.end,
+            end: request.end(),
             width,
             keep,
             begin: BEGINNING,
@@ -58,9 +59,9 @@ pub fn windowed(
         let bits = blc::encoded_length(library.store(), linked.term);
         let allowed = blc::BitLimit::DEFAULT.get() << 4;
         if bits > allowed {
-            return Err(format!("the program takes {bits} bits, more than the {allowed} allowed"));
+            return Err(refused!("the program takes {bits} bits, more than the {allowed} allowed"));
         }
-        let file = std::fs::File::create(path).map_err(|error| format!("{path}: {error}"))?;
+        let file = std::fs::File::create(path).map_err(|error| file_failed!("{path}: {error}"))?;
         let mut writer = std::io::BufWriter::new(file);
         blc::write_text(library.store(), linked.term, &mut writer)
             .map_err(|error| format!("{path}: {error}"))?;
@@ -73,7 +74,7 @@ pub fn windowed(
     }
     let text = request.prompt.as_bytes();
     let prompt = encode(vocabulary, text, EncodeOptions::PROMPT);
-    let options = WindowOptions { count: request.tokens as u64, end: request.end, width, keep };
+    let options = WindowOptions { count: request.tokens as u64, end: request.end(), width, keep };
     let drawing = match table {
         None => Drawing::Greatest,
         Some(table) => Drawing::Drawn { table, seed: request.seed },
@@ -87,15 +88,15 @@ pub fn windowed(
         let frames = request.show_frames.as_deref();
         let program = request.write_program.as_deref();
         let cycles = request.show_cycles;
-        let touched = request.touched;
+        let touched = request.touched();
         let show = show::ShowRequest { cells, cycles, prompt: text, frames, program, touched };
         let held = (&model, vocabulary);
-        let policy = request.policy.clone();
+        let policy = request.policy();
         let run = (prompt.as_slice(), options, drawing);
         return show::shown(library, held, run, &show, policy, &native.tokens);
     }
     let started = Instant::now();
-    let policy = request.policy.clone();
+    let policy = request.policy();
     let mut run = window::staged::<LlamaGeneration>(
         library,
         &model,
@@ -121,10 +122,14 @@ pub fn windowed(
         run.tokens.len() as f64 / seconds
     );
     if run.tokens != native.tokens {
-        return Err("the staged tokens are not the native pass's".to_owned());
+        return Err(Failure::check("the staged tokens are not the native pass's"));
     }
     if run.steps != native.steps {
-        return Err(format!("the run took {} steps, the native pass {}", run.steps, native.steps));
+        return Err(check_failed!(
+            "the run took {} steps, the native pass {}",
+            run.steps,
+            native.steps
+        ));
     }
     println!("The same tokens as the native pass, rolled the same way, in as many steps.");
     let size = run.journal.size();
@@ -136,7 +141,7 @@ pub fn windowed(
         size.value_bits.div_ceil(8),
         size.value_bits.div_ceil(8) / run.steps.max(1)
     );
-    if request.journal {
+    if request.checks_journal() {
         let held = window::held_table(&model, drawing);
         let started = Instant::now();
         let (last, cost) = window::check_last_step::<LlamaGeneration>(
@@ -158,5 +163,5 @@ pub fn windowed(
                 .map_err(|error| error.to_string())?;
         println!("So do the {reduced} applications the run reduced, in {alone} beta-steps alone.");
     }
-    std::io::stdout().flush().map_err(|error| error.to_string())
+    std::io::stdout().flush().map_err(|error| file_failed!("standard output: {error}"))
 }
