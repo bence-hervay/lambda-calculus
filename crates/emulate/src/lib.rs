@@ -13,6 +13,25 @@
 //!    next begins: a reduction strategy of the one term that the whole
 //!    model applied to a prompt is.
 //!
+//! # From a model's files to a run as terms
+//!
+//! 1. The files are read by this crate's own readers: [`llama2c`]'s
+//!    checkpoints and tokenizers, or a Hugging Face directory through
+//!    [`huggingface`], [`safetensors`] and [`json`].
+//! 2. The weights become the library's: [`integer::IntegerModel`] for a
+//!    Llama in integers, or [`bitnet::library::model_weights`] for `BitNet`
+//!    in binary64 or binary32, each held by name so that a run passes it
+//!    without copying it.
+//! 3. A staged run ([`run::Runner`] for a pass, [`run::window`] for the
+//!    library's loop in a rolling window) applies the library's components,
+//!    each reduced as its term, computed natively, both and compared, or
+//!    descended into, as a policy says; [`evidence`] makes that policy of
+//!    what earlier runs showed.
+//! 4. Its [`run::journal`] holds an entry an application, from which any
+//!    application is rebuilt as a term and reduced alone, and the whole run
+//!    as one term, which [`run::timelapse`] draws and [`run::pages`] reads
+//!    the pages of.
+//!
 //! # The parts
 //!
 //! | module         | what it is for                                                        |
