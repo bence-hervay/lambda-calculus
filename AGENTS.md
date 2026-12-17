@@ -2,8 +2,10 @@
 
 A toolkit for the pure untyped lambda calculus: parse and print terms, convert
 between formats, reduce them to normal form, draw them, and build large terms
-out of reusable, typed components. The long-term goal is to assemble something
-as large as a tiny transformer as one real lambda term and still run it.
+out of reusable, typed components. Its aim is to run released language models
+as real lambda terms, with every step of a run recoverable as a term, and to
+show those reductions as they happen: a whole small model already writes its
+story as one term, and larger ones write theirs a component at a time.
 
 This file records the principles the code is built on. Read it before changing
 anything, and update it when a principle changes.
