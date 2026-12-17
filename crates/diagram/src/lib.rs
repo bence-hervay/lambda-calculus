@@ -231,3 +231,8 @@ pub use layout::{
     SegmentLimit, draw, draw_with, layout, layout_with,
 };
 pub use render::{CanvasSize, Picture, RenderOptions, Rendering, render, render_with};
+
+/// The README's examples, compiled and run as doctests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;
