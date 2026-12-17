@@ -1,12 +1,12 @@
 //! The larger examples of <https://tromp.github.io/cl/diagrams.html>.
 //!
 //! The pictures below are what the layout draws for the terms in the table
-//! on that page. On 2026-12-11 they were compared, pixel for pixel and in
-//! both styles, with the images published there (`3.gif`, `3.alt.gif` and so
-//! on, which are these pictures enlarged four times, some with blank
-//! padding), together with those of the smaller terms in `golden.rs`: 21
-//! images in all, and no difference. They are kept here so that the layout
-//! cannot drift away from the published diagrams unnoticed.
+//! on that page. When they were written down they were compared, pixel for
+//! pixel and in both styles, with the images published there (`3.gif`,
+//! `3.alt.gif` and so on, which are these pictures enlarged four times,
+//! some with blank padding), together with those of the smaller terms in
+//! `golden.rs`: 21 images in all, and no difference. They are kept here so
+//! that the layout cannot drift away from the published diagrams unnoticed.
 
 mod support;
 

@@ -18,8 +18,7 @@
 //! * taking it changes nothing the machine counts, so forms taken along one
 //!   run cost what they cost and the run ends as it would have.
 
-// The watch over a round of the campaign is not used here.
-#[allow(unused_imports)]
+#[allow(unused_imports, reason = "the watch over a round of the campaign is not used here")]
 mod campaign;
 mod support;
 

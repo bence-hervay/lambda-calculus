@@ -7,8 +7,7 @@
 //! | [`small_stack`]   | running a test where host recursion fails loudly           |
 //! | [`specification`] | the specification's verdict on a term of a store           |
 
-// Each test file is a crate of its own and uses its own part of this module.
-#![allow(dead_code)]
+#![allow(dead_code, reason = "each test file is a crate of its own and uses its own part")]
 
 pub mod describe;
 pub mod machines;

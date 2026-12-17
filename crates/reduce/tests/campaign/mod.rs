@@ -14,8 +14,7 @@
 //! | [`types`]     | the types of the components, and unification                    |
 //! | [`watch`]     | which case a round is on, for a round that seems stuck          |
 
-// Each test file is a crate of its own and uses its own part of this module.
-#![allow(dead_code)]
+#![allow(dead_code, reason = "each test file is a crate of its own and uses its own part")]
 
 pub mod choices;
 pub mod deep;
