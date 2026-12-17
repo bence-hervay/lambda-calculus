@@ -66,3 +66,8 @@ pub use digest::{Digester, TermDigest, term_digest};
 pub use store::{ImportMetrics, Importer, Node, NodeLimit, StoreId, TermId, TermStore};
 pub use table::{TermSet, TermTable};
 pub use tree::TermTree;
+
+/// The README's examples, compiled and run as doctests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;
