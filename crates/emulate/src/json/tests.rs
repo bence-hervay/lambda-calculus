@@ -1,3 +1,5 @@
+use lambda_term::random::Xorshift;
+
 use super::*;
 
 /// The error of reading `text` with the default limits.
@@ -416,13 +418,8 @@ fn random_texts_are_read_or_refused_and_what_is_read_writes_back_the_same() {
         "d83d", "de00", "00e9", "n", "t", "r", "ue", "ull", "alse", "f", "é", "\n", "\u{1}",
         "\"a\"",
     ];
-    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
-    let mut next = move || {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        state
-    };
+    let mut generator = Xorshift::new(0x9e37_79b9_7f4a_7c15);
+    let mut next = move || generator.next_u64();
     let mut accepted = 0;
     for _ in 0..20_000 {
         let length = next() % 12;

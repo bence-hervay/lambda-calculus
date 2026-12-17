@@ -1,6 +1,7 @@
 //! Choosing the next token from the scores.
 
-use super::generator::SplitMix64;
+use lambda_term::random::SplitMix64;
+
 use crate::float::argmax;
 use crate::model::TokenId;
 

@@ -5,9 +5,10 @@
 //! [`Runner::choose`](crate::run::Runner::choose).
 
 mod choice;
-mod generator;
 #[cfg(test)]
 mod tests;
 
 pub use self::choice::{Choice, Sampler, first_greatest};
-pub use self::generator::SplitMix64;
+/// The seeded generator the native choice draws from: Steele, Lea and
+/// Flood's `SplitMix64`, kept with the project's other generators.
+pub use lambda_term::random::SplitMix64;
