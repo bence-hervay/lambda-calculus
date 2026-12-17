@@ -52,6 +52,7 @@
 //! last is the diagram after it, pixel for pixel; a step ends in the
 //! pieces, and the colours, the next one starts in.
 
+mod colours;
 mod crossings;
 mod occlusion;
 mod outline;
@@ -59,16 +60,19 @@ mod paint;
 mod pairs;
 mod provenance;
 mod segments;
+mod timing;
 mod tree;
 mod tween;
 
 #[cfg(test)]
 mod tests;
 
+pub use self::colours::StepColours;
 pub use self::outline::{OUTLINE_THICKNESS, outline};
 pub use self::paint::{EMPHASISED_THICKNESS, Mapping, paint};
 pub use self::pairs::{Pair, Pairing, pairs};
 pub use self::provenance::{Arrival, Departure, Origin, Provenance, ProvenanceError};
 pub use self::segments::{Segment, node_segments};
+pub use self::timing::Timing;
 pub use self::tree::{Place, Position, Shape, Stroke, Tree, TreeError, TreeLimit};
-pub use self::tween::{Ink, Part, StepColours, Timing, Tween};
+pub use self::tween::{Ink, Part, Tween};
