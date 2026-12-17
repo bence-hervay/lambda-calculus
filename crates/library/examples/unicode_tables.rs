@@ -38,7 +38,11 @@ fn tables() -> Result<String, UnicodeError> {
          //! vendors, by\n\
          //! `cargo run -p lambda-library --example unicode_tables`; a test reads\n\
          //! the same files and compares. Each table is sorted, its ranges\n\
-         //! disjoint and apart, both ends included.\n",
+         //! disjoint and apart, both ends included.\n\
+         //!\n\
+         //! Derived from the Unicode Character Database, under the Unicode\n\
+         //! License V3; see `corpus/external/unicode-16.0.0/LICENSE` and\n\
+         //! `corpus/external/unicode-17.0.0/LICENSE`.\n",
     );
     table(
         &mut text,

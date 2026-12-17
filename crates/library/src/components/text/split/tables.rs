@@ -5,6 +5,10 @@
 //! `cargo run -p lambda-library --example unicode_tables`; a test reads
 //! the same files and compares. Each table is sorted, its ranges
 //! disjoint and apart, both ends included.
+//!
+//! Derived from the Unicode Character Database, under the Unicode
+//! License V3; see `corpus/external/unicode-16.0.0/LICENSE` and
+//! `corpus/external/unicode-17.0.0/LICENSE`.
 
 /// The letters of Unicode 16.0.0: the general categories `L*`.
 pub(super) const LETTERS: &[(u32, u32)] = &[
