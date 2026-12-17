@@ -214,7 +214,10 @@ cargo fmt --all
   over.
 * Released models and their reference programs are downloaded outside the
   repository and treated as untrusted data: our own readers parse them, and
-  no code of theirs is copied or transliterated in. Tests build the small
+  no code of theirs is copied or transliterated in. The one exception is
+  `scripts/reference`, which runs a reference's own code to make reference
+  data, says what it restates and under which licence, and is never built
+  or imported by the crates. Tests build the small
   files they read, the malformed ones included.
 * A breaking change to a public item is made by the owner of that item, in
   one commit that also makes the edit it forces at every call site in the
