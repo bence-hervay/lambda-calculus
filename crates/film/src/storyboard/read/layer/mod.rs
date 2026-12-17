@@ -187,18 +187,12 @@ pub(super) fn read_layer(
                         word.span,
                     ));
                 }
-                if !arguments.keyword("at") {
-                    return Err(error(StoryboardErrorKind::Missing("at"), word.span));
-                }
+                arguments.expect_keyword("at")?;
                 let position = read_beat_position(&mut arguments)?;
                 let pace = if arguments.keyword("exp") {
-                    if !arguments.keyword("first") {
-                        return Err(error(StoryboardErrorKind::Missing("first"), end));
-                    }
+                    arguments.expect_keyword("first")?;
                     let first = positive(arguments.word("how long the first step takes")?)?;
-                    if !arguments.keyword("double") {
-                        return Err(error(StoryboardErrorKind::Missing("double"), end));
-                    }
+                    arguments.expect_keyword("double")?;
                     let double = positive(arguments.word("the time the rate doubles in")?)?;
                     Pace::Exponential { first, double }
                 } else {
@@ -226,9 +220,7 @@ pub(super) fn read_layer(
                             word.span,
                         )
                     })?;
-                if !arguments.keyword("at") {
-                    return Err(error(StoryboardErrorKind::Missing("at"), end));
-                }
+                arguments.expect_keyword("at")?;
                 let word = arguments.word("a time")?;
                 let mut at = within(word, seconds(word)?)?;
                 if parts.beats.last().is_some_and(|beat| beat.at >= at) {
@@ -241,13 +233,9 @@ pub(super) fn read_layer(
                         word.span,
                     ));
                 }
-                if !arguments.keyword("first") {
-                    return Err(error(StoryboardErrorKind::Missing("first"), end));
-                }
+                arguments.expect_keyword("first")?;
                 let first = positive(arguments.word("how long the next application takes")?)?;
-                if !arguments.keyword("ratio") {
-                    return Err(error(StoryboardErrorKind::Missing("ratio"), end));
-                }
+                arguments.expect_keyword("ratio")?;
                 let word = arguments.word("the part one application's time is of the last's")?;
                 let ratio = percent(word)?;
                 if !(ratio > 0.0 && ratio < 1.0) {
@@ -260,9 +248,7 @@ pub(super) fn read_layer(
                         word.span,
                     ));
                 }
-                if !arguments.keyword("floor") {
-                    return Err(error(StoryboardErrorKind::Missing("floor"), end));
-                }
+                arguments.expect_keyword("floor")?;
                 let floor = positive(arguments.word("the shortest time paced")?)?;
                 let easing = arguments.optional_name().unwrap_or(tempo.easing);
                 parts.beats.push(Beat {
@@ -420,9 +406,7 @@ pub(super) fn read_layer(
             }
             "place" => parts.place = read_place(&mut arguments)?,
             "move" => {
-                if !arguments.keyword("at") {
-                    return Err(error(StoryboardErrorKind::Missing("at"), end));
-                }
+                arguments.expect_keyword("at")?;
                 let word = arguments.word("a time")?;
                 let at = within(word, seconds(word)?)?;
                 if parts.moves.last().is_some_and(|other| other.at >= at) {
@@ -440,9 +424,7 @@ pub(super) fn read_layer(
                 } else {
                     storyboard.film.tempo.long
                 };
-                if !arguments.keyword("to") {
-                    return Err(error(StoryboardErrorKind::Missing("to"), end));
-                }
+                arguments.expect_keyword("to")?;
                 let to = read_place(&mut arguments)?;
                 parts.moves.push(Move { at, over, to });
             }
@@ -451,9 +433,7 @@ pub(super) fn read_layer(
                     return Err(error(StoryboardErrorKind::Repeated("title"), directive.span));
                 }
                 let text = quoted(arguments.word("the title")?, "the title, quoted")?;
-                if !arguments.keyword("at") {
-                    return Err(error(StoryboardErrorKind::Missing("at"), end));
-                }
+                arguments.expect_keyword("at")?;
                 let word = arguments.word("a time")?;
                 let at = within(word, seconds(word)?)?;
                 parts.card.title = Some((text.to_owned(), at));
@@ -467,9 +447,7 @@ pub(super) fn read_layer(
                 let keywords = ["at", "spread", "rise", "gather", "white"];
                 let mut latest = Seconds::ZERO;
                 for (index, keyword) in keywords.into_iter().enumerate() {
-                    if !arguments.keyword(keyword) {
-                        return Err(error(StoryboardErrorKind::Missing(keyword), end));
-                    }
+                    arguments.expect_keyword(keyword)?;
                     let word = arguments.word("a time")?;
                     let time = within(word, seconds(word)?)?;
                     if time < latest {
@@ -542,9 +520,7 @@ pub(super) fn read_layer(
                 }
                 let text = quoted(arguments.word("the result")?, "the result, quoted")?;
                 let colour = read_named_colour(&mut arguments, &storyboard.palette)?;
-                if !arguments.keyword("at") {
-                    return Err(error(StoryboardErrorKind::Missing("at"), end));
-                }
+                arguments.expect_keyword("at")?;
                 let word = arguments.word("a time")?;
                 let turns = within(word, seconds(word)?)?;
                 let mut unfolds = None;
@@ -564,9 +540,7 @@ pub(super) fn read_layer(
                     unfolds = Some(at);
                     parts.screen = Some(word.span);
                 }
-                if !arguments.keyword("land") {
-                    return Err(error(StoryboardErrorKind::Missing("land"), end));
-                }
+                arguments.expect_keyword("land")?;
                 let word = arguments.word("a time")?;
                 let lands = within(word, seconds(word)?)?;
                 if lands < unfolds.unwrap_or(turns) {
@@ -586,17 +560,13 @@ pub(super) fn read_layer(
                 if parts.replay.is_some() {
                     return Err(error(StoryboardErrorKind::Repeated("replay"), directive.span));
                 }
-                if !arguments.keyword("at") {
-                    return Err(error(StoryboardErrorKind::Missing("at"), end));
-                }
+                arguments.expect_keyword("at")?;
                 let word = arguments.word("a time")?;
                 let at = within(word, seconds(word)?)?;
                 parts.replay = Some((at, word.text.to_string(), word.span));
             }
             "appear" => {
-                if !arguments.keyword("at") {
-                    return Err(error(StoryboardErrorKind::Missing("at"), end));
-                }
+                arguments.expect_keyword("at")?;
                 let word = arguments.word("a time")?;
                 parts.appearance.enter = within(word, seconds(word)?)?;
                 if arguments.keyword("fade") {
@@ -604,9 +574,7 @@ pub(super) fn read_layer(
                 }
             }
             "leave" => {
-                if !arguments.keyword("at") {
-                    return Err(error(StoryboardErrorKind::Missing("at"), end));
-                }
+                arguments.expect_keyword("at")?;
                 let word = arguments.word("a time")?;
                 parts.appearance.leave = Some(within(word, seconds(word)?)?);
             }
@@ -614,9 +582,7 @@ pub(super) fn read_layer(
                 if parts.whitens.is_some() {
                     return Err(error(StoryboardErrorKind::Repeated("whiten"), directive.span));
                 }
-                if !arguments.keyword("at") {
-                    return Err(error(StoryboardErrorKind::Missing("at"), end));
-                }
+                arguments.expect_keyword("at")?;
                 let word = arguments.word("a time")?;
                 parts.whitens = Some(within(word, seconds(word)?)?);
             }
@@ -624,7 +590,7 @@ pub(super) fn read_layer(
                 if parts.average.is_some() {
                     return Err(error(StoryboardErrorKind::Repeated("average"), directive.span));
                 }
-                let ((at, _), over) = read_at_over(&mut arguments, &within, end)?;
+                let ((at, _), over) = read_at_over(&mut arguments, &within)?;
                 let easing = arguments.optional_name::<Easing>().unwrap_or(tempo.easing);
                 parts.average = Some((Average { at, over, easing }, directive.span));
             }
@@ -632,7 +598,7 @@ pub(super) fn read_layer(
                 if parts.stretch.is_some() {
                     return Err(error(StoryboardErrorKind::Repeated("stretch"), directive.span));
                 }
-                let ((at, _), over) = read_at_over(&mut arguments, &within, end)?;
+                let ((at, _), over) = read_at_over(&mut arguments, &within)?;
                 let easing = arguments.optional_name::<Easing>().unwrap_or(tempo.easing);
                 parts.stretch = Some((Stretch { at, over, easing }, directive.span));
             }
@@ -640,7 +606,7 @@ pub(super) fn read_layer(
                 if parts.contrast.is_some() {
                     return Err(error(StoryboardErrorKind::Repeated("contrast"), directive.span));
                 }
-                let ((at, written), over) = read_at_over(&mut arguments, &within, end)?;
+                let ((at, written), over) = read_at_over(&mut arguments, &within)?;
                 let easing = arguments.optional_name::<Easing>().unwrap_or(tempo.easing);
                 parts.contrast = Some((Contrast { at, over, easing }, directive.span, written));
             }
@@ -649,9 +615,9 @@ pub(super) fn read_layer(
                     return Err(error(StoryboardErrorKind::Repeated("turn"), directive.span));
                 }
                 let colour = read_named_colour(&mut arguments, &storyboard.palette)?;
-                let ((at, _), over) = read_at_over(&mut arguments, &within, end)?;
+                let ((at, _), over) = read_at_over(&mut arguments, &within)?;
                 let back = if arguments.keyword("back") {
-                    let ((back, written), over_back) = read_at_over(&mut arguments, &within, end)?;
+                    let ((back, written), over_back) = read_at_over(&mut arguments, &within)?;
                     if back < at.plus(over) {
                         return Err(error(
                             StoryboardErrorKind::OutOfRange {
@@ -674,9 +640,7 @@ pub(super) fn read_layer(
                     return Err(error(StoryboardErrorKind::Repeated("new"), directive.span));
                 }
                 let colour = read_named_colour(&mut arguments, &storyboard.palette)?;
-                if !arguments.keyword("fade") {
-                    return Err(error(StoryboardErrorKind::Missing("fade"), end));
-                }
+                arguments.expect_keyword("fade")?;
                 let fades = seconds(arguments.word("a time")?)?;
                 parts.newest = Some((Newest { colour, fades }, directive.span));
             }
@@ -684,18 +648,12 @@ pub(super) fn read_layer(
                 if parts.fly.is_some() {
                     return Err(error(StoryboardErrorKind::Repeated("fly"), directive.span));
                 }
-                if !arguments.keyword("at") {
-                    return Err(error(StoryboardErrorKind::Missing("at"), end));
-                }
+                arguments.expect_keyword("at")?;
                 let word = arguments.word("a time")?;
                 let at = within(word, seconds(word)?)?;
-                if !arguments.keyword("over") {
-                    return Err(error(StoryboardErrorKind::Missing("over"), end));
-                }
+                arguments.expect_keyword("over")?;
                 let over = seconds(arguments.word("a time")?)?;
-                if !arguments.keyword("to") {
-                    return Err(error(StoryboardErrorKind::Missing("to"), end));
-                }
+                arguments.expect_keyword("to")?;
                 let word = arguments.word("the layer that shows the region, as shot/name")?;
                 let other = bare(word, "a layer, as shot/name")?;
                 // An earlier layer of the same shot, drawn first in a frame.

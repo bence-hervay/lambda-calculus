@@ -153,12 +153,15 @@ fn a_page_s_display_is_stretched_and_turned_where_a_camera_on_the_run_s_term_fin
         with(page, "turn hue 1 at 1s over 1s\n    turn hue 2 at 2s over 1s").0,
         StoryboardErrorKind::Repeated("turn")
     );
-    assert_eq!(with(page, "stretch 1s").0, StoryboardErrorKind::Missing("at"));
+    assert_eq!(
+        with(page, "stretch 1s").0,
+        StoryboardErrorKind::Expected { expected: "at", found: "1s".into() }
+    );
     assert_eq!(with(page, "stretch at 1s").0, StoryboardErrorKind::Missing("over"));
     assert_eq!(with(page, "turn hue 120 at 1s").0, StoryboardErrorKind::Missing("over"));
     assert_eq!(
         with(page, "turn hue 120 at 1s over 1s back 3s over 1s").0,
-        StoryboardErrorKind::Missing("at")
+        StoryboardErrorKind::Expected { expected: "at", found: "3s".into() }
     );
     assert!(matches!(
         with(page, "stretch at 5s over 1s").0,
@@ -295,7 +298,10 @@ fn a_display_in_blocks_rises_to_full_contrast_once_it_is_stretched() {
         with(page, "contrast at 1s over 1s\n    contrast at 2s over 1s").0,
         StoryboardErrorKind::Repeated("contrast")
     );
-    assert_eq!(with(page, "contrast 1s").0, StoryboardErrorKind::Missing("at"));
+    assert_eq!(
+        with(page, "contrast 1s").0,
+        StoryboardErrorKind::Expected { expected: "at", found: "1s".into() }
+    );
     assert_eq!(with(page, "contrast at 1s").0, StoryboardErrorKind::Missing("over"));
     assert!(matches!(
         with(page, "contrast at 5s over 1s").0,
@@ -366,7 +372,10 @@ fn a_run_s_term_takes_colours_for_its_regions_and_a_tone() {
     assert!(matches!(with("tone loud"), StoryboardErrorKind::UnknownDirective { .. }));
     assert_eq!(with("tone linear\n    tone linear"), StoryboardErrorKind::Repeated("tone"));
     assert_eq!(with("whiten at 0s\n    whiten at 0.5s"), StoryboardErrorKind::Repeated("whiten"));
-    assert_eq!(with("whiten 0.5s"), StoryboardErrorKind::Missing("at"));
+    assert_eq!(
+        with("whiten 0.5s"),
+        StoryboardErrorKind::Expected { expected: "at", found: "0.5s".into() }
+    );
     assert!(matches!(with("whiten at 2s"), StoryboardErrorKind::OutOfRange { .. }));
     assert!(matches!(
         with("place inset top-left 30% by 0%"),

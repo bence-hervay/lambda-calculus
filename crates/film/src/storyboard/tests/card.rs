@@ -93,11 +93,11 @@ fn a_card_says_its_example_in_parts_that_stand_for_parts_of_its_term() {
     ));
     assert!(matches!(
         with("    example at 0s spread 1s rise 2s white 7s\n"),
-        StoryboardErrorKind::Missing("gather")
+        StoryboardErrorKind::Expected { expected: "gather", .. }
     ));
     assert!(matches!(
         with("    example at 0s become 1s\n"),
-        StoryboardErrorKind::Missing("spread")
+        StoryboardErrorKind::Expected { expected: "spread", .. }
     ));
     assert!(matches!(
         with(&format!(
@@ -113,7 +113,10 @@ fn a_card_says_its_example_in_parts_that_stand_for_parts_of_its_term() {
         )),
         StoryboardErrorKind::Missing("land")
     ));
-    assert!(matches!(with("    move at 2s full\n"), StoryboardErrorKind::Missing("to")));
+    assert!(matches!(
+        with("    move at 2s full\n"),
+        StoryboardErrorKind::Expected { expected: "to", .. }
+    ));
     assert!(matches!(
         with("    title \"a\" at 1s\n    title \"b\" at 2s\n"),
         StoryboardErrorKind::Repeated("title")
@@ -174,7 +177,10 @@ fn a_card_replays_from_its_example_to_its_first_move() {
         failure(&with("    replay at 13s\n    replay at 14s\n")).0,
         StoryboardErrorKind::Repeated("replay")
     );
-    assert_eq!(failure(&with("    replay 13s\n")).0, StoryboardErrorKind::Missing("at"));
+    assert_eq!(
+        failure(&with("    replay 13s\n")).0,
+        StoryboardErrorKind::Expected { expected: "at", found: "13s".into() }
+    );
     let (kind, location) = failure(&with("    replay at 11s\n"));
     assert!(matches!(kind, StoryboardErrorKind::OutOfRange { .. }), "{kind:?}");
     assert_eq!(location, Location::new(11, 15));

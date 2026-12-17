@@ -53,6 +53,15 @@ impl<'words, 'source> Arguments<'words, 'source> {
         found
     }
 
+    /// Takes the next word, which must be the bare word `keyword`: missing
+    /// at the end of the line, or expected where another word stands.
+    pub(crate) fn expect_keyword(&mut self, keyword: &'static str) -> Result<(), StoryboardError> {
+        if self.keyword(keyword) {
+            return Ok(());
+        }
+        Err(expected(keyword, self.word(keyword)?))
+    }
+
     /// Takes the next word if it is one of the names of `T`.
     pub(crate) fn optional_name<T: FromStr<Err = UnknownName>>(&mut self) -> Option<T> {
         let word = self.peek()?;

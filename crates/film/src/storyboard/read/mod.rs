@@ -263,12 +263,8 @@ fn read_shot(
                 if fade_out.is_some() {
                     return Err(error(StoryboardErrorKind::Repeated("fade"), line[0].span));
                 }
-                if !arguments.keyword("out") {
-                    return Err(error(StoryboardErrorKind::Missing("out"), end));
-                }
-                if !arguments.keyword("at") {
-                    return Err(error(StoryboardErrorKind::Missing("at"), end));
-                }
+                arguments.expect_keyword("out")?;
+                arguments.expect_keyword("at")?;
                 let word = arguments.word("a time")?;
                 let at = seconds(word)?;
                 if at >= length {

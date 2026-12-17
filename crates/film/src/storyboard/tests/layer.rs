@@ -235,7 +235,7 @@ fn exhibits_machines_tints_and_cells_are_read_and_checked() {
     ));
     assert_eq!(
         failure(&format!("{layer}    place cell 1,1 4x3\n")).0,
-        StoryboardErrorKind::Missing("of")
+        StoryboardErrorKind::Expected { expected: "of", found: "4x3".into() }
     );
     assert!(matches!(
         failure(&format!("{layer}    place cell first of 4x3\n")).0,
@@ -295,10 +295,16 @@ fn beats_are_read_in_order_and_take_the_place_of_steps() {
         with("    beat 2s at 0\n    beat 1s at 5\n").0,
         StoryboardErrorKind::OutOfRange { what: "the time of a beat", .. }
     ));
-    assert_eq!(with("    beat 2s 0\n").0, StoryboardErrorKind::Missing("at"));
+    assert_eq!(
+        with("    beat 2s 0\n").0,
+        StoryboardErrorKind::Expected { expected: "at", found: "0".into() }
+    );
     // An exponential pace takes the time of its first step and the time
     // its rate doubles in, both more than none.
-    assert_eq!(with("    beat 2s at all exp double 1s\n").0, StoryboardErrorKind::Missing("first"));
+    assert_eq!(
+        with("    beat 2s at all exp double 1s\n").0,
+        StoryboardErrorKind::Expected { expected: "first", found: "double".into() }
+    );
     assert_eq!(with("    beat 2s at all exp first 3s\n").0, StoryboardErrorKind::Missing("double"));
     assert!(matches!(
         with("    beat 2s at all exp first 0s double 1s\n").0,
@@ -342,15 +348,15 @@ fn a_layer_flies_onto_a_region_an_earlier_layer_of_its_shot_colours() {
     let with = |line: &str| failure(&format!("{FILM}{run}{whole}{cell}    {line}\n")).0;
     assert!(matches!(
         with("fly 0.5s over 2s to a/whole attention"),
-        StoryboardErrorKind::Missing("at")
+        StoryboardErrorKind::Expected { expected: "at", .. }
     ));
     assert!(matches!(
         with("fly at 0.5s 2s to a/whole attention"),
-        StoryboardErrorKind::Missing("over")
+        StoryboardErrorKind::Expected { expected: "over", .. }
     ));
     assert!(matches!(
         with("fly at 0.5s over 2s a/whole attention"),
-        StoryboardErrorKind::Missing("to")
+        StoryboardErrorKind::Expected { expected: "to", .. }
     ));
     assert!(matches!(
         with("fly at 0.5s over 2s to a/later attention"),
@@ -411,7 +417,7 @@ fn a_pace_ends_each_application_in_a_part_of_the_time_of_the_one_before() {
     ));
     assert!(matches!(
         with("pace end step 1 at 8s first 4s floor 1s"),
-        StoryboardErrorKind::Missing("ratio")
+        StoryboardErrorKind::Expected { expected: "ratio", .. }
     ));
     assert!(matches!(
         with("pace end step 1 at 28s first 4s ratio 50% floor 1s"),

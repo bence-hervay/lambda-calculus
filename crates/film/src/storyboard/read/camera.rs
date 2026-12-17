@@ -23,21 +23,15 @@ pub(super) struct CameraWords {
 }
 
 /// `at TIME over TIME`: when something starts, within the shot, with
-/// where that is written, and how long it takes; `end` is where the
-/// directive ends.
+/// where that is written, and how long it takes.
 pub(super) fn read_at_over(
     arguments: &mut Arguments<'_, '_>,
     within: &dyn Fn(&Word<'_>, Seconds) -> Result<Seconds, StoryboardError>,
-    end: Span,
 ) -> Result<((Seconds, Span), Seconds), StoryboardError> {
-    if !arguments.keyword("at") {
-        return Err(error(StoryboardErrorKind::Missing("at"), end));
-    }
+    arguments.expect_keyword("at")?;
     let word = arguments.word("a time")?;
     let at = (within(word, seconds(word)?)?, word.span);
-    if !arguments.keyword("over") {
-        return Err(error(StoryboardErrorKind::Missing("over"), end));
-    }
+    arguments.expect_keyword("over")?;
     let over = seconds(arguments.word("a time")?)?;
     Ok((at, over))
 }
@@ -55,22 +49,10 @@ pub(super) fn read_camera(
     within: &dyn Fn(&Word<'_>, Seconds) -> Result<Seconds, StoryboardError>,
     easing: Easing,
 ) -> Result<CameraWords, StoryboardError> {
-    if !arguments.keyword("at") {
-        let word = arguments.word("at")?;
-        return Err(error(
-            StoryboardErrorKind::Expected { expected: "at", found: word.text.to_string() },
-            word.span,
-        ));
-    }
+    arguments.expect_keyword("at")?;
     let word = arguments.word("a time")?;
     let at = within(word, seconds(word)?)?;
-    if !arguments.keyword("fit") {
-        let word = arguments.word("fit")?;
-        return Err(error(
-            StoryboardErrorKind::Expected { expected: "fit", found: word.text.to_string() },
-            word.span,
-        ));
-    }
+    arguments.expect_keyword("fit")?;
     let kind = arguments.word("whole, mark, regions or display")?;
     let target = match bare(kind, "whole, mark, regions or display")? {
         "whole" => TargetWords::Whole,

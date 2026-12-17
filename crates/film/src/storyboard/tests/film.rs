@@ -88,8 +88,14 @@ fn a_shot_fades_out_to_black_from_a_time_to_its_end() {
     assert_eq!(board.shots[0].fade_out.map(|fade| fade.easing), Some(easing));
     // Malformed: without its words, twice, or at or past its end.
     let with = |line: &str| failure(&format!("{FILM}shot a 4s\n    {line}\n"));
-    assert_eq!(with("fade at 1s").0, StoryboardErrorKind::Missing("out"));
-    assert_eq!(with("fade out 1s").0, StoryboardErrorKind::Missing("at"));
+    assert_eq!(
+        with("fade at 1s").0,
+        StoryboardErrorKind::Expected { expected: "out", found: "at".into() }
+    );
+    assert_eq!(
+        with("fade out 1s").0,
+        StoryboardErrorKind::Expected { expected: "at", found: "1s".into() }
+    );
     assert_eq!(with("fade out at 1s\n    fade out at 2s").0, StoryboardErrorKind::Repeated("fade"));
     let (kind, at) = with("fade out at 4s");
     assert!(matches!(kind, StoryboardErrorKind::OutOfRange { what: "when a shot fades out", .. }));

@@ -229,9 +229,7 @@ fn read_cell(arguments: &mut Arguments<'_, '_>) -> Result<Place, StoryboardError
     const GRID: &str = "a grid such as 4x3";
     let cell = arguments.word(CELL)?;
     let (column, row) = pair(cell, ',', CELL)?;
-    if !arguments.keyword("of") {
-        return Err(error(StoryboardErrorKind::Missing("of"), cell.span));
-    }
+    arguments.expect_keyword("of")?;
     let grid = arguments.word(GRID)?;
     let (columns, rows) = pair(grid, 'x', GRID)?;
     if !(1..=64).contains(&columns) || !(1..=64).contains(&rows) {
