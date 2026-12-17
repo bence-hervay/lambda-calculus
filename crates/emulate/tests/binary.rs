@@ -307,6 +307,15 @@ fn a_llama2c_model_runs_staged_in_either_pass_and_its_journal_checks() {
     let windowed = staged(&["--tokens", "3", "--window", "6,2", "--journal", "check"]);
     assert!(windowed.contains("The same tokens as the native pass"), "{windowed}");
     assert!(windowed.contains("rebuilt from the journal"), "{windowed}");
+    let page = staged(&["--tokens", "2", "--window", "6,2", "--show", "8x2"]);
+    assert!(page.contains("the native page of the same text"), "{page}");
+    let frames = directory.join("frames");
+    let display = ["--show", "8x2", "--show-cycles", "1", "--show-frames", path(&frames)];
+    let interleaved = staged(
+        &[&["--tokens", "2", "--window", "6,2", "--journal", "touched"], &display[..]].concat(),
+    );
+    assert!(interleaved.contains("pages made from the journal"), "{interleaved}");
+    assert!(frames.join("displays.tsv").exists());
 }
 
 #[test]

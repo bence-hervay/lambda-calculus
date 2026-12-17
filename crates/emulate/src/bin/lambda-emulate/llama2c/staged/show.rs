@@ -242,31 +242,42 @@ fn shown_interleaved(
     } else {
         print!("{table}");
     }
+    let from = (&journal, model, drawing);
+    pages_from_journal(library, from, (&show, &text), (&pages, &page), (request.touched, directory))
+}
+
+/// From the journal, the page after every append, each of which must be
+/// the native display of its text, the same term, drawn in blocks of a
+/// pixel into `directory` if one is given, after saying what each
+/// application touched if asked; then the run's term at its end, beside
+/// the last display its diagram holds.
+fn pages_from_journal(
+    library: &Library,
+    (journal, model, drawing): (&Journal, &HeldModel, Drawing<&HeldSamplingTable>),
+    (show, text): (&HeldShow<InterleavedSink>, &Rc<InterleavedText>),
+    (pages, page): (&[InterleavedPageState], &InterleavedPageState),
+    (touched, directory): (bool, Option<&Path>),
+) -> Result<(), Failure> {
     let mut held = window::held_table(model, drawing);
     let build = |text: &Rc<InterleavedText>, store: &mut TermStore| {
         text.term(store, TERMINAL_LIMIT).map(|terminal| terminal.term().term())
     };
-    held.show(&show, library, build, TERMINAL_LIMIT);
-    let sources = Sources { journal: &journal, library, held: &held };
+    held.show(show, library, build, TERMINAL_LIMIT);
+    let sources = Sources { journal, library, held: &held };
     let mut unpacker = Unpacker::new(MachineOptions::DEFAULT);
-    if request.touched {
+    if touched {
         super::touched::touched(&mut unpacker, sources)?;
     }
     let started = Instant::now();
-    let side = layout.calibration_side();
+    let side = text.layout().calibration_side();
     let output = directory.map(|directory| (directory, side));
-    let written = write_interleaved_frames(
-        &mut unpacker,
-        sources,
-        &text,
-        |index| pages[index].bits(),
-        output,
-    )
-    .map_err(|error| error.to_string())?;
+    let written =
+        write_interleaved_frames(&mut unpacker, sources, text, |index| pages[index].bits(), output)
+            .map_err(|error| error.to_string())?;
     let InterleavedFrames { frames, last_digest, display_nodes } =
         written.ok_or("the run showed no page")?;
     let mut store = TermStore::new();
-    let native_page = InterleavedPage::encode(&page, &mut store).term();
+    let native_page = InterleavedPage::encode(page, &mut store).term();
     if term_digest(&store, native_page) != last_digest {
         return Err("the last page made from the journal is not the native one".into());
     }
@@ -282,11 +293,25 @@ fn shown_interleaved(
         )),
     );
     let Some(directory) = directory else { return Ok(()) };
+    displays_in_run_term(&mut unpacker, sources, text, directory)
+}
+
+/// The run's term once each append is reduced, its display rendered: where
+/// the display stands in it, and how large it is beside it, written to
+/// `displays.tsv` in `directory`.
+fn displays_in_run_term(
+    unpacker: &mut Unpacker,
+    sources: Sources<'_, '_>,
+    text: &InterleavedText,
+    directory: &Path,
+) -> Result<(), Failure> {
+    let dimensions = text.layout().dimensions();
+    let journal = sources.journal;
     // The run's term once each append is reduced, its display rendered:
     // where the display stands in it, and how large it is beside it.
     let started = Instant::now();
     let mut store = TermStore::new();
-    let rendered = rendered_displays(&mut unpacker, sources, &text, &mut store, RUN_TERM_LIMIT)
+    let rendered = rendered_displays(unpacker, sources, text, &mut store, RUN_TERM_LIMIT)
         .map_err(|error| error.to_string())?;
     let mut layouter = Layouter::new(Style::Standard);
     let mut table = String::from(
@@ -327,7 +352,7 @@ fn shown_interleaved(
         rendered.len(),
         started.elapsed().as_secs_f64(),
         last.interval.end,
-        run_beta_steps(&journal),
+        run_beta_steps(journal),
         whole.width,
         whole.height,
         share(dimensions.width.get(), whole.width),
