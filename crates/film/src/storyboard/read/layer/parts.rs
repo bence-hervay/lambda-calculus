@@ -100,220 +100,17 @@ impl LayerParts {
         head: Span,
         easing: Easing,
     ) -> Result<Layer, StoryboardError> {
-        if let (Some((_, span)), false) = (self.steps, self.beats.is_empty()) {
-            return Err(error(
-                StoryboardErrorKind::Unexpected(
-                    "steps: a layer paced by beats has no steps".into(),
-                ),
-                span,
-            ));
-        }
-        let (source, _) =
-            self.source.ok_or_else(|| error(StoryboardErrorKind::Required("source"), head))?;
-        let source = match (source, self.engine) {
-            (SourceSpec::Term { text, .. }, Some((engine, _))) => SourceSpec::Term { text, engine },
-            (SourceSpec::Exhibit { name, .. }, Some((engine, _))) => {
-                SourceSpec::Exhibit { name, engine }
-            }
-            (SourceSpec::Same(_), Some((_, span))) => {
-                return Err(error(
-                    StoryboardErrorKind::Unexpected(
-                        "engine: a layer that shows the same reduction has its engine".into(),
-                    ),
-                    span,
-                ));
-            }
-            (SourceSpec::Run { .. }, Some((_, span))) => {
-                return Err(error(
-                    StoryboardErrorKind::Unexpected(
-                        "engine: a run's term is reduced by the machine its run was journaled for"
-                            .into(),
-                    ),
-                    span,
-                ));
-            }
-            (source, None) => source,
-        };
-        if let (Some(&(region, _)), false) =
-            (self.regions.first(), matches!(source, SourceSpec::Run { view: RunView::Term, .. }))
-        {
-            return Err(error(
-                StoryboardErrorKind::Unexpected(format!(
-                    "region {region}: regions are found in a run's term"
-                )),
-                head,
-            ));
-        }
-        if let (Some((_, span)), false) =
-            (self.settle, matches!(source, SourceSpec::Run { view: RunView::Term, .. }))
-        {
-            return Err(error(
-                StoryboardErrorKind::Unexpected(
-                    "settle: a camera settles on a run's term, which can be read at any step"
-                        .into(),
-                ),
-                span,
-            ));
-        }
-        let page = matches!(source, SourceSpec::Run { view: RunView::Page, .. });
-        let drawn_on = match &source {
-            SourceSpec::Exhibit { name, .. } => crate::source::exhibit::exhibit(name)
-                .and_then(crate::source::exhibit::Exhibit::interleaved)
-                .is_some(),
-            SourceSpec::Term { .. } | SourceSpec::Same(_) | SourceSpec::Run { .. } => false,
-        };
-        if let (Some((_, span)), false) = (self.average, drawn_on) {
-            return Err(error(
-                StoryboardErrorKind::Unexpected(
-                    "average: an exhibit's term that becomes an interleaved display is averaged"
-                        .into(),
-                ),
-                span,
-            ));
-        }
-        if let (Some((_, span)), false) = (self.stretch, page || self.average.is_some()) {
-            return Err(error(
-                StoryboardErrorKind::Unexpected(
-                    "stretch: a page's display is stretched, or a display once averaged".into(),
-                ),
-                span,
-            ));
-        }
-        if let Some((contrast, span, written)) = self.contrast {
-            if !page && self.average.is_none() {
-                return Err(error(
-                    StoryboardErrorKind::Unexpected(
-                        "contrast: a page's display rises to full contrast, or a display once averaged"
-                            .into(),
-                    ),
-                    span,
-                ));
-            }
-            if let Some((stretch, _)) = self.stretch
-                && contrast.at < stretch.at.plus(stretch.over)
-            {
-                return Err(error(
-                    StoryboardErrorKind::OutOfRange {
-                        what: "when a display rises to full contrast",
-                        range: "once it is stretched to its calibration",
-                        found: contrast.at.to_string(),
-                    },
-                    written,
-                ));
-            }
-        }
-        if let (Some((Ground::Display, span)), false) = (self.ground, page) {
-            return Err(error(
-                StoryboardErrorKind::Unexpected(
-                    "ground display: a page stands on its display alone".into(),
-                ),
-                span,
-            ));
-        }
-        if let (Some((_, span)), false) = (self.turn, page) {
-            return Err(error(
-                StoryboardErrorKind::Unexpected("turn: a page's display turns".into()),
-                span,
-            ));
-        }
-        if let (Some((_, span)), false) =
-            (self.newest, matches!(source, SourceSpec::Run { view: RunView::Page, .. }))
-        {
-            return Err(error(
-                StoryboardErrorKind::Unexpected("new: a page shows the text it writes new".into()),
-                span,
-            ));
-        }
-        if let Some(span) = self.screen {
-            let screen = match &source {
-                SourceSpec::Exhibit { name, .. } => crate::source::exhibit::exhibit(name)
-                    .and_then(crate::source::exhibit::Exhibit::screen),
-                SourceSpec::Term { .. } | SourceSpec::Same(_) | SourceSpec::Run { .. } => None,
-            };
-            if screen.is_none() {
-                return Err(error(
-                    StoryboardErrorKind::Unexpected(
-                        "unfold: a result unfolds into a screen when it is an exhibit's display"
-                            .into(),
-                    ),
-                    span,
-                ));
-            }
-        }
-        if let (Some(span), false) =
-            (self.display_camera, matches!(source, SourceSpec::Run { view: RunView::Term, .. }))
-        {
-            return Err(error(
-                StoryboardErrorKind::Unexpected(
-                    "camera: a display is found in a run's term".into(),
-                ),
-                span,
-            ));
-        }
-        let card = &self.card;
-        if !card.said.is_empty() && card.example.is_none() {
-            return Err(error(
-                StoryboardErrorKind::Unexpected("say: words are said in an example".into()),
-                head,
-            ));
-        }
-        if card.example.is_some() && card.said.is_empty() {
-            return Err(error(
-                StoryboardErrorKind::Unexpected("example: an example says some words".into()),
-                head,
-            ));
-        }
-        if card.example.is_some()
-            && !matches!(source, SourceSpec::Term { .. } | SourceSpec::Exhibit { .. })
-        {
-            return Err(error(
-                StoryboardErrorKind::Unexpected(
-                    "example: the words of an example stand for self of a term or an exhibit"
-                        .into(),
-                ),
-                head,
-            ));
-        }
-        if let Some((at, written, span)) = &self.replay {
-            let (Some(beats), Some(first)) = (card.example, self.moves.first()) else {
-                return Err(error(
-                    StoryboardErrorKind::Unexpected(
-                        "replay: a card replays from its example to its first move".into(),
-                    ),
-                    *span,
-                ));
-            };
-            if *at < first.at || first.at <= beats.appears {
-                return Err(error(
-                    StoryboardErrorKind::OutOfRange {
-                        what: "when a card replays",
-                        range: "no earlier than its first move, which comes after its example",
-                        found: written.clone(),
-                    },
-                    *span,
-                ));
-            }
-            self.card.replay = Some(Replay { at: *at, from: beats.appears, to: first.at });
-        }
-        let card = &self.card;
-        let is_card = card.title.is_some() || card.example.is_some() || card.result.is_some();
-        // A card's counts are laid out for the most bits of any state of its
-        // term, which the stepper alone keeps.
-        if is_card
-            && !matches!(
-                source,
-                SourceSpec::Term { engine: Engine::Stepper(_), .. }
-                    | SourceSpec::Exhibit { engine: Engine::Stepper(_), .. }
-            )
-        {
-            return Err(error(
-                StoryboardErrorKind::Unexpected(
-                    "engine: a card shows a term or an exhibit reduced by the stepper".into(),
-                ),
-                head,
-            ));
-        }
-        let card = is_card.then(|| self.card.clone());
+        let paced = !self.beats.is_empty();
+        only_if(
+            self.steps.map(|(_, span)| span),
+            !paced,
+            "steps: a layer paced by beats has no steps",
+        )?;
+        let source = self.source(head)?;
+        self.check_run_term(&source, head)?;
+        self.check_display(&source)?;
+        self.check_page(&source)?;
+        let card = self.card(&source, head)?;
         if self.cameras.is_empty() {
             self.cameras.push(CameraKey {
                 at: Seconds::ZERO,
@@ -356,5 +153,187 @@ impl LayerParts {
             card,
             span: head,
         })
+    }
+
+    /// The layer's source, which it must have, reduced by the engine it
+    /// names if it names one, which a layer that shows the same reduction
+    /// as another, or a run's, does not.
+    fn source(&mut self, head: Span) -> Result<SourceSpec, StoryboardError> {
+        let (source, _) = self
+            .source
+            .take()
+            .ok_or_else(|| error(StoryboardErrorKind::Required("source"), head))?;
+        Ok(match (source, self.engine) {
+            (SourceSpec::Term { text, .. }, Some((engine, _))) => SourceSpec::Term { text, engine },
+            (SourceSpec::Exhibit { name, .. }, Some((engine, _))) => {
+                SourceSpec::Exhibit { name, engine }
+            }
+            (SourceSpec::Same(_), Some((_, span))) => {
+                return Err(unexpected(
+                    "engine: a layer that shows the same reduction has its engine",
+                    span,
+                ));
+            }
+            (SourceSpec::Run { .. }, Some((_, span))) => {
+                return Err(unexpected(
+                    "engine: a run's term is reduced by the machine its run was journaled for",
+                    span,
+                ));
+            }
+            (source, None) => source,
+        })
+    }
+
+    /// Checks that only a layer that shows a run's term colours regions
+    /// of it or settles its camera on it.
+    fn check_run_term(&self, source: &SourceSpec, head: Span) -> Result<(), StoryboardError> {
+        let term = matches!(source, SourceSpec::Run { view: RunView::Term, .. });
+        if let (Some(&(region, _)), false) = (self.regions.first(), term) {
+            let message = format!("region {region}: regions are found in a run's term");
+            return Err(unexpected(message, head));
+        }
+        only_if(
+            self.settle.map(|(_, span)| span),
+            term,
+            "settle: a camera settles on a run's term, which can be read at any step",
+        )
+    }
+
+    /// Checks that only a display is averaged, stretched or raised to full
+    /// contrast, and that it rises to full contrast once it is stretched.
+    fn check_display(&self, source: &SourceSpec) -> Result<(), StoryboardError> {
+        let page = matches!(source, SourceSpec::Run { view: RunView::Page, .. });
+        let drawn_on = match source {
+            SourceSpec::Exhibit { name, .. } => crate::source::exhibit::exhibit(name)
+                .and_then(crate::source::exhibit::Exhibit::interleaved)
+                .is_some(),
+            SourceSpec::Term { .. } | SourceSpec::Same(_) | SourceSpec::Run { .. } => false,
+        };
+        only_if(
+            self.average.map(|(_, span)| span),
+            drawn_on,
+            "average: an exhibit's term that becomes an interleaved display is averaged",
+        )?;
+        let display = page || self.average.is_some();
+        only_if(
+            self.stretch.map(|(_, span)| span),
+            display,
+            "stretch: a page's display is stretched, or a display once averaged",
+        )?;
+        let Some((contrast, span, written)) = self.contrast else {
+            return Ok(());
+        };
+        only_if(
+            Some(span),
+            display,
+            "contrast: a page's display rises to full contrast, or a display once averaged",
+        )?;
+        if let Some((stretch, _)) = self.stretch
+            && contrast.at < stretch.at.plus(stretch.over)
+        {
+            return Err(error(
+                StoryboardErrorKind::OutOfRange {
+                    what: "when a display rises to full contrast",
+                    range: "once it is stretched to its calibration",
+                    found: contrast.at.to_string(),
+                },
+                written,
+            ));
+        }
+        Ok(())
+    }
+
+    /// Checks that only a page stands on its display, turns, and lights
+    /// the text it writes new; that only an exhibit's display unfolds into
+    /// a screen; and that only a camera on a run's term looks at its
+    /// display.
+    fn check_page(&self, source: &SourceSpec) -> Result<(), StoryboardError> {
+        let page = matches!(source, SourceSpec::Run { view: RunView::Page, .. });
+        let on_display = self
+            .ground
+            .and_then(|(ground, span)| matches!(ground, Ground::Display).then_some(span));
+        only_if(on_display, page, "ground display: a page stands on its display alone")?;
+        only_if(self.turn.map(|(_, span)| span), page, "turn: a page's display turns")?;
+        only_if(
+            self.newest.map(|(_, span)| span),
+            page,
+            "new: a page shows the text it writes new",
+        )?;
+        let screen = match source {
+            SourceSpec::Exhibit { name, .. } => crate::source::exhibit::exhibit(name)
+                .and_then(crate::source::exhibit::Exhibit::screen),
+            SourceSpec::Term { .. } | SourceSpec::Same(_) | SourceSpec::Run { .. } => None,
+        };
+        only_if(
+            self.screen,
+            screen.is_some(),
+            "unfold: a result unfolds into a screen when it is an exhibit's display",
+        )?;
+        let term = matches!(source, SourceSpec::Run { view: RunView::Term, .. });
+        only_if(self.display_camera, term, "camera: a display is found in a run's term")
+    }
+
+    /// The card these parts make, if they make one: its words said in an
+    /// example of a term or an exhibit, which says some, its replay from
+    /// that example to its first move, and its term reduced by the
+    /// stepper, which alone keeps the most bits of any state, that its
+    /// counts are laid out for.
+    fn card(&mut self, source: &SourceSpec, head: Span) -> Result<Option<Card>, StoryboardError> {
+        let card = &self.card;
+        if !card.said.is_empty() && card.example.is_none() {
+            return Err(unexpected("say: words are said in an example", head));
+        }
+        if card.example.is_some() && card.said.is_empty() {
+            return Err(unexpected("example: an example says some words", head));
+        }
+        let shown = matches!(source, SourceSpec::Term { .. } | SourceSpec::Exhibit { .. });
+        if card.example.is_some() && !shown {
+            let message = "example: the words of an example stand for self of a term or an exhibit";
+            return Err(unexpected(message, head));
+        }
+        if let Some((at, written, span)) = &self.replay {
+            let (Some(beats), Some(first)) = (card.example, self.moves.first()) else {
+                let message = "replay: a card replays from its example to its first move";
+                return Err(unexpected(message, *span));
+            };
+            if *at < first.at || first.at <= beats.appears {
+                return Err(error(
+                    StoryboardErrorKind::OutOfRange {
+                        what: "when a card replays",
+                        range: "no earlier than its first move, which comes after its example",
+                        found: written.clone(),
+                    },
+                    *span,
+                ));
+            }
+            self.card.replay = Some(Replay { at: *at, from: beats.appears, to: first.at });
+        }
+        let card = &self.card;
+        let is_card = card.title.is_some() || card.example.is_some() || card.result.is_some();
+        let stepped = matches!(
+            source,
+            SourceSpec::Term { engine: Engine::Stepper(_), .. }
+                | SourceSpec::Exhibit { engine: Engine::Stepper(_), .. }
+        );
+        if is_card && !stepped {
+            let message = "engine: a card shows a term or an exhibit reduced by the stepper";
+            return Err(unexpected(message, head));
+        }
+        Ok(is_card.then(|| self.card.clone()))
+    }
+}
+
+/// The error of a directive at `span` that does not belong where it is,
+/// as `message` says.
+fn unexpected(message: impl Into<String>, span: Span) -> StoryboardError {
+    error(StoryboardErrorKind::Unexpected(message.into()), span)
+}
+
+/// Fails at `said`, where a directive is said if it is, unless what it
+/// needs `holds`, as `message` says.
+fn only_if(said: Option<Span>, holds: bool, message: &str) -> Result<(), StoryboardError> {
+    match (said, holds) {
+        (Some(span), false) => Err(unexpected(message, span)),
+        (Some(_), true) | (None, _) => Ok(()),
     }
 }
