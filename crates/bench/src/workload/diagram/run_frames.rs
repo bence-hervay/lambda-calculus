@@ -35,11 +35,12 @@ use lambda_emulate::run::journal::{Journal, Role, Sources, Unpacker};
 use lambda_emulate::run::window::{self, Drawing, WindowOptions};
 use lambda_emulate::{
     Classifier, Constants, FloatMatrix, FloatModel, FloatWeights, LayerWeights, Shape, Sizes,
-    SplitMix64, TokenId,
+    TokenId,
 };
 use lambda_library::components::model::llama::{HeldModel, LlamaGeneration};
 use lambda_library::{Library, StandardLibrary};
 use lambda_reduce::MachineOptions;
+use lambda_term::random::SplitMix64;
 use lambda_term::{Node, NodeLimit, TermId, TermStore};
 
 use crate::measure::{Counter, Counts};
