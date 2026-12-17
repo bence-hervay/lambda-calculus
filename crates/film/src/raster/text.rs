@@ -37,17 +37,15 @@ impl TextWriter {
 
     /// Writes `text` with its top left corner at `(left, top)`, each pixel
     /// of a glyph `scale` pixels a side, in `colour`, `amount` of it over
-    /// what is there, on a shadow of the background a pixel of the font
-    /// down and to the right.
-    #[allow(clippy::too_many_arguments)]
+    /// what is there, on a shadow in `shadow`, the background's, a pixel of
+    /// the font down and to the right.
     pub fn write(
         &self,
         canvas: &mut Canvas,
         text: &str,
         (left, top): (i64, i64),
         scale: u32,
-        colour: Rgb,
-        shadow: Rgb,
+        (colour, shadow): (Rgb, Rgb),
         amount: f32,
     ) {
         let side = i64::from(scale.max(1));

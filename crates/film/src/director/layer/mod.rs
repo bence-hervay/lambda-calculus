@@ -1177,8 +1177,7 @@ impl LayerState {
                 &caption.text,
                 (left, top),
                 scale,
-                Rgb::WHITE,
-                film.background,
+                (Rgb::WHITE, film.background),
                 amount,
             );
         }

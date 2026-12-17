@@ -414,8 +414,7 @@ impl Director {
                     text,
                     (caption.place.0, top),
                     film.text_scale,
-                    crate::colour::Rgb::WHITE,
-                    film.background,
+                    (crate::colour::Rgb::WHITE, film.background),
                     caption.amount,
                 );
             }
@@ -435,8 +434,7 @@ impl Director {
                         &text,
                         (left, line.place.1),
                         line.scale,
-                        colour,
-                        film.background,
+                        (colour, film.background),
                         line.amount,
                     );
                     left += self.text.width(&text, line.scale);
