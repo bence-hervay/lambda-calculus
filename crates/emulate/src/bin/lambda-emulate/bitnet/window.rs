@@ -60,7 +60,8 @@ use lambda_reduce::Fuel;
 
 use super::format::Format;
 use super::reading::{encode, read_pipeline, with_model};
-use crate::failure::{Failure, check_failed, file_failed};
+use crate::failure::{Failure, check_failed};
+use crate::files::{read_ledgers, stored_ledger};
 use crate::shown;
 use crate::values::{self, End, Ids};
 
@@ -224,13 +225,7 @@ impl Window {
         if prompt.is_empty() {
             return Err(Failure::from("no prompt: --prompt or --ids"));
         }
-        let mut evidence = Ledger::new();
-        for path in ledger.iter().flat_map(|paths| paths.split(',')) {
-            let text =
-                std::fs::read_to_string(path).map_err(|error| file_failed!("{path}: {error}"))?;
-            evidence.absorb(&Ledger::read(&text).map_err(|error| file_failed!("{path}: {error}"))?);
-        }
-        let ledger = evidence;
+        let ledger = read_ledgers(ledger.iter().flat_map(|paths| paths.split(',')))?;
         let rules = rules.parse().map_err(|error| format!("{error}"))?;
         let show = show.map(|cells| (cells, show_frames, text));
         let settings = Settings {
@@ -499,12 +494,7 @@ fn report(journal: &Journal) {
 /// exist.
 fn add_to_ledger(ledger: &Ledger, path: &str) -> Result<(), Failure> {
     let failed = |error: &dyn std::fmt::Display| format!("{path}: {error}");
-    let mut stored = if std::path::Path::new(path).exists() {
-        let text = std::fs::read_to_string(path).map_err(|error| failed(&error))?;
-        Ledger::read(&text).map_err(|error| failed(&error))?
-    } else {
-        Ledger::new()
-    };
+    let mut stored = stored_ledger(path)?;
     stored.absorb(ledger);
     let mut text = Vec::new();
     stored.write(&mut text).map_err(|error| failed(&error))?;

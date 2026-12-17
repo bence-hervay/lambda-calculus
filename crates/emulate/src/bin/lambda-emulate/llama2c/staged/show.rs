@@ -8,7 +8,7 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::Instant;
 
-use crate::failure::{Failure, check_failed, file_failed};
+use crate::failure::{Failure, check_failed, file_failed, refused};
 use lambda_diagram::export::GreymapEncoding;
 use lambda_diagram::{
     Bitmap, BitmapEncoding, Column, Dimensions, Greymap, Height, Layouter, PictureFormat, Pixel,
@@ -460,10 +460,9 @@ fn shown_program_run(
         );
         let text =
             std::fs::read_to_string(path).map_err(|error| file_failed!("{path}: {error}"))?;
-        let read =
-            Bits::from_text(text.trim_end()).map_err(|error| file_failed!("{path}: {error:?}"))?;
+        let read = Bits::from_text(text.trim_end()).map_err(|error| refused!("{path}: {error}"))?;
         let program =
-            blc::decode(&read, &mut store).map_err(|error| format!("{path}: {error:?}"))?;
+            blc::decode(&read, &mut store).map_err(|error| refused!("{path}: {error}"))?;
         (&mut store, program)
     } else {
         // The terminal's term shares its pixels, which binary lambda

@@ -42,6 +42,7 @@ use super::reading::read_model;
 use super::widths::Configuration;
 use crate::failure::{Failure, check_failed, file_failed, refused};
 use crate::files::read_file;
+use crate::files::stored_ledger;
 use crate::shown;
 use crate::values::{self, End, Ids};
 
@@ -243,12 +244,8 @@ impl Token {
         memory("the float model let go, the library's weights made");
         let StandardLibrary { mut library, .. } = StandardLibrary::new();
         let stored = match &ledger_path {
-            Some(path) if std::path::Path::new(path).exists() => {
-                let text = std::fs::read_to_string(path)
-                    .map_err(|error| file_failed!("{path}: {error}"))?;
-                Ledger::read(&text).map_err(|error| file_failed!("{path}: {error}"))?
-            }
-            _ => Ledger::new(),
+            Some(path) => stored_ledger(path)?,
+            None => Ledger::new(),
         };
         let native = native_on_evidence(&library, &stored, &natives)?;
         let measuring = Rc::new(Cell::new(false));

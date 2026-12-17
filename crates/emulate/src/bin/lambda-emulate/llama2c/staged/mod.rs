@@ -35,6 +35,7 @@ use lambda_library::evaluation::{ComponentIdentity, HeldName, Policy, Stage};
 use lambda_library::number::Natural;
 
 use crate::failure::{Failure, file_failed};
+use crate::files::stored_ledger;
 use journal::{check_journal, write_chain};
 use request::Definition;
 pub use request::Staged;
@@ -178,12 +179,8 @@ fn run(request: &Staged) -> Result<(), Failure> {
         if drawn { Choice::Temperature(request.temperature) } else { Choice::Greedy };
     let mut sampler = Sampler::new(float_choice, request.seed);
     let mut stored = match &request.ledger {
-        Some(path) if std::path::Path::new(path).exists() => {
-            let text =
-                std::fs::read_to_string(path).map_err(|error| file_failed!("{path}: {error}"))?;
-            Ledger::read(&text).map_err(|error| file_failed!("{path}: {error}"))?
-        }
-        Some(_) | None => Ledger::new(),
+        Some(path) => stored_ledger(path)?,
+        None => Ledger::new(),
     };
     let rules = request.policy();
     let policy = if request.ledger.is_some() {

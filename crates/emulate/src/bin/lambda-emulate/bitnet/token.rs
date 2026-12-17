@@ -49,6 +49,7 @@ use lambda_term::TermStore;
 use super::format::Format;
 use super::reading::{encode, read_ids, read_pipeline, with_model};
 use crate::failure::{Failure, check_failed, file_failed};
+use crate::files::stored_ledger;
 use crate::values::Ids;
 
 /// The run's rules unless `--policy` says otherwise.
@@ -259,13 +260,7 @@ impl Run<'_> {
             println!("listed {} entries in {path}", journal.len());
         }
         if let Some(path) = ledger_path {
-            let mut stored = if std::path::Path::new(path).exists() {
-                let text = std::fs::read_to_string(path)
-                    .map_err(|error| file_failed!("{path}: {error}"))?;
-                Ledger::read(&text).map_err(|error| file_failed!("{path}: {error}"))?
-            } else {
-                Ledger::new()
-            };
+            let mut stored = stored_ledger(path)?;
             stored.absorb(&ledger);
             let mut text = Vec::new();
             stored.write(&mut text).map_err(|error| format!("{path}: {error}"))?;
