@@ -10,6 +10,8 @@ the next. It builds on every crate below it, from `lambda-term` to
 <sub>From [`stories.film`](storyboards/stories.film): eight components of the library, each
 a term reduced on its card, and behind them the term of stories260K about to write.</sub>
 
+The whole film that storyboard makes is [on YouTube](https://youtu.be/t157vcy1nFY).
+
 ## A storyboard
 
 A storyboard is a text of entries: the film, a palette, its shots one after

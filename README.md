@@ -2,6 +2,8 @@
 
 **The pure untyped lambda calculus in Rust, and real language models run as lambda terms.**
 
+**[▶ Watch the full demo on YouTube](https://youtu.be/t157vcy1nFY)**: stories260K writing its story as one lambda term, in a 4:20 film drawn from the reductions themselves.
+
 Parse, convert, reduce and draw terms; build large ones from typed, tested
 components; run released language models as beta-reduction, with any step
 recoverable as an actual term. Terms are written in binary lambda calculus
@@ -9,8 +11,8 @@ recoverable as an actual term. Terms are written in binary lambda calculus
 diagrams: a horizontal line for each abstraction, a vertical line from it
 for each use of its variable, and a link for each application.
 
-![Eight library components on their cards, with the term of a whole language model rising behind them](docs/images/film-components.png)
-<sub>From the project's film: eight components of the library, each a term reduced on its card, and behind them the term of stories260K about to write a story. Every picture is the [Tromp diagram](https://tromp.github.io/cl/diagrams.html) of a real state of a real reduction.</sub>
+[![Eight library components on their cards, with the term of a whole language model rising behind them](docs/images/film-components.png)](https://youtu.be/t157vcy1nFY)
+<sub>From [the project's film](https://youtu.be/t157vcy1nFY): eight components of the library, each a term reduced on its card, and behind them the term of stories260K about to write a story. Every picture is the [Tromp diagram](https://tromp.github.io/cl/diagrams.html) of a real state of a real reduction.</sub>
 
 ## Language models writing English as terms
 
@@ -58,7 +60,7 @@ shade.
 | ✅ | **stories260K** | the whole program as one term, reduced from start to end |
 | ✅ | **SmolLM2** 135M · 360M · 1.7B | whole tokens as terms, checked against the native pass |
 | ✅ | **BitNet b1.58 2B** | whole tokens as terms, identical to the native pass to the bit |
-| ✅ | **Film** | a 4:20 film of stories260K writing its story, drawn from the reductions themselves |
+| ✅ | **Film** | [a 4:20 film](https://youtu.be/t157vcy1nFY) of stories260K writing its story, drawn from the reductions themselves |
 
 ## Terms and their pictures
 
