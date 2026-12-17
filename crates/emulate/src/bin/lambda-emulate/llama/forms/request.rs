@@ -3,7 +3,7 @@
 use clap::Args;
 use lambda_library::components::integer::accumulator::ProductForm;
 
-use super::super::widths::Configuration;
+use super::super::configuration::Configuration;
 
 /// Measure what a token of a Llama costs, part by part, in each form of
 /// product

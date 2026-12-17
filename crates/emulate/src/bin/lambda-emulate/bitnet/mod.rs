@@ -11,7 +11,6 @@ mod generate;
 mod inspect;
 mod reading;
 mod size;
-mod threads;
 mod token;
 mod window;
 

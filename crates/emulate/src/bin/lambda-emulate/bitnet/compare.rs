@@ -18,9 +18,9 @@ use lambda_library::components::text::pipeline::Pipeline;
 
 use super::format::Format;
 use super::reading::{read_ids, read_pipeline, read_prompt, with_model};
-use super::threads::run_on_threads;
 use crate::failure::{Failure, refused};
 use crate::files::{case_directories, read_rows};
+use crate::threads::run_on_threads;
 use lambda_emulate::validation::{Precision, RowsShape};
 
 /// A reference case.

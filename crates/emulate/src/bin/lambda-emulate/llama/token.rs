@@ -38,8 +38,8 @@ use lambda_reduce::{CollectionPolicy, MachineOptions};
 use lambda_syntax::blc;
 use lambda_term::{NodeLimit, TermDigest, TermStore, term_digest};
 
+use super::configuration::Configuration;
 use super::reading::read_model;
-use super::widths::Configuration;
 use crate::failure::{Failure, check_failed, file_failed, refused};
 use crate::files::read_file;
 use crate::files::stored_ledger;

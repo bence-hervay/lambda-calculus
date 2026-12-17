@@ -68,9 +68,9 @@ use lambda_library::{Encoding, Integer};
 use lambda_term::TermStore;
 
 use super::reading::{read_ids, with_model};
-use super::threads::run_on_threads;
 use crate::failure::{Failure, refused};
 use crate::files::case_directories;
+use crate::threads::run_on_threads;
 
 /// How many rows of the embedding a job scores.
 const ROWS_A_JOB: usize = 256;

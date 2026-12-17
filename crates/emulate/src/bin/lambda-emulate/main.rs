@@ -12,6 +12,7 @@ mod llama;
 mod llama2c;
 mod seconds;
 mod shown;
+mod threads;
 mod values;
 
 use std::process::ExitCode;

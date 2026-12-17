@@ -17,10 +17,10 @@ use lambda_emulate::sampling::SplitMix64;
 use lambda_library::components::model::llama::components::Choose;
 use lambda_library::evaluation::Component;
 
-use super::project::short;
+use super::count::short;
 use super::reading::{read_model, read_prose};
-use super::widths::in_parallel;
 use crate::failure::{Failure, refused};
+use crate::threads::in_parallel;
 use measure::{Job, Measured, Peak, run_job};
 use native::{matrix, native_run};
 pub use request::Request;

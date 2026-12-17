@@ -3,6 +3,8 @@
 //! checkpoint of one file or several and its `tokenizer.json`.
 
 mod compare;
+mod configuration;
+mod count;
 mod encode;
 mod forms;
 mod generate;

@@ -16,8 +16,9 @@ use lambda_library::components::model::llama::ModelForward;
 use lambda_library::evaluation::{Application, Component, Observer, Output, Passed, Stage, Staged};
 use lambda_reduce::Fuel;
 
+use super::configuration::Configuration;
+use super::count::short;
 use super::reading::{read_model, read_prose};
-use super::widths::Configuration;
 use crate::failure::{Failure, check_failed};
 
 /// What the sample of one component found.
@@ -203,11 +204,6 @@ fn row(configuration: &Configuration, result: Result<Projection, Failure>) -> St
         rows / entries.max(1.0),
         projection.seconds
     )
-}
-
-/// A count, short.
-pub fn short(count: f64) -> String {
-    format!("{count:.3e}")
 }
 
 /// Project what a token of a Llama costs in beta-steps at chosen widths
