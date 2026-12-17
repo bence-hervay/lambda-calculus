@@ -12,6 +12,7 @@
 //! | `church`       | [`church`]       | arithmetic on Church numerals                 |
 //! | `scott`        | [`scott`]        | recursion over Scott-encoded data             |
 //! | `read-back`    | [`read_back`]    | building a large normal form in the store     |
+//! | `store`        | [`store`]        | building a large term in the store directly   |
 //! | `binary`       | [`binary`]       | arithmetic on binary numerals                 |
 //! | `corpus`       | [`corpus`]       | many small terms taken from elsewhere         |
 //! | `library`      | [`library`]      | component-library arithmetic, Church and binary |
@@ -39,6 +40,7 @@ pub mod read_back;
 pub mod scott;
 pub mod side_by_side;
 mod size;
+pub mod store;
 pub mod terms;
 
 pub use self::engine::Engine;

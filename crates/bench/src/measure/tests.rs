@@ -78,7 +78,7 @@ fn a_measurement_has_one_time_per_repetition_and_the_counts_of_one_pass() {
                 assert!(measurement.counts.get(Counter::Substitutions).is_some());
                 assert_eq!(measurement.counts.get(Counter::Instructions), None);
             }
-            Engine::Frames => unreachable!("not among the engines measured"),
+            Engine::Frames | Engine::Store => unreachable!("not among the engines measured"),
         }
     }
 }

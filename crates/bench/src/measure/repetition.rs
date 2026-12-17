@@ -11,7 +11,8 @@ use lambda_term::{TermId, TermStore};
 
 use super::{Counts, Failure, MachineMemory, memory};
 use crate::workload::diagram::run_frames::FramesDrawn;
-use crate::workload::{Engine, Expectation, Problem};
+use crate::workload::store::spine::SpineBuilt;
+use crate::workload::{Engine, Expectation, Mismatch, Problem};
 
 /// What one pass over the terms of a workload took.
 pub(super) struct Pass {
@@ -102,6 +103,12 @@ pub(super) fn pass(
                 total.counts.absorb(&frames.counts);
                 continue;
             }
+            Engine::Store => {
+                let built = built(problem)?;
+                total.time += built.time;
+                total.counts.absorb(&built.counts);
+                continue;
+            }
         }
         .map_err(|error| Failure::Refused { problem: problem.name.clone(), error })?;
         let faults = faults_before.zip(memory::page_faults());
@@ -132,6 +139,19 @@ fn drawn(problem: &Problem) -> Result<FramesDrawn, Failure> {
     frames
         .draw()
         .map_err(|failed| Failure::Frames { problem: problem.name.clone(), message: failed.0 })
+}
+
+/// The spine of a problem of the store engine, built once, or why it
+/// could not be.
+fn built(problem: &Problem) -> Result<SpineBuilt, Failure> {
+    let wrong = |mismatch| Failure::WrongResult { problem: problem.name.clone(), mismatch };
+    let Expectation::Spine(spine) = &problem.expectation else {
+        return Err(wrong(Mismatch {
+            expected: "a spine to build".to_owned(),
+            found: problem.expectation.to_string(),
+        }));
+    };
+    spine.build().map_err(wrong)
 }
 
 /// The result of a run of `problem` that ended so, or why there is none.

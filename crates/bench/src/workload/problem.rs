@@ -7,6 +7,7 @@ use lambda_term::{TermId, TermStore};
 
 use super::Expectation;
 use super::diagram::run_frames::RunFrames;
+use super::store::spine::Spine;
 
 /// A term ready to be reduced.
 ///
@@ -38,5 +39,16 @@ impl Problem {
         let term = store.abs(variable);
         let expectation = Expectation::Frames(Rc::new(frames));
         Self { name, store, term, fuel: Fuel::steps(0), expectation }
+    }
+
+    /// The problem of the [store](super::Engine::Store) engine that builds
+    /// `spine`, which carries all it needs: its term is the identity,
+    /// which nothing reads.
+    #[must_use]
+    pub fn spine(name: String, spine: Rc<Spine>) -> Self {
+        let mut store = TermStore::new();
+        let variable = store.var(lambda_term::Index::ZERO);
+        let term = store.abs(variable);
+        Self { name, store, term, fuel: Fuel::steps(0), expectation: Expectation::Spine(spine) }
     }
 }

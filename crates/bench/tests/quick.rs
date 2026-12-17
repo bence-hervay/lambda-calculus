@@ -22,7 +22,7 @@ fn every_workload_runs_and_gives_the_right_result_at_its_quick_size() {
             Err(failure) => panic!("{} (size {}): {failure}", entry.name, entry.size),
         };
         assert_eq!(measurement.times.samples().len(), 1, "{}", entry.name);
-        assert!(measurement.counts.get(Counter::BetaSteps) > Some(0), "{}", entry.name);
+        let beta_steps = measurement.counts.get(Counter::BetaSteps);
         let instructions = measurement.counts.get(Counter::Instructions);
         match entry.engine {
             Engine::Machine => assert!(instructions.is_some(), "{}", entry.name),
@@ -32,7 +32,13 @@ fn every_workload_runs_and_gives_the_right_result_at_its_quick_size() {
                 assert!(measurement.counts.get(Counter::Frames) > Some(0), "{}", entry.name);
                 assert!(measurement.counts.get(Counter::Pixels) > Some(0), "{}", entry.name);
             }
+            Engine::Store => {
+                assert_eq!(beta_steps, None, "{}", entry.name);
+                assert!(measurement.counts.get(Counter::NodesCreated) > Some(0), "{}", entry.name);
+                continue;
+            }
         }
+        assert!(beta_steps > Some(0), "{}", entry.name);
     }
 }
 

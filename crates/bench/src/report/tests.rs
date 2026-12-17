@@ -163,10 +163,10 @@ fn format_names_are_distinct_and_read_back() {
 fn the_table_lines_up_and_puts_failures_last() {
     let text = render(&sample(), Format::Table);
     let expected_times = "\
-workload                           size  rounds   min ms  median ms   spread  quiet  M beta/s  M instr/s  frames/s  M pixels/s  M seg/s
-------------------------------  -------  ------  -------  ---------  -------  -----  --------  ---------  --------  ----------  -------
-loop/flip                       1000000       1  40.0000    50.0000  50.0% !    1/3    100.00     250.00         -           -        -
-side-by-side/flip/normal-order     2000       4   2.5000     2.5500     4.0%      -      4.22          -         -           -        -
+workload                           size  rounds   min ms  median ms   spread  quiet  M beta/s  M instr/s  frames/s  M pixels/s  M seg/s  M nodes/s
+------------------------------  -------  ------  -------  ---------  -------  -----  --------  ---------  --------  ----------  -------  ---------
+loop/flip                       1000000       1  40.0000    50.0000  50.0% !    1/3    100.00     250.00         -           -        -          -
+side-by-side/flip/normal-order     2000       4   2.5000     2.5500     4.0%      -      4.22          -         -           -        -      10.47
 church/fibonacci                      6  FAILED
 ";
     let expected_work = "\
@@ -234,11 +234,11 @@ fn the_conditions_say_what_differs_from_a_full_release_run() {
 fn markdown_has_the_same_rows_as_tables_with_every_cell() {
     let text = render(&sample(), Format::Markdown);
     let expected_times = "\
-| workload | size | rounds | min ms | median ms | spread | quiet | M beta/s | M instr/s | frames/s | M pixels/s | M seg/s |
-| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| loop/flip | 1000000 | 1 | 40.0000 | 50.0000 | 50.0% ! | 1/3 | 100.00 | 250.00 | - | - | - |
-| side-by-side/flip/normal-order | 2000 | 4 | 2.5000 | 2.5500 | 4.0% | - | 4.22 | - | - | - | - |
-| church/fibonacci | 6 | FAILED |  |  |  |  |  |  |  |  |  |
+| workload | size | rounds | min ms | median ms | spread | quiet | M beta/s | M instr/s | frames/s | M pixels/s | M seg/s | M nodes/s |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| loop/flip | 1000000 | 1 | 40.0000 | 50.0000 | 50.0% ! | 1/3 | 100.00 | 250.00 | - | - | - | - |
+| side-by-side/flip/normal-order | 2000 | 4 | 2.5000 | 2.5500 | 4.0% | - | 4.22 | - | - | - | - | 10.47 |
+| church/fibonacci | 6 | FAILED |  |  |  |  |  |  |  |  |  |  |
 ";
     assert!(text.contains(expected_times), "{text}");
     assert!(text.starts_with("- Build: release.\n- Sizes: each workload's own.\n"), "{text}");

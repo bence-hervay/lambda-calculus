@@ -4,7 +4,7 @@ use std::fmt;
 
 use super::{
     Workload, binary, church, corpus, diagram, library, loops, model, program, read_back, scott,
-    side_by_side,
+    side_by_side, store,
 };
 
 /// A group of workloads that exercise the same thing. Each family is a
@@ -21,6 +21,9 @@ pub enum Family {
     Scott,
     /// Results so large that building them in the store is the work.
     ReadBack,
+    /// Terms built in the store directly, on an [`Engine`](super::Engine)
+    /// of their own, whose rate is nodes a second.
+    Store,
     /// Arithmetic on binary numerals.
     Binary,
     /// Suites of terms with known normal forms, taken from elsewhere.
@@ -42,11 +45,12 @@ pub enum Family {
 
 impl Family {
     /// Every family, in the order reports list them.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Loop,
         Self::Church,
         Self::Scott,
         Self::ReadBack,
+        Self::Store,
         Self::Binary,
         Self::Corpus,
         Self::Library,
@@ -65,6 +69,7 @@ impl Family {
             Self::Church => "church",
             Self::Scott => "scott",
             Self::ReadBack => "read-back",
+            Self::Store => "store",
             Self::Binary => "binary",
             Self::Corpus => "corpus",
             Self::Library => "library",
@@ -83,6 +88,7 @@ impl Family {
             Self::Church => church::workloads(),
             Self::Scott => scott::workloads(),
             Self::ReadBack => read_back::workloads(),
+            Self::Store => store::workloads(),
             Self::Binary => binary::workloads(),
             Self::Corpus => corpus::workloads(),
             Self::Library => library::workloads(),

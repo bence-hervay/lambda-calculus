@@ -18,7 +18,8 @@ pub enum Counter {
     /// Variable occurrences the stepper replaced by an argument: its
     /// beta-steps weighted by how often each copied the argument.
     Substitutions,
-    /// Nodes the stepper added to the store.
+    /// Nodes added to the store: by the stepper, or by the store engine
+    /// building a term.
     NodesCreated,
     /// Suspended computations the machine created.
     ThunksCreated,

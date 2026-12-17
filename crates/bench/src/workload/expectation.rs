@@ -20,6 +20,7 @@ use lambda_library::typed::{Binary, Boolean, Church, Comparison, List};
 use lambda_term::{Index, Node, TermId, TermStore};
 
 use super::diagram::run_frames::RunFrames;
+use super::store::spine::Spine;
 use super::terms::transplant;
 
 /// The result a workload must arrive at.
@@ -48,6 +49,9 @@ pub enum Expectation {
     /// engine draws and checks itself: every pass must draw what the first
     /// drew. No term is one.
     Frames(Rc<RunFrames>),
+    /// The spine the [store](super::Engine::Store) engine builds, and
+    /// checks itself by counting its nodes. No term is one.
+    Spine(Rc<Spine>),
 }
 
 /// A term in a store of its own, to compare a result in another store with.
@@ -99,7 +103,7 @@ impl Expectation {
             Self::NormalForm(reference) => {
                 transplant(&reference.store, reference.term, store) == result
             }
-            Self::Frames(_) => false,
+            Self::Frames(_) | Self::Spine(_) => false,
         };
         if matches {
             Ok(())
@@ -126,6 +130,7 @@ impl fmt::Display for Expectation {
                 write!(formatter, "the reference normal form ({} nodes)", reference.store.len())
             }
             Self::Frames(frames) => write!(formatter, "the frames of {frames:?}"),
+            Self::Spine(spine) => write!(formatter, "a spine of {} nodes", spine.nodes()),
         }
     }
 }
@@ -162,7 +167,7 @@ impl Expectation {
             Self::BinaryNumeral(_) => binary(),
             Self::Comparison(_) => comparison(),
             Self::BinaryNumerals(_) => binary_numerals(),
-            Self::NormalForm(_) | Self::Frames(_) => None,
+            Self::NormalForm(_) | Self::Frames(_) | Self::Spine(_) => None,
         };
         let reading = of_the_expected_kind
             .or_else(church)

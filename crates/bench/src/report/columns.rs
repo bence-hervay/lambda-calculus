@@ -49,7 +49,7 @@ const SIZE: Column = Column {
 };
 
 /// What the workloads took: times, their spread, and the rates.
-pub(super) const TIMES: [Column; 12] = [
+pub(super) const TIMES: [Column; 13] = [
     WORKLOAD,
     SIZE,
     Column {
@@ -110,6 +110,11 @@ pub(super) const TIMES: [Column; 12] = [
         heading: "M seg/s",
         alignment: Alignment::Right,
         cell: |_, measurement| rate(measurement, Counter::Segments),
+    },
+    Column {
+        heading: "M nodes/s",
+        alignment: Alignment::Right,
+        cell: |_, measurement| rate(measurement, Counter::NodesCreated),
     },
 ];
 
@@ -173,7 +178,8 @@ pub(super) const WORK: [Column; 12] = [
 /// The lines under the tables that say how to read them.
 pub(super) const LEGEND: [&str; 9] = [
     "Every workload runs on the machine, except those named normal-order, which run on the \
-     stepper, and those of the diagram family, which draw frames.",
+     stepper, those of the diagram family, which draw frames, and those of the store family, \
+     which build a term in the store with no engine.",
     "A frame is timed from the machine's run to it to its coverage worked out: running the \
      paused machine on, reading back its shared form, laying it out, locating its regions and \
      covering 1920x1080 pixels with its arguments marked. `segments` are those of the diagrams \

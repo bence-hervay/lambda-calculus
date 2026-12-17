@@ -126,6 +126,12 @@
 //! operations it can be raised by splitting the work into more, smaller
 //! instructions without the term being normalised any sooner.
 //!
+//! **Nodes per second** is the rate of the `store` family, which builds a
+//! term node by node with no engine at all: what the store's table of
+//! nodes by their contents costs, which every read-back pays for each node
+//! it makes. Its workloads are larger than any cache, so that how evenly
+//! the hashes of nodes spread over the table decides the time.
+//!
 //! **Page faults** are not a measure of speed but explain a good deal of
 //! it. An engine that takes new memory from the system, rather than using
 //! again what it already has, waits for every page to be cleared first;
