@@ -90,6 +90,7 @@ pub mod huggingface;
 pub mod integer;
 pub mod json;
 pub mod llama2c;
+pub mod memory;
 pub mod model;
 pub mod run;
 pub mod safetensors;

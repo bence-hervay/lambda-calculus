@@ -5,6 +5,7 @@ use std::time::Instant;
 
 use lambda_emulate::bitnet::{BitNetForward, BitNetModel, Float, StreamStage, library};
 use lambda_emulate::float::argmax;
+use lambda_emulate::memory::Resident;
 use lambda_emulate::{Shape, TokenId};
 
 use lambda_library::Floating;
@@ -13,9 +14,7 @@ use lambda_library::components::model::bitnet::classifier::{Classifier, Classify
 use lambda_library::components::text::pipeline::Pipeline;
 
 use crate::format::Format;
-use crate::reading::{
-    case_names, gigabytes, memory, read_ids, read_pipeline, read_prompt, read_rows, with_model,
-};
+use crate::reading::{case_names, read_ids, read_pipeline, read_prompt, read_rows, with_model};
 use crate::threads::run_on_threads;
 
 /// A reference case.
@@ -423,8 +422,8 @@ fn report(model: &BitNetModel<'_>, cases: &[Case], options: &Options) -> Result<
             gaps.first().copied().unwrap_or(0.0)
         );
     }
-    if let Some((peak, _)) = memory() {
-        println!("peak resident memory {:.2} GB", gigabytes(peak));
+    if let Some(memory) = Resident::read() {
+        println!("peak resident memory {:.2} GB", memory.peak.gigabytes());
     }
     Ok(())
 }

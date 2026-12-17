@@ -10,6 +10,7 @@ use lambda_emulate::huggingface::tokenizer::read_tokenizer_file;
 use lambda_emulate::huggingface::{
     Checkpoint, INDEX_FILE, SINGLE_FILE, ShardIndex, pipeline, read_index,
 };
+use lambda_emulate::memory::Resident;
 use lambda_emulate::safetensors::{self, Safetensors};
 use lambda_library::components::text::pipeline::Pipeline;
 
@@ -102,12 +103,8 @@ pub fn with_model<T>(
     let (_files, checkpoint) = read_checkpoint(&bytes)?;
     let tensors = BitNetTensors::new(&config, &checkpoint).map_err(|error| error.to_string())?;
     let model = BitNetModel::new(&config, &tensors).map_err(|error| error.to_string())?;
-    let resident = memory().map_or(0, |(_, resident)| resident);
-    eprintln!(
-        "read {directory} in {:.2?}; {:.2} GB resident",
-        started.elapsed(),
-        gigabytes(resident)
-    );
+    let resident = Resident::read().map_or(0.0, |memory| memory.now.gigabytes());
+    eprintln!("read {directory} in {:.2?}; {resident:.2} GB resident", started.elapsed());
     work(&model)
 }
 
@@ -164,21 +161,4 @@ pub fn read_rows(
                 .collect()
         })
         .collect())
-}
-
-/// The peak and current resident memory of the process, in bytes, where
-/// the system says.
-pub fn memory() -> Option<(u64, u64)> {
-    let status = std::fs::read_to_string("/proc/self/status").ok()?;
-    let field = |name: &str| -> Option<u64> {
-        let line = status.lines().find(|line| line.starts_with(name))?;
-        let kilobytes: u64 = line.split_whitespace().nth(1)?.parse().ok()?;
-        Some(kilobytes * 1024)
-    };
-    Some((field("VmHWM:")?, field("VmRSS:")?))
-}
-
-/// `bytes` in gigabytes, for printing.
-pub fn gigabytes(bytes: u64) -> f64 {
-    bytes as f64 / 1e9
 }

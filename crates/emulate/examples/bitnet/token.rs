@@ -30,6 +30,7 @@ use std::time::Instant;
 use lambda_emulate::bitnet::library::{HoldOptions, model_weights};
 use lambda_emulate::bitnet::{BitNetForward, BitNetModel, Float, StreamStage};
 use lambda_emulate::evidence::Ledger;
+use lambda_emulate::memory::Resident;
 use lambda_emulate::model::{Position, TokenId};
 use lambda_emulate::run::journal::{EntryIndex, Journal};
 use lambda_emulate::run::{Both, ComponentPolicy};
@@ -45,7 +46,7 @@ use lambda_syntax::graph::ByteLimit;
 use lambda_term::TermStore;
 
 use crate::format::Format;
-use crate::reading::{encode, gigabytes, memory, parse_ids, read_ids, read_pipeline, with_model};
+use crate::reading::{encode, parse_ids, read_ids, read_pipeline, with_model};
 
 /// The run's rules unless `--policy` says otherwise.
 const RULES: &str = "compare,model_bitnet_ternary_apply=descend,model_bitnet_classify=descend,\
@@ -124,7 +125,7 @@ impl Run<'_> {
              each application); {:.2} GB resident",
             started.elapsed().as_secs_f64(),
             F::NAME,
-            gigabytes(memory().map_or(0, |(_, resident)| resident))
+            Resident::read().map_or(0.0, |memory| memory.now.gigabytes())
         );
         let StandardLibrary { mut library, .. } = StandardLibrary::new();
         let last = *ids.last().unwrap_or_else(|| unreachable!("ids were checked"));
@@ -221,8 +222,8 @@ impl Run<'_> {
             std::fs::write(path, text).map_err(|error| format!("{path}: {error}"))?;
             println!("the ledger added to {path}");
         }
-        if let Some((peak, _)) = memory() {
-            println!("peak resident memory: {:.2} GB", gigabytes(peak));
+        if let Some(memory) = Resident::read() {
+            println!("peak resident memory: {:.2} GB", memory.peak.gigabytes());
         }
         Ok(())
     }

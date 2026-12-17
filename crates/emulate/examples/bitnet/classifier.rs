@@ -59,12 +59,13 @@ use std::time::Instant;
 
 use lambda_emulate::TokenId;
 use lambda_emulate::bitnet::{BitNetForward, BitNetModel, StreamStage};
+use lambda_emulate::memory::Resident;
 use lambda_library::typed::{List, Signed};
 use lambda_library::{Encoding, Integer};
 use lambda_term::TermStore;
 
 use crate::compare::best;
-use crate::reading::{case_names, gigabytes, memory, read_ids, with_model};
+use crate::reading::{case_names, read_ids, with_model};
 use crate::threads::run_on_threads;
 
 /// How many rows of the embedding a job scores.
@@ -696,7 +697,7 @@ fn measure(first: &Scored, second: Option<&Scored>, positions: &[Position]) -> S
 /// integers in one store: the nodes of the store a weight, and the
 /// resident memory the process grew by a node, where the system says.
 fn term_size<W: Copy + Into<i64>>(weights: &IntegerWeights<W>, width: usize) -> (f64, Option<f64>) {
-    let before = memory().map(|(_, resident)| resident);
+    let before = Resident::read().map(|memory| memory.now);
     let mut store = TermStore::new();
     let mut written = 0_usize;
     for row in weights.weights.chunks_exact(width).step_by(ROWS_A_SAMPLE) {
@@ -706,9 +707,9 @@ fn term_size<W: Copy + Into<i64>>(weights: &IntegerWeights<W>, width: usize) -> 
         written += row.len();
     }
     let nodes = store.len() as f64;
-    let after = memory().map(|(_, resident)| resident);
+    let after = Resident::read().map(|memory| memory.now);
     let grown =
-        before.zip(after).map(|(before, after)| after.saturating_sub(before) as f64 / nodes);
+        before.zip(after).map(|(before, after)| after.saturating_sub(before).0 as f64 / nodes);
     (nodes / written.max(1) as f64, grown)
 }
 
@@ -838,8 +839,8 @@ fn report(model: &BitNetModel<'_>, reference: &str, options: &Options) -> Result
         println!("{line}");
     }
     eprintln!("measured in {:.2?}", started.elapsed());
-    if let Some((peak, _)) = memory() {
-        println!("peak resident memory {:.2} GB", gigabytes(peak));
+    if let Some(memory) = Resident::read() {
+        println!("peak resident memory {:.2} GB", memory.peak.gigabytes());
     }
     Ok(())
 }

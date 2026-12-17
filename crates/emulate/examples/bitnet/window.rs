@@ -40,6 +40,7 @@ use std::time::Instant;
 use lambda_emulate::bitnet::library::{HoldOptions, model_weights};
 use lambda_emulate::bitnet::{BitNetModel, Float};
 use lambda_emulate::evidence::{EvidencePolicy, Ledger, Requirement};
+use lambda_emulate::memory::Resident;
 use lambda_emulate::model::TokenId;
 use lambda_emulate::run::ComponentPolicy;
 use lambda_emulate::run::journal::{EntryIndex, Journal};
@@ -57,7 +58,7 @@ use lambda_library::{Floating, StandardLibrary};
 use lambda_reduce::Fuel;
 
 use crate::format::Format;
-use crate::reading::{encode, gigabytes, memory, parse_ids, read_pipeline, with_model};
+use crate::reading::{encode, parse_ids, read_pipeline, with_model};
 use crate::shown;
 
 /// The components of the loop, staged by the rules whatever a ledger
@@ -277,7 +278,7 @@ where
     println!(
         "held the library's model in {:.1} s; {:.2} GB resident",
         started.elapsed().as_secs_f64(),
-        gigabytes(memory().map_or(0, |(_, resident)| resident))
+        Resident::read().map_or(0.0, |memory| memory.now.gigabytes())
     );
     let natives = Cell::new(0_u64);
     let mut evidence =
@@ -321,7 +322,7 @@ where
             println!(
                 "step {steps}: {:.1} s, {:.2} GB resident",
                 last.elapsed().as_secs_f64(),
-                gigabytes(memory().map_or(0, |(_, resident)| resident))
+                Resident::read().map_or(0.0, |memory| memory.now.gigabytes())
             );
             last = Instant::now();
         }
@@ -350,8 +351,8 @@ where
             (policy, progress),
             || window::bitnet_held_table(&held, drawing),
         );
-        if let Some((peak, _)) = memory() {
-            println!("peak resident memory: {:.2} GB", gigabytes(peak));
+        if let Some(memory) = Resident::read() {
+            println!("peak resident memory: {:.2} GB", memory.peak.gigabytes());
         }
         return result;
     }
@@ -401,8 +402,8 @@ where
             started.elapsed().as_secs_f64()
         );
     }
-    if let Some((peak, _)) = memory() {
-        println!("peak resident memory: {:.2} GB", gigabytes(peak));
+    if let Some(memory) = Resident::read() {
+        println!("peak resident memory: {:.2} GB", memory.peak.gigabytes());
     }
     Ok(())
 }

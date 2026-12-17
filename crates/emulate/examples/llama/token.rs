@@ -77,6 +77,7 @@ use lambda_emulate::float::argmax;
 use lambda_emulate::huggingface::pipeline;
 use lambda_emulate::huggingface::tokenizer::read_tokenizer_file;
 use lambda_emulate::integer::{IntegerForward, IntegerModel};
+use lambda_emulate::memory::{Resident, reset_peak};
 use lambda_emulate::run::journal::{
     Argument, Entry, EntryIndex, HeldTable, Journal, Sources, Unpacker,
 };
@@ -317,7 +318,7 @@ pub fn token(directory: &str, options: &[String]) -> Result<(), String> {
         if position > 0 && generate == 0 {
             println!("{position} positions natively in {:.1} s", started.elapsed().as_secs_f64());
         }
-        reset_peak();
+        let _ = reset_peak();
         let before = runner.session_metrics().beta_steps;
         let step = Instant::now();
         let logits = runner.step(token).map_err(|error| format!("at {position}: {error}"))?;
@@ -447,7 +448,7 @@ pub fn token(directory: &str, options: &[String]) -> Result<(), String> {
     }
     if let Some(directory) = &timelapse {
         let total = run_beta_steps(&journal);
-        reset_peak();
+        let _ = reset_peak();
         let path = std::path::Path::new(directory);
         let costs = write_frames(&mut unpacker, sources, timelapse_options, path, |index, cost| {
             println!(
@@ -681,28 +682,15 @@ fn windowed(
     Ok(())
 }
 
-/// A line of `/proc/self/status`, in kilobytes.
-fn status_kilobytes(field: &str) -> Option<u64> {
-    let status = std::fs::read_to_string("/proc/self/status").ok()?;
-    let line = status.lines().find(|line| line.starts_with(field))?;
-    line.split_whitespace().nth(1)?.parse().ok()
-}
-
 /// Prints the resident memory now and at its peak since it was last set
 /// back.
 fn memory(when: &str) {
-    let megabytes =
-        |field| status_kilobytes(field).map_or(0.0, |kilobytes| kilobytes as f64 / 1024.0);
+    let Resident { now, peak } = Resident::read().unwrap_or_default();
     println!(
         "memory {when}: {:.0} MB resident, {:.0} MB at the peak",
-        megabytes("VmRSS:"),
-        megabytes("VmHWM:")
+        now.megabytes(),
+        peak.megabytes()
     );
-}
-
-/// Sets the process's peak resident memory back to what it holds now.
-fn reset_peak() {
-    let _ = std::fs::write("/proc/self/clear_refs", "5");
 }
 
 /// Every entry of `journal`, one a line.
