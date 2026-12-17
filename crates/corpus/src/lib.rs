@@ -43,3 +43,8 @@ pub mod text;
 pub use case::{Case, CaseError, CasePart, DecodeCause, Decoded, Expectation, Mark};
 pub use error::Error;
 pub use suite::{Cases, Origin, SUITES, Suite, SuiteError, SuiteErrorKind};
+
+/// The README's examples, compiled and run as doctests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;
