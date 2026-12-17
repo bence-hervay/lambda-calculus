@@ -11,7 +11,7 @@ writes from the cases' prompts are the reference's before the first that
 is not. The bar for a model's own choice is all 96 steps and all 96
 greedy tokens. A configuration is named as the example names it: `wWaA`
 is [`QuantiseOptions::STORIES_260K`] with
-[`with_widths(W, A)`](QuantiseOptions::with_widths), and `e6p14` sets
+`QuantiseOptions::with_widths(W, A)`, and `e6p14` sets
 the `exponent` to 6 and the `power` to 14.
 
 | configuration | constant | SmolLM2-135M: same choice % / steps / greedy | SmolLM2-360M: same choice % / steps / greedy | beta-steps a token at 135M's size |
