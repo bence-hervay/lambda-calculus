@@ -105,6 +105,7 @@
 //! everywhere. Binary32 in this order is measured against binary64: what a
 //! later definition in integers will be held to.
 
+pub mod bound;
 mod float;
 mod forward;
 pub mod library;

@@ -6,34 +6,7 @@
 //! computes; keep the tokens whose bound reaches the best lower bound; and
 //! score only those in binary64. The best of them is binary64's best.
 //!
-//! With the embedding's weights `w_ti` and the final normalised stream
-//! `x_i` (binary64), the score binary64 computes is `f_t`, a sum of the
-//! `n` products `w_ti · x_i` in some order, and the exact score is
-//! `s_t = Σ_i w_ti x_i`. The stream is rounded to `q` fractional bits,
-//! `X_i = round(2^q x_i)`, so `|2^q x_i − X_i| ≤ 1/2`, and the weights are
-//! integers at one common scale `2^L`, `W_ti = round(w_ti / 2^L)`:
-//!
-//! * when `L` is the lowest bit any weight has, every `W_ti = w_ti / 2^L`
-//!   is exact, the integer score `S_t = Σ_i W_ti X_i` is exact, and the
-//!   rounding of the stream is the only step that is not:
-//!   `|2^(q−L) s_t − S_t| ≤ R_t / 2`, where `R_t = Σ_i |W_ti|` is a
-//!   constant of the model;
-//! * when the weights are rounded to `w` bits, `|W_ti| < 2^w`, each moves
-//!   by at most `2^(L−1)`, and
-//!   `|2^(q−L) s_t − S_t| ≤ (R_t + ‖X‖₁ + n/2) / 2`, where `‖X‖₁` is the
-//!   rounded stream's, one sum a position. The scale is the one at which
-//!   the largest weight of the embedding takes `w` bits, or, with a scale
-//!   a row, the one at which the largest of row `t` does, `L_t`; then
-//!   every score and its bound are moved up by `L_t − min L` bits to be
-//!   compared, which is exact.
-//!
-//! Binary64's own rounding adds `|f_t − s_t| ≤ γ_n Σ_i |w_ti x_i|`, with
-//! `γ_n = n u / (1 − n u)` and `u = 2^−53`, which is at most
-//! `γ_n ‖x‖_∞ Σ_i |w_ti|`: a part in 10⁶ of the bound or less, added to it
-//! here (twice over, so that evaluating it in binary64 cannot make it too
-//! small). With `D_t` twice the whole bound, in units of `2^(L−q)`, token
-//! `t` is a candidate when `2 S_t + D_t ≥ max_u (2 S_u − D_u)`; binary64's
-//! best token is always one, because its `f` is at least every other's.
+//! [`lambda_emulate::bitnet::bound`] proves the bound and computes it.
 //!
 //! A first pass may be narrow and leave many candidates: a second pass
 //! scores only those, with exact weights at `q` of `--second` (14 by
@@ -60,6 +33,9 @@ use std::time::Instant;
 
 use clap::Args;
 use lambda_emulate::TokenId;
+use lambda_emulate::bitnet::bound::{
+    BoundTerms, Dyadic, bits, candidates, power_of_two, rounding_factor, scale_of_width,
+};
 use lambda_emulate::bitnet::{BitNetForward, BitNetModel, StreamStage};
 use lambda_emulate::memory::Resident;
 use lambda_emulate::sampling::first_greatest;
@@ -150,40 +126,6 @@ fn second(value: &str) -> Result<Option<u32>, String> {
     }
 }
 
-/// `2^exponent` in binary64, exactly.
-fn power_of_two(exponent: i32) -> f64 {
-    assert!((-1022..=1023).contains(&exponent), "2^{exponent} is not a normal binary64");
-    f64::from_bits(u64::try_from(1023 + exponent).expect("a normal exponent") << 52)
-}
-
-/// The number of bits of `magnitude`: 0 for 0.
-fn bits(magnitude: u128) -> u32 {
-    u128::BITS - magnitude.leading_zeros()
-}
-
-/// A weight's magnitude as `significand · 2^exponent` with an odd
-/// significand; `None` for zero.
-fn dyadic(weight: f32) -> Option<(u32, i32)> {
-    let raw = weight.to_bits();
-    let biased = (raw >> 23) & 0xff;
-    let fraction = raw & 0x7f_ffff;
-    let (significand, exponent) = if biased == 0 {
-        (fraction, -149)
-    } else {
-        (fraction | 0x80_0000, i32::try_from(biased).expect("eight bits") - 150)
-    };
-    if significand == 0 {
-        return None;
-    }
-    let zeros = significand.trailing_zeros();
-    Some((significand >> zeros, exponent + i32::try_from(zeros).expect("under 32")))
-}
-
-/// `⌊log₂ |w|⌋` of a weight given by [`dyadic`].
-fn top((significand, exponent): (u32, i32)) -> i32 {
-    exponent + i32::try_from(bits(u128::from(significand))).expect("under 32") - 1
-}
-
 /// What the embedding's weights are, as dyadic numbers.
 struct Survey {
     weights: usize,
@@ -218,15 +160,16 @@ impl Survey {
         };
         for token in 0..model.shape().vocabulary() {
             let row = model.embedding_row(token);
-            let largest = row.iter().filter_map(|&weight| dyadic(weight)).map(top).max();
+            let largest =
+                row.iter().filter_map(|&weight| Dyadic::of(weight)).map(Dyadic::top).max();
             for &weight in row {
                 survey.weights += 1;
-                let Some((significand, exponent)) = dyadic(weight) else {
+                let Some(dyadic @ Dyadic { exponent, .. }) = Dyadic::of(weight) else {
                     survey.zeros += 1;
                     continue;
                 };
-                let significant = bits(u128::from(significand));
-                *survey.by_exponent.entry(top((significand, exponent))).or_default() += 1;
+                let significant = bits(u128::from(dyadic.significand));
+                *survey.by_exponent.entry(dyadic.top()).or_default() += 1;
                 *survey.by_significant.entry(significant).or_default() += 1;
                 *survey.by_lowest.entry(exponent).or_default() += 1;
                 if let Some(largest) = largest {
@@ -412,19 +355,6 @@ where
     }
 }
 
-/// The scale at which `row`, whose largest `⌊log₂ |w|⌋` is `largest`, is
-/// held in integers of `width` bits: one up if the largest rounds to
-/// `2^width`.
-fn scale_of_width(row: &[f32], largest: i32, width: u32) -> i32 {
-    let width = i32::try_from(width).expect("at most 30");
-    let scale = largest + 1 - width;
-    let factor = power_of_two(-scale);
-    let reaches = row
-        .iter()
-        .any(|&weight| (f64::from(weight) * factor).round_ties_even().abs() >= power_of_two(width));
-    if reaches { scale + 1 } else { scale }
-}
-
 /// An accumulator of integer products.
 trait Accumulator: Copy + Send + std::iter::Sum + Into<i128> {
     fn product(weight: i64, entry: i32) -> Self;
@@ -536,8 +466,6 @@ impl Scored {
                 *score <<= shift;
             }
         }
-        let elements = width as f64;
-        let gamma = elements * f64::EPSILON / 2.0 / (1.0 - elements * f64::EPSILON / 2.0);
         Self {
             name: format!("{}, {} bits from 2^{}", weights.name, weights.bits, weights.scale),
             fraction,
@@ -556,7 +484,7 @@ impl Scored {
                 .map(|position| {
                     let largest =
                         position.stream.iter().fold(0.0_f64, |largest, x| largest.max(x.abs()));
-                    2.0 * gamma * largest * 2.0 * factor
+                    rounding_factor(width, largest, fraction)
                 })
                 .collect(),
             unit: power_of_two(weights.scale - i32::try_from(fraction).expect("at most 24")),
@@ -574,14 +502,15 @@ impl Scored {
     /// Twice the bound on the score of `token` at `position`, binary64's
     /// own rounding included.
     fn bound(&self, token: usize, position: usize) -> i128 {
-        let sum = i128::from(self.row_sums[token]);
-        let (widened, magnitudes) = if self.rounded {
-            (sum + self.stream_sums[position] + self.half, sum + self.half)
-        } else {
-            (sum, sum)
-        };
-        let margin = (self.etas[position] * magnitudes as f64).ceil() as i128 + 1;
-        (widened + margin) << self.shifts[token]
+        BoundTerms {
+            row_sum: self.row_sums[token],
+            stream_sum: self.stream_sums[position],
+            half: self.half,
+            rounding: self.etas[position],
+            shift: self.shifts[token],
+            rounded: self.rounded,
+        }
+        .doubled()
     }
 
     fn lower(&self, token: usize, position: usize) -> i128 {
@@ -595,8 +524,8 @@ impl Scored {
     /// The tokens among `tokens` whose upper bound reaches the greatest
     /// lower bound among them, at `position`.
     fn candidates(&self, tokens: &[usize], position: usize) -> Vec<usize> {
-        let floor = tokens.iter().map(|&token| self.lower(token, position)).max().unwrap_or(0);
-        tokens.iter().copied().filter(|&token| self.upper(token, position) >= floor).collect()
+        let lower = |token| self.lower(token, position);
+        candidates(tokens, lower, |token| self.upper(token, position))
     }
 }
 
