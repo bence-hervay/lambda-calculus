@@ -1,9 +1,10 @@
 //! Every way to a picture against the specification.
 //!
-//! `lambda_diagram::specification` restates Tromp's program: a recursive
-//! walk that writes characters into a grid, where the first character
-//! written to a cell wins. The crate emits typed segments from an explicit
-//! stack and takes the union of their pixels. On every term, closed or
+//! `lambda_diagram::specification` draws by the rules published on Tromp's
+//! page, written for obviousness: it works out every line of the picture by
+//! recursion over a tree, then paints a grid of characters from the lines.
+//! The crate emits typed segments from an explicit stack and takes the
+//! union of their pixels. On every term, closed or
 //! open, and in both styles, the two must give the same picture, by every
 //! way the crate has to one:
 //!
