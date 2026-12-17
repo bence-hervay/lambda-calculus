@@ -224,6 +224,13 @@ fn a_llama_from_its_directory_encodes_and_generates() {
     let generated =
         run(&["llama", "generate", path(&directory), "--ids", "99,100", "--tokens", "2"]);
     assert_eq!(generated.status.code(), Some(0), "{}", text(&generated.stderr));
+    let prose = directory.join("prose.tsv");
+    std::fs::write(&prose, "licences\tnowhere\t0\t99 100 99 101\n").expect("the prose is written");
+    let options = ["--prose", path(&prose), "--configurations", "wide,w8a8", "--threads", "2"];
+    let widths = run(&[&["llama", "widths", path(&directory)], &options[..]].concat());
+    assert_eq!(widths.status.code(), Some(0), "{}", text(&widths.stderr));
+    let table = text(&widths.stdout);
+    assert!(table.contains("| wide |") && table.contains("| w8a8 |"), "{table}");
 }
 
 #[test]
