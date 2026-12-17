@@ -1,4 +1,5 @@
-//! Throughput workloads and reports for the reduction engines.
+//! Throughput of reduction, store, diagrams and models: checked workloads
+//! and reports.
 //!
 //! The crate is a library of [workloads](workload), a way of [measuring
 //! them](measure) and of [writing the measurements out](report), and the

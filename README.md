@@ -218,7 +218,7 @@ an engine is doing, its state reads back as a real lambda term.
 | [`lambda-emulate`](crates/emulate) | released models, run natively and as reduction |
 | [`lambda-film`](crates/film) | films of reductions from a storyboard |
 | [`lambda-cli`](crates/cli) | the `lambda` command |
-| [`lambda-bench`](crates/bench) | throughput workloads and reports |
+| [`lambda-bench`](crates/bench) | throughput of reduction, store, diagrams and models |
 
 Each depends only on those above it. `cargo doc --workspace --no-deps --open`
 builds the reference.

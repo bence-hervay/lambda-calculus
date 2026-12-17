@@ -70,7 +70,7 @@ Crates live in `crates/` and depend on each other only downwards in this list:
 | `lambda-emulate` | `crates/emulate`  | released models from their files, run as reduction  |
 | `lambda-film`    | `crates/film`     | films of reductions: storyboards, cameras, frames   |
 | `lambda-cli`     | `crates/cli`      | the `lambda` command                                |
-| `lambda-bench`   | `crates/bench`    | throughput workloads and reports                    |
+| `lambda-bench`   | `crates/bench`    | throughput of reduction, store, diagrams and models |
 
 Inside a crate, one directory per concept and one file per piece of it. Prefer
 a new submodule over a file that does two things.

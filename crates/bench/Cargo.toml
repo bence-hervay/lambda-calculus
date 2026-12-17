@@ -1,6 +1,6 @@
 [package]
 name = "lambda-bench"
-description = "Throughput workloads and reports for the reduction engines."
+description = "Throughput of reduction, store, diagrams and models: checked workloads and reports."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
