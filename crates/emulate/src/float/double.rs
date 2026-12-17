@@ -58,7 +58,6 @@ named_option! {
 
 impl Rounding {
     /// `x` as a result is kept: rounded to binary32 if every result is.
-    #[allow(clippy::cast_possible_truncation)]
     fn keep(self, x: f64) -> f64 {
         match self {
             Self::Double | Self::SingleNorms => x,
@@ -247,7 +246,6 @@ fn norm(rounding: Rounding, input: &[f64], gains: &[f32], epsilon: f32, output: 
             }
         }
         Rounding::SingleNorms => {
-            #[allow(clippy::cast_possible_truncation)]
             let narrow = |x: f64| x as f32;
             // The squares of the stream in binary32, their mean rounded
             // once: as close as any order of summation comes to a

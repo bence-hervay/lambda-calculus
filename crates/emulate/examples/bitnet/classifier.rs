@@ -412,7 +412,6 @@ where
             for &weight in model.embedding_row(token) {
                 let integer = (f64::from(weight) * factor).round_ties_even();
                 assert!(integer.abs() < 2_f64.powi(62), "a weight past 62 bits at 2^{row_scale}");
-                #[allow(clippy::cast_possible_truncation)]
                 let integer = integer as i64;
                 sum += integer.abs();
                 largest = largest.max(integer.unsigned_abs());
@@ -528,7 +527,6 @@ impl Scored {
             for &x in &position.stream {
                 let entry = (x * factor).round_ties_even();
                 assert!(entry.abs() < 2_f64.powi(31), "an entry of the stream past 31 bits");
-                #[allow(clippy::cast_possible_truncation)]
                 let entry = entry as i32;
                 largest_entry = largest_entry.max(u64::from(entry.unsigned_abs()));
                 streams.push(entry);
@@ -593,7 +591,6 @@ impl Scored {
         } else {
             (sum, sum)
         };
-        #[allow(clippy::cast_possible_truncation)]
         let margin = (self.etas[position] * magnitudes as f64).ceil() as i128 + 1;
         (widened + margin) << self.shifts[token]
     }
@@ -636,7 +633,6 @@ impl Left {
         let mut sorted = self.counts.clone();
         sorted.sort_unstable();
         let rank = |share: f64| -> usize {
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             let rank = (share * sorted.len() as f64).ceil() as usize;
             sorted.get(rank.max(1) - 1).copied().unwrap_or(0)
         };

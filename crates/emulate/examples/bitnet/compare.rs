@@ -367,7 +367,6 @@ fn report(model: &BitNetModel<'_>, cases: &[Case], options: &Options) -> Result<
             let agreed: usize = (0..cases.len()).map(|case| outcome(format, case).classified).sum();
             let seconds: f64 = (0..cases.len()).map(|case| outcome(format, case).classifying).sum();
             let centile = |fraction: f64| {
-                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
                 let at = ((counts.len().saturating_sub(1)) as f64 * fraction).round() as usize;
                 counts.get(at).copied().unwrap_or(0)
             };

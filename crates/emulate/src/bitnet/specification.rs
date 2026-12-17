@@ -133,11 +133,8 @@ fn quantise<F: Float>(x: &[F]) -> (Vec<i32>, F) {
     let integers = x
         .iter()
         .map(|&x| {
-            let rounded = (x * scale).round_ties_even().to_f64().clamp(-128.0, 127.0);
             // An integer from −128 to 127.
-            #[allow(clippy::cast_possible_truncation)]
-            let integer = rounded as i32;
-            integer
+            (x * scale).round_ties_even().to_f64().clamp(-128.0, 127.0) as i32
         })
         .collect();
     (integers, scale)

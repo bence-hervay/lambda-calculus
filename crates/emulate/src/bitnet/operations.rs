@@ -71,7 +71,6 @@ pub fn quantise<F: Float>(input: &[F], output: &mut [i8]) -> F {
         let rounded = (x * scale).round_ties_even().to_f64();
         // In range after the clamp, so the conversion is exact; a NaN
         // converts to 0.
-        #[allow(clippy::cast_possible_truncation)]
         let integer = rounded.clamp(-128.0, 127.0) as i8;
         *out = integer;
     }
