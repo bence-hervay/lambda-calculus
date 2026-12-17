@@ -1,5 +1,8 @@
 //! Logic: truth values and the outcomes of comparisons.
 //!
+//! [`boolean`] has the truth values and their connectives, and
+//! [`comparison`] the three outcomes of comparing two things.
+//!
 //! Both groups are part of the prelude: their names are bare words (`true`,
 //! `not`, `is_less`), because every other family is written with them.
 //!

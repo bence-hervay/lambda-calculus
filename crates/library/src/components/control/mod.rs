@@ -12,9 +12,11 @@
 //! [`machine`] has a counter machine and a stack machine, whose programs
 //! are compiled to closures or run as data by one term. [`random`] has a
 //! seeded generator of uniform numbers, whose steps a strict loop takes
-//! beside the rest of its state. [`generate`] has the loop of a language
-//! model, one term whose reduction is a whole run, and the component of a
-//! staged run that steps and chooses through its evaluator; and the same
+//! beside the rest of its state, and [`sample`] draws by weights: an
+//! index of a list of weights, and a token from a model's integer logits
+//! at a temperature. [`generate`] has the loop of a language model, one
+//! term whose reduction is a whole run, and the component of a staged run
+//! that steps and chooses through its evaluator; and the same
 //! loop in a rolling window, which keeps the model's state as a log of
 //! what every position added, clears it when the positions are taken and
 //! feeds its last tokens again, and draws its tokens with a generator
