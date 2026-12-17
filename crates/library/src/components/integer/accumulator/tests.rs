@@ -1,16 +1,23 @@
 //! Tests of the accumulator.
 
+use lambda_reduce::{Fuel, MachineOptions, ReadBackLimit, Session};
+use lambda_term::TermId;
 use proptest::prelude::*;
 
+use super::checks::sample_matrices;
 use super::machine::Summation;
 use super::*;
 use crate::FormedWeight;
 use crate::StandardLibrary;
 use crate::catalogue::TermSize;
+use crate::components::ComponentGroup;
 use crate::encoding::Encoding;
-use crate::number::Natural;
+use crate::encoding::accumulator::write_digits;
+use crate::library::Library;
+use crate::number::{Integer, Natural};
+use crate::reference::Specified;
 use crate::testing::{FUEL, agrees, assert_agrees};
-use lambda_reduce::{MachineOptions, ReadBackLimit, Session};
+use crate::typed::{Accumulator, List, LookupRow, Signed, TernaryRow, Typed};
 
 /// `4ⁿ`, the first integer with `n + 1` digits.
 fn power_of_four(n: u64) -> Integer {
