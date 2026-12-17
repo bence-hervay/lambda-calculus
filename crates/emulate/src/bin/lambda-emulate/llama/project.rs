@@ -1,22 +1,12 @@
-//! `project`: what a token costs in beta-steps at chosen widths, from the
-//! library's terms reduced on a sample of a real run's applications.
-//!
-//! The integer model is made into the library's Llama and run by its
-//! `ModelForward` through a staged evaluator, natively until the last
-//! positions measured. There every product of a matrix and a vector is
-//! descended into, and a share of its rows (the dot product and the
-//! rescaling) and of every other application of the step (the
-//! normalisations, the rotations, the heads' attention, the residual sums,
-//! the gated units) is reduced as its term and compared with its native
-//! definition. Each component's beta-steps a token are its applications a
-//! token times the mean of its sample; their sum is the projection, with
-//! the standard error of the sample. What the composition of a product
-//! adds around its rows is not counted.
+//! `llama project`: what a token costs in beta-steps at chosen widths,
+//! from the library's terms reduced on a sample of a real run's
+//! applications.
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::time::Instant;
 
+use clap::Args;
 use lambda_emulate::integer::{IntegerForward, IntegerModel};
 use lambda_emulate::sampling::SplitMix64;
 use lambda_emulate::{FloatModel, TokenId};
@@ -26,8 +16,9 @@ use lambda_library::components::model::llama::ModelForward;
 use lambda_library::evaluation::{Application, Component, Observer, Output, Passed, Stage, Staged};
 use lambda_reduce::Fuel;
 
-use crate::reading::{read_model, read_prose};
-use crate::widths::Configuration;
+use super::reading::{read_model, read_prose};
+use super::widths::Configuration;
+use crate::failure::{Failure, check_failed};
 
 /// What the sample of one component found.
 #[derive(Clone, Copy, Default)]
@@ -120,7 +111,7 @@ fn project_one(
     rate: f64,
     vector_rate: f64,
     seed: u64,
-) -> Result<Projection, String> {
+) -> Result<Projection, Failure> {
     let started = Instant::now();
     let name = configuration.name();
     let integer = IntegerModel::quantise(model, configuration.options())
@@ -154,7 +145,7 @@ fn project_one(
         let expected = check.step(token).map_err(|error| format!("{name}: {error}"))?;
         let expected: Vec<Integer> = expected.iter().map(|&x| Integer::from(x)).collect();
         if logits != expected {
-            return Err(format!("{name} at position {position}: the logits differ"));
+            return Err(check_failed!("{name} at position {position}: the logits differ"));
         }
         if measuring.get() {
             let shape = integer.shape();
@@ -173,7 +164,7 @@ fn project_one(
 }
 
 /// The row of the table for `configuration`.
-fn row(configuration: &Configuration, result: Result<Projection, String>) -> String {
+fn row(configuration: &Configuration, result: Result<Projection, Failure>) -> String {
     let projection = match result {
         Ok(projection) => projection,
         Err(error) => return format!("| {} | {error} |", configuration.name()),
@@ -219,69 +210,126 @@ pub fn short(count: f64) -> String {
     format!("{count:.3e}")
 }
 
-pub fn project(directory: &str, options: &[String]) -> Result<(), String> {
-    let mut prose_path = None;
-    let mut window = 0;
-    let mut configurations = "w8a8".to_owned();
-    let mut positions = 16;
-    let mut measured = 2;
-    let mut rate = 0.001;
-    let mut vector_rate = 0.05;
-    let mut seed = 1;
-    let mut parallel = 1;
-    let mut options = options.iter();
-    while let Some(option) = options.next() {
-        let value = options.next().ok_or_else(|| format!("`{option}` needs a value"))?;
-        let count = || value.parse::<usize>().map_err(|_| format!("`{value}` is no count"));
-        let share = || value.parse::<f64>().map_err(|_| format!("`{value}` is no share"));
-        match option.as_str() {
-            "--prose" => prose_path = Some(value.clone()),
-            "--window" => window = count()?,
-            "--configurations" => configurations.clone_from(value),
-            "--positions" => positions = count()?,
-            "--measured" => measured = count()?,
-            "--rate" => rate = share()?,
-            "--vector-rate" => vector_rate = share()?,
-            "--seed" => seed = count()? as u64,
-            "--parallel" => parallel = count()?,
-            _ => return Err(format!("`{option}` is not an option")),
-        }
-    }
-    let configurations: Vec<Configuration> =
-        configurations.split(',').map(str::parse).collect::<Result<_, _>>()?;
-    let path = prose_path.ok_or("--prose FILE")?;
-    let prose = read_prose(&path)?;
-    let text = prose.get(window).ok_or_else(|| format!("{path} has no window {window}"))?;
-    let ids: Vec<TokenId> = text.ids.iter().copied().take(positions).collect();
-    let (model, _) = read_model(directory)?;
-    println!(
-        "{} positions of a window of {}, the last {} measured; a share {rate} of the rows \
+/// Project what a token of a Llama costs in beta-steps at chosen widths
+///
+/// The integer model is made into the library's Llama and run by its
+/// `ModelForward` through a staged evaluator, natively until the last
+/// positions measured. There every product of a matrix and a vector is
+/// descended into, and a share of its rows (the dot product and the
+/// rescaling) and of every other application of the step (the
+/// normalisations, the rotations, the heads' attention, the residual sums,
+/// the gated units) is reduced as its term and compared with its native
+/// definition. Each component's beta-steps a token are its applications a
+/// token times the mean of its sample; their sum is the projection, with
+/// the standard error of the sample. What the composition of a product
+/// adds around its rows is not counted.
+#[derive(Args, Debug)]
+#[command(
+    after_help = "Needs: a Llama's directory and a file of windows of prose (docs/models.md).\n\
+                        Example: lambda-emulate llama project SmolLM2-135M --prose prose.tsv \
+                        --configurations w12a10"
+)]
+pub struct Project {
+    /// The model's directory
+    directory: String,
+    /// A file of windows of prose, one a line: a category, an origin and an
+    /// offset, then the ids, separated by tabs
+    #[arg(long = "prose")]
+    prose_path: String,
+    /// The window of the file fed, from zero
+    #[arg(long, default_value_t = 0)]
+    window: usize,
+    /// The configurations, between commas, as `widths` takes them
+    #[arg(long, default_value = "w8a8")]
+    configurations: String,
+    /// How many positions of the window are fed
+    #[arg(long, default_value_t = 16)]
+    positions: usize,
+    /// How many of the last positions are measured
+    #[arg(long, default_value_t = 2)]
+    measured: usize,
+    /// The share of the rows of every product reduced
+    #[arg(long, default_value_t = 0.001)]
+    rate: f64,
+    /// The share of every other application reduced
+    #[arg(long, default_value_t = 0.05)]
+    vector_rate: f64,
+    /// The seed of the samples
+    #[arg(long, default_value_t = 1)]
+    seed: u64,
+    /// How many configurations are measured at once
+    #[arg(long, default_value_t = 1)]
+    parallel: usize,
+}
+
+impl Project {
+    /// Prints the projection of every configuration.
+    pub fn run(&self) -> Result<(), Failure> {
+        let Self {
+            directory,
+            prose_path,
+            window,
+            configurations,
+            positions,
+            measured,
+            rate,
+            vector_rate,
+            seed,
+            parallel,
+        } = self;
+        let (directory, window, positions, measured, rate, vector_rate, seed, parallel) = (
+            directory.as_str(),
+            *window,
+            *positions,
+            *measured,
+            *rate,
+            *vector_rate,
+            *seed,
+            *parallel,
+        );
+        let configurations: Vec<Configuration> =
+            configurations.split(',').map(str::parse).collect::<Result<_, _>>()?;
+        let path = prose_path;
+        let prose = read_prose(path)?;
+        let text = prose.get(window).ok_or_else(|| format!("{path} has no window {window}"))?;
+        let ids: Vec<TokenId> = text.ids.iter().copied().take(positions).collect();
+        let (model, _) = read_model(directory)?;
+        println!(
+            "{} positions of a window of {}, the last {} measured; a share {rate} of the rows \
          and {vector_rate} of every other application reduced",
-        ids.len(),
-        text.category,
-        measured.min(ids.len())
-    );
-    let mut header = "| configuration | beta-steps a token | ± |".to_owned();
-    for (group, _) in GROUPS {
-        header.push_str(&format!(" {group} |"));
-    }
-    header.push_str(" a product of the rows | reduced | seconds |");
-    println!("{header}");
-    println!("{}", "|---".repeat(6 + GROUPS.len()) + "|");
-    // Each row as soon as its configuration is done, the next begun.
-    let next = std::sync::atomic::AtomicUsize::new(0);
-    std::thread::scope(|scope| {
-        for _ in 0..parallel.clamp(1, configurations.len().max(1)) {
-            scope.spawn(|| {
-                loop {
-                    let taken = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    let Some(configuration) = configurations.get(taken) else { break };
-                    let result =
-                        project_one(&model, configuration, &ids, measured, rate, vector_rate, seed);
-                    println!("{}", row(configuration, result));
-                }
-            });
+            ids.len(),
+            text.category,
+            measured.min(ids.len())
+        );
+        let mut header = "| configuration | beta-steps a token | ± |".to_owned();
+        for (group, _) in GROUPS {
+            header.push_str(&format!(" {group} |"));
         }
-    });
-    Ok(())
+        header.push_str(" a product of the rows | reduced | seconds |");
+        println!("{header}");
+        println!("{}", "|---".repeat(6 + GROUPS.len()) + "|");
+        // Each row as soon as its configuration is done, the next begun.
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            for _ in 0..parallel.clamp(1, configurations.len().max(1)) {
+                scope.spawn(|| {
+                    loop {
+                        let taken = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(configuration) = configurations.get(taken) else { break };
+                        let result = project_one(
+                            &model,
+                            configuration,
+                            &ids,
+                            measured,
+                            rate,
+                            vector_rate,
+                            seed,
+                        );
+                        println!("{}", row(configuration, result));
+                    }
+                });
+            }
+        });
+        Ok(())
+    }
 }

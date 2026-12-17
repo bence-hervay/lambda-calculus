@@ -1,4 +1,4 @@
-//! A llama2.c model's files, read by the crate's own readers.
+//! Reading a llama2.c model's checkpoint and tokenizer.
 
 use std::path::Path;
 
@@ -6,12 +6,8 @@ use lambda_emulate::FloatModel;
 use lambda_emulate::llama2c::{read_checkpoint, read_tokenizer, vocabulary};
 use lambda_library::components::text::token::Vocabulary;
 
-use crate::failure::{Failure, file_failed};
-
-/// The bytes of the file at `path`.
-pub fn read(path: &Path) -> Result<Vec<u8>, Failure> {
-    std::fs::read(path).map_err(|error| file_failed!("{}: {error}", path.display()))
-}
+use crate::failure::Failure;
+use crate::files::read;
 
 /// The model of the checkpoint at `path`.
 pub fn read_model(path: &Path) -> Result<FloatModel, Failure> {

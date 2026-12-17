@@ -2,8 +2,8 @@
 
 mod compare;
 mod encode;
-mod files;
 mod generate;
+mod reading;
 mod staged;
 mod sweep;
 

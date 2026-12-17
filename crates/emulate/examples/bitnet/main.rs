@@ -74,7 +74,6 @@ mod compare;
 mod format;
 mod generate;
 mod reading;
-#[path = "../llama/shown.rs"]
 mod shown;
 mod size;
 mod threads;

@@ -9,7 +9,7 @@ use lambda_emulate::llama2c::{BEGINNING, EncodeOptions, decode, encode};
 use lambda_emulate::validation::{LogitsFile, LogitsRecord, write_logits};
 use lambda_emulate::{Choice, FloatForward, Mathematics, Sampler};
 
-use super::files::{read_model, read_vocabulary};
+use super::reading::{read_model, read_vocabulary};
 use crate::failure::{Failure, file_failed};
 
 /// Generate as llama2.c's `run` does, and write every position's logits

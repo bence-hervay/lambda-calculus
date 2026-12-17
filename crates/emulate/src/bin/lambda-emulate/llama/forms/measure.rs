@@ -5,6 +5,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
+use crate::failure::{Failure, refused};
 use lambda_emulate::memory::{Bytes, Resident, reset_peak};
 use lambda_library::components::integer::accumulator::ProductForm;
 use lambda_library::components::model::llama::Multiplier;
@@ -175,7 +176,7 @@ impl Observer for Costs {
 
 /// One product of `job`'s matrix and vector in the form whose row is `R`,
 /// on rows in the encoding `W`.
-pub fn measure<R, P, W>(job: &Job, rescale_sample: usize, alone: bool) -> Result<Measured, String>
+pub fn measure<R, P, W>(job: &Job, rescale_sample: usize, alone: bool) -> Result<Measured, Failure>
 where
     P: Preparation<Input = List<Signed>>,
     W: Encoding<Value = Vec<Integer>>,
@@ -225,7 +226,7 @@ where
     staged.finish_step();
     let costs = staged.into_observer();
     if costs.rows.len() != matrix.rows.len() {
-        return Err(format!(
+        return Err(refused!(
             "{}: {} rows reduced of {}",
             matrix.name,
             costs.rows.len(),
@@ -244,7 +245,7 @@ where
 }
 
 /// One product of `job` in its form.
-pub fn run_job(job: &Job, rescale_sample: usize, alone: bool) -> Result<Measured, String> {
+pub fn run_job(job: &Job, rescale_sample: usize, alone: bool) -> Result<Measured, Failure> {
     type Lists = List<Signed>;
     let (sample, alone) = (rescale_sample, alone);
     match job.form {
@@ -263,16 +264,16 @@ pub fn run_job(job: &Job, rescale_sample: usize, alone: bool) -> Result<Measured
         ProductForm::Ternary => holds(job).and_then(|()| {
             measure::<TernaryRowOnTables, TernaryPreparation, TernaryRow<4>>(job, sample, alone)
         }),
-        ProductForm::Plain => Err("the plain form prepares no vector".to_owned()),
+        ProductForm::Plain => Err(Failure::from("the plain form prepares no vector")),
     }
 }
 
 /// Whether the form of `job` holds every weight of its matrix.
-pub fn holds(job: &Job) -> Result<(), String> {
+pub fn holds(job: &Job) -> Result<(), Failure> {
     let maximum = job.form.maximum_weight().unwrap_or_default();
     let widest = job.matrix.rows.iter().flatten().map(Integer::magnitude).max();
     match widest {
-        Some(widest) if widest > maximum => Err(format!(
+        Some(widest) if widest > maximum => Err(refused!(
             "a weight of {widest}, wider than the {maximum} the {} form holds",
             job.form
         )),

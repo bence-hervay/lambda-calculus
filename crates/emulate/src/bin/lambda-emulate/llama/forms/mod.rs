@@ -1,29 +1,6 @@
-//! `forms`: what a token costs in beta-steps, part by part, with every
-//! product of a matrix and a vector in a chosen form of the library's
-//! accumulator, as a real run is to make it: every row of a weight matrix
-//! entered for its application alone and let go after it
-//! ([`Lifetime::Application`]), and the vector prepared once a product by
-//! the form's preparation ([`PreparedBy`]), the first row forcing what it
-//! needs of the preparation and the rest finding it forced.
-//!
-//! The integer model is made into the library's Llama and run natively
-//! over the positions of a window of prose. At the positions whose
-//! attention is measured, the step runs through a staged evaluator that
-//! reduces a share of the heads' attention, with its cache as long as the
-//! position, and of the normalisations, rotations, residual sums, gated
-//! units and the embedding, each as its term, compared with its native
-//! definition; at the last of them, the choice of a token from the
-//! logits too. At one position the input of every product is kept.
-//!
-//! Each product of the layers chosen is then made again on its own, once
-//! a form, from the matrix's real rows and the vector it had: every row
-//! reduced as the form's row on the prepared vector, and a sample of the
-//! rescalings after it. The classifier, whose rows are the vocabulary,
-//! has its first rows reduced in order (they build what the preparation
-//! keeps) and a sample of the rest after them. A product's beta-steps are
-//! those of its rows, the preparation's included, which is what the
-//! product's term takes less its two maps and the applications of each
-//! row. The layers not measured are taken at the mean of those measured.
+//! `llama forms`: what a token costs in beta-steps, part by part, with
+//! every product of a matrix and a vector in a chosen form of the
+//! library's accumulator. `--help` says how it is measured.
 
 mod measure;
 mod native;
@@ -40,12 +17,13 @@ use lambda_emulate::sampling::SplitMix64;
 use lambda_library::components::model::llama::components::Choose;
 use lambda_library::evaluation::Component;
 
-use crate::project::short;
-use crate::reading::{read_model, read_prose};
-use crate::widths::in_parallel;
+use super::project::short;
+use super::reading::{read_model, read_prose};
+use super::widths::in_parallel;
+use crate::failure::{Failure, refused};
 use measure::{Job, Measured, Peak, run_job};
 use native::{matrix, native_run};
-use request::Request;
+pub use request::Request;
 
 /// The roles of a layer's matrices, in the order of the table.
 const ROLES: [&str; 7] = ["query", "key", "value", "output", "gate", "up", "down"];
@@ -76,15 +54,19 @@ const fn entry_bytes(bits: u32) -> usize {
     }
 }
 
-pub fn forms(directory: &str, options: &[String]) -> Result<(), String> {
-    let request = Request::parse(options)?;
+pub fn forms(request: &Request) -> Result<(), Failure> {
+    let directory = request.directory.as_str();
     let prose = read_prose(&request.prose)?;
     let text = prose
         .get(request.window)
         .ok_or_else(|| format!("{} has no window {}", request.prose, request.window))?;
     let longest = request.lengths.iter().copied().max().unwrap_or(1).max(request.capture);
     if text.ids.len() < longest {
-        return Err(format!("window {} has {} ids, not {longest}", request.window, text.ids.len()));
+        return Err(refused!(
+            "window {} has {} ids, not {longest}",
+            request.window,
+            text.ids.len()
+        ));
     }
     let (model, _): (FloatModel, _) = read_model(directory)?;
     let name = request.configuration.name();
@@ -108,7 +90,7 @@ pub fn forms(directory: &str, options: &[String]) -> Result<(), String> {
         text.category,
     );
 
-    let run = native_run(&weights, &text.ids, &request)?;
+    let run = native_run(&weights, &text.ids, request)?;
     println!("native run, the parts measured at the cache's lengths: {:.0} s", run.seconds);
 
     // The products: the layers chosen, every role, and the classifier.
@@ -223,7 +205,7 @@ pub fn forms(directory: &str, options: &[String]) -> Result<(), String> {
                 .filter(|(job, _)| job.form == form && job.matrix.role == role)
                 .filter_map(|(job, result)| result.as_ref().ok().map(|measured| (job, measured)))
                 .collect();
-            let failed: Vec<&String> = jobs
+            let failed: Vec<&Failure> = jobs
                 .iter()
                 .zip(&results)
                 .filter(|(job, _)| job.form == form && job.matrix.role == role)
@@ -350,4 +332,11 @@ pub fn forms(directory: &str, options: &[String]) -> Result<(), String> {
     }
     print!("{memory}");
     Ok(())
+}
+
+impl Request {
+    /// Prints what a token costs in each form.
+    pub fn run(&self) -> Result<(), Failure> {
+        forms(self)
+    }
 }

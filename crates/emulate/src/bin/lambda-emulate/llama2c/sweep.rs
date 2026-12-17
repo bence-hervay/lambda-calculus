@@ -8,7 +8,7 @@ use lambda_emulate::agreement::{Agreement, teacher_forced, written_sequences};
 use lambda_emulate::integer::{Fraction, IntegerModel, QuantiseOptions, Quantity};
 use lambda_emulate::{Choice, FloatModel, TokenId};
 
-use super::files::read_model;
+use super::reading::read_model;
 use crate::failure::Failure;
 
 /// A configuration and its name.

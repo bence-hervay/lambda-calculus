@@ -1,8 +1,6 @@
 //! What a staged run is asked for: its options, as clap reads them from
 //! the command line, and the policies it runs under by default.
 
-use std::str::FromStr;
-
 use clap::Args;
 use lambda_emulate::TokenId;
 use lambda_emulate::llama2c::BEGINNING;
@@ -11,6 +9,8 @@ use lambda_library::components::control::sample::TableOptions;
 use lambda_library::components::display::grid::Shape;
 use lambda_library::components::display::interleaved::Cycles;
 use lambda_term::option::named_option;
+
+use crate::values::{self, End};
 
 /// The definition of the model a run computes.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -55,51 +55,6 @@ named_option! {
         Check => "check",
         Touched => "touched",
     }
-}
-
-/// The token a run in a window stops before, or none.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct End(pub Option<TokenId>);
-
-impl FromStr for End {
-    type Err = String;
-
-    fn from_str(text: &str) -> Result<Self, String> {
-        if text == "none" {
-            return Ok(Self(None));
-        }
-        let number = text.parse().map_err(|_| format!("`{text}` is no token and not `none`"))?;
-        Ok(Self(Some(TokenId::new(number))))
-    }
-}
-
-/// Two counts written with `separator` between them.
-fn two<T: FromStr>(text: &str, separator: char, form: &str) -> Result<(T, T), String> {
-    let wrong = || format!("`{text}` is not {form}");
-    let (first, second) = text.split_once(separator).ok_or_else(wrong)?;
-    Ok((first.parse().map_err(|_| wrong())?, second.parse().map_err(|_| wrong())?))
-}
-
-/// A window, `W,K`.
-fn window(text: &str) -> Result<(u64, u64), String> {
-    two(text, ',', "a window W,K")
-}
-
-/// A frame's size, `WxH`.
-fn size(text: &str) -> Result<(u32, u32), String> {
-    two(text, 'x', "a size WxH")
-}
-
-/// A page, `COLUMNSxROWS`.
-fn page(text: &str) -> Result<Shape, String> {
-    let (columns, rows) = two(text, 'x', "a page COLUMNSxROWS")?;
-    Ok(Shape { columns, rows })
-}
-
-/// The cycles a pixel of an interleaved display.
-fn cycles(text: &str) -> Result<Cycles, String> {
-    let count = text.parse().map_err(|_| format!("`{text}` is no count of cycles"))?;
-    Cycles::new(count).map_err(|error| error.to_string())
 }
 
 /// Run a llama2.c model staged on the library's components
@@ -194,11 +149,11 @@ pub struct Staged {
     #[arg(long, default_value_t = 100)]
     pub timelapse_frames: u64,
     /// The size of a timelapse frame, `WxH`
-    #[arg(long, value_parser = size, default_value = "1280x720")]
+    #[arg(long, value_parser = values::size, default_value = "1280x720")]
     pub timelapse_size: (u32, u32),
     /// Generate in a rolling window of `W` positions that keeps `K` tokens
     /// when it rolls, `W,K`
-    #[arg(long, value_parser = window)]
+    #[arg(long, value_parser = values::window)]
     pub window: Option<(u64, u64)>,
     /// The token a run in a window stops before, or `none`; the beginning
     /// token by default
@@ -212,14 +167,14 @@ pub struct Staged {
     pub write_program: Option<String>,
     /// Show the text on a page of `COLUMNSxROWS` cells of unscii-8's
     /// printable characters, every token decoded and appended to the page
-    #[arg(long, value_parser = page)]
+    #[arg(long, value_parser = values::page)]
     pub show: Option<Shape>,
     /// Draw the prompt's page and the page after every token, made from
     /// the journal, into this directory
     #[arg(long)]
     pub show_frames: Option<String>,
     /// Show the text on an interleaved display of this many cycles a pixel
-    #[arg(long, value_parser = cycles)]
+    #[arg(long, value_parser = values::cycles)]
     pub show_cycles: Option<Cycles>,
 }
 

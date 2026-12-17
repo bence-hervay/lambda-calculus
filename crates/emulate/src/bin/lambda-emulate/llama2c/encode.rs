@@ -5,8 +5,9 @@ use std::path::PathBuf;
 use clap::Args;
 use lambda_emulate::llama2c::{EncodeOptions, encode};
 
-use super::files::{read, read_vocabulary};
+use super::reading::read_vocabulary;
 use crate::failure::Failure;
+use crate::files::read;
 
 /// Encode every line of a file as a prompt, as llama2.c does
 ///

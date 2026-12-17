@@ -4,7 +4,12 @@
 //! has its commands; `docs/models.md` says where the files come from.
 
 mod failure;
+mod files;
+mod huggingface;
+mod llama;
 mod llama2c;
+mod shown;
+mod values;
 
 use std::process::ExitCode;
 
@@ -25,12 +30,17 @@ enum Command {
     /// A llama2.c model: a checkpoint and a tokenizer file
     #[command(subcommand)]
     Llama2c(llama2c::Command),
+    /// A Llama released on Hugging Face: a directory of its configuration,
+    /// checkpoint and tokenizer
+    #[command(subcommand)]
+    Llama(llama::Command),
 }
 
 fn main() -> ExitCode {
     let command_line = CommandLine::parse();
     let outcome = match &command_line.command {
         Command::Llama2c(command) => command.run(),
+        Command::Llama(command) => command.run(),
     };
     match outcome {
         Ok(()) => ExitCode::SUCCESS,

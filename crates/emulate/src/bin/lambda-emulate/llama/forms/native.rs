@@ -20,10 +20,11 @@ use lambda_library::{Encoding, Integer, StandardLibrary, TermType};
 use lambda_reduce::Fuel;
 use lambda_term::TermStore;
 
+use super::super::project::Tally;
 use super::PARTS;
 use super::measure::Matrix;
 use super::request::Request;
-use crate::project::Tally;
+use crate::failure::Failure;
 
 /// What the visitor of a product's arguments found: the matrix's name and
 /// the vector.
@@ -132,7 +133,7 @@ pub fn native_run(
     weights: &ModelWeights,
     ids: &[TokenId],
     request: &Request,
-) -> Result<NativeRun, String> {
+) -> Result<NativeRun, Failure> {
     let started = Instant::now();
     let StandardLibrary { mut library, .. } = StandardLibrary::new();
     let mut forward = ModelForward::new(weights);

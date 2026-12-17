@@ -6,8 +6,8 @@ use clap::Args;
 use lambda_emulate::TokenId;
 use lambda_emulate::validation::{LogitsFile, compare, read_logits};
 
-use super::files::read;
 use crate::failure::Failure;
+use crate::files::read;
 
 /// Compare two files of logits and say how far they agree
 ///
