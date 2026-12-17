@@ -4,6 +4,13 @@ use super::generator::SplitMix64;
 use crate::float::argmax;
 use crate::model::TokenId;
 
+/// The position of the first greatest of `scores`, or 0 if there are
+/// none: the greedy choice, from scores of any kind that compare.
+#[must_use]
+pub fn first_greatest<T: PartialOrd>(scores: &[T]) -> usize {
+    (0..scores.len()).fold(0, |best, index| if scores[index] > scores[best] { index } else { best })
+}
+
 /// How the next token is chosen from the scores.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Choice {

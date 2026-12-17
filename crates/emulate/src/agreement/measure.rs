@@ -7,6 +7,7 @@ use crate::Error;
 use crate::float::FloatForward;
 use crate::integer::{Fraction, IntegerForward, IntegerModel, Magnitudes};
 use crate::model::{FloatModel, TokenId};
+use crate::sampling::first_greatest;
 
 /// How many of the integer model's greatest scores
 /// [`Agreement::float_choice_in_top`] looks among.
@@ -113,17 +114,6 @@ fn log_probabilities(scores: impl Iterator<Item = f64>, into: &mut Vec<f64>) {
     for score in into.iter_mut() {
         *score -= normaliser;
     }
-}
-
-/// The first position of the greatest of `scores`.
-fn first_greatest<T: PartialOrd + Copy>(scores: &[T]) -> usize {
-    let mut best = 0;
-    for (position, score) in scores.iter().enumerate() {
-        if *score > scores[best] {
-            best = position;
-        }
-    }
-    best
 }
 
 /// How many entries of `scores` rank before the one at `token`: the

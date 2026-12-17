@@ -16,6 +16,7 @@ use std::time::Instant;
 
 use lambda_emulate::agreement::{Agreement, Comparer, TOP};
 use lambda_emulate::integer::{Fraction, IntegerForward, IntegerModel, QuantiseOptions, Quantity};
+use lambda_emulate::sampling::first_greatest;
 use lambda_emulate::{FloatForward, FloatModel, TokenId};
 
 use crate::reading::{case_directories, read_ids, read_model, read_prose};
@@ -278,17 +279,6 @@ fn integer_agreement(
         agreement.magnitudes = *forward.magnitudes();
     }
     Ok(agreements)
-}
-
-/// The first greatest of `scores`.
-fn first_greatest(scores: &[i64]) -> usize {
-    let mut best = 0;
-    for (token, &score) in scores.iter().enumerate() {
-        if score > scores[best] {
-            best = token;
-        }
-    }
-    best
 }
 
 /// How many tokens the integer pass writes from `case`'s prompt, greedily,

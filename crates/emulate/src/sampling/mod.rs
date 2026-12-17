@@ -6,6 +6,8 @@
 
 mod choice;
 mod generator;
+#[cfg(test)]
+mod tests;
 
-pub use self::choice::{Choice, Sampler};
+pub use self::choice::{Choice, Sampler, first_greatest};
 pub use self::generator::SplitMix64;

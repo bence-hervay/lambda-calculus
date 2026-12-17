@@ -46,6 +46,7 @@ use crate::evidence::Ledger;
 use crate::float::ForwardError;
 use crate::integer::{IntegerError, IntegerForward, IntegerModel};
 use crate::model::{Position, TokenId};
+use crate::sampling::first_greatest;
 
 mod continuation;
 mod shown;
@@ -116,11 +117,6 @@ pub trait Pass {
     ///
     /// Whatever the pass fails with at that position.
     fn feed(&mut self, token: TokenId) -> Result<Fed, Self::Error>;
-}
-
-/// The index of the first greatest of `values`.
-fn first_greatest<T: PartialOrd>(values: &[T]) -> usize {
-    (0..values.len()).fold(0, |best, index| if values[index] > values[best] { index } else { best })
 }
 
 /// The integer Llama's pass, whose logits are its scores.
