@@ -49,9 +49,17 @@ assert_eq!((logits[0] == logits[2], logits[1]), (true, 0.0));
 ```
 
 The `lambda-emulate` program runs released models from their files, one
-family of commands for each format. [`docs/models.md`](../../docs/models.md)
-says where each model comes from, and puts it under `models/` at the
-root of the repository, where these commands are run. llama2.c's
+family of commands for each format:
+
+```sh
+cargo build --release -p lambda-emulate        # the program is target/release/lambda-emulate
+```
+
+[`docs/models.md`](../../docs/models.md) says where each model comes from,
+and puts it under `models/` at the root of the repository, where these
+commands are run. The outputs below were recorded with the models it
+names, at the revisions it gives; no test runs them, since they need the
+models, and their timings vary from machine to machine. llama2.c's
 stories260K, on its own float pass, then staged in a rolling window:
 
 ```console
