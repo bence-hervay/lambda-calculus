@@ -55,3 +55,8 @@ pub use machine::{
 };
 pub use reduction::{BetaSteps, Outcome, Reducer, Reduction};
 pub use stepper::{Step, StepError, StepErrorKind, Stepper, StepperMetrics, Strategy};
+
+/// The README's examples, compiled and run as doctests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;
