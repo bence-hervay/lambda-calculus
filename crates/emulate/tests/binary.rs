@@ -231,6 +231,12 @@ fn a_llama_from_its_directory_encodes_and_generates() {
     assert_eq!(widths.status.code(), Some(0), "{}", text(&widths.stderr));
     let table = text(&widths.stdout);
     assert!(table.contains("| wide |") && table.contains("| w8a8 |"), "{table}");
+    let ledger = directory.join("ledger.tsv");
+    let options = ["--ids", "99,100", "--generate", "1", "--ledger", path(&ledger)];
+    let token = run(&[&["llama", "token", path(&directory)], &options[..]].concat());
+    assert_eq!(token.status.code(), Some(0), "{}", text(&token.stderr));
+    assert!(text(&token.stdout).contains("journal: "), "{}", text(&token.stdout));
+    assert!(ledger.exists());
 }
 
 #[test]

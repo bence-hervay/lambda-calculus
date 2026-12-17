@@ -178,13 +178,11 @@ impl Token {
     pub fn run(&self) -> Result<(), Failure> {
         let directory = self.directory.as_str();
         let mut ids = self.ids.clone().map(|ids| ids.0).unwrap_or_default();
-        let Self {
-            configuration, rules, list, prompt, generate, young, suggested, entries, ..
-        } = self;
+        let Self { configuration, rules, prompt, generate, young, .. } = self;
         let (generate, young, float, check_last) = (*generate, *young, self.float, self.check_last);
         let (window, temperature, seed) = (self.window, self.temperature, self.seed);
         let (show, show_frames, show_cycles) = (self.show, &self.show_frames, self.show_cycles);
-        let (ledger_path, timelapse) = (&self.ledger_path, &self.timelapse);
+        let ledger_path = &self.ledger_path;
         let end = self.end.and_then(|end| end.0);
         let natives: Vec<String> = if self.reduce_all {
             Vec::new()
@@ -199,7 +197,7 @@ impl Token {
         };
         let default =
             if window.is_some() { WINDOW_POLICY } else { "compare,model_llama_apply=descend" };
-        let mut rules: ComponentPolicy =
+        let rules: ComponentPolicy =
             rules.as_deref().unwrap_or(default).parse().map_err(|error| format!("{error}"))?;
         memory("at the start");
         let (model, _) = read_model(directory)?;
@@ -228,7 +226,6 @@ impl Token {
             drop(model);
             None
         };
-        let mut float_forward = float_model.as_ref().map(FloatForward::new);
         let weights = integer.model_weights().map_err(|error| format!("{name}: {error}"))?;
         if let Some((width, keep)) = window {
             let options = WindowOptions { count: generate as u64, end, width, keep };
@@ -248,125 +245,27 @@ impl Token {
             None => Ledger::new(),
         };
         let native = native_on_evidence(&library, &stored, &natives)?;
-        let measuring = Rc::new(Cell::new(false));
-        let policy = {
-            let measuring = Rc::clone(&measuring);
-            move |identity: &ComponentIdentity| {
-                let earned = || {
-                    native
-                        .iter()
-                        .any(|(name, digest)| name == identity.name && *digest == identity.digest)
-                };
-                if !measuring.get() || earned() { Stage::Native } else { rules.stage(identity) }
-            }
-        };
-        let forward = ModelForward::new(&weights);
-        let collection = young.map_or(CollectionPolicy::DEFAULT, |young_objects| {
-            CollectionPolicy { young_objects, ..CollectionPolicy::DEFAULT }
-        });
-        let options = RunOptions { collection, ..RunOptions::DEFAULT };
-        let mut runner = Runner::new(&mut library, forward, None, policy, options);
-        let mut check = IntegerForward::new(&integer);
-        memory("the library and the run made");
-        // With a generation every step is reduced; without one, the last.
-        let steps = if generate > 0 { ids.len() + generate - 1 } else { ids.len() };
-        let mut fed = ids.clone();
-        let mut generated = Vec::new();
-        let started = Instant::now();
-        for position in 0..steps {
-            let token = fed[position];
-            let choosing = position + 1 >= ids.len();
-            measuring.set(generate > 0 || position + 1 == ids.len());
-            if !measuring.get() {
-                runner.step(token).map_err(|error| format!("at {position}: {error}"))?;
-                check.step(token).map_err(|error| format!("at {position}: {error}"))?;
-                if let Some(forward) = &mut float_forward {
-                    forward
-                        .step(token)
-                        .map_err(|error| format!("float, at {position}: {error}"))?;
-                }
-                continue;
-            }
-            if position > 0 && generate == 0 {
-                println!(
-                    "{position} positions natively in {:.1} s",
-                    started.elapsed().as_secs_f64()
-                );
-            }
-            let _ = reset_peak();
-            let before = runner.session_metrics().beta_steps;
-            let step = Instant::now();
-            let logits = runner.step(token).map_err(|error| format!("at {position}: {error}"))?;
-            let expected = check.step(token).map_err(|error| format!("at {position}: {error}"))?;
-            let expected: Vec<Integer> = expected.iter().map(|&x| Integer::from(x)).collect();
-            if logits != expected {
-                return Err(check_failed!(
-                    "at position {position}: the logits differ from the integer pass"
-                ));
-            }
-            let float_choice = match &mut float_forward {
-                Some(forward) => {
-                    let logits = forward
-                        .step(token)
-                        .map_err(|error| format!("float, at {position}: {error}"))?;
-                    argmax(logits)
-                }
-                None => None,
-            };
-            let mut next = String::new();
-            if choosing {
-                let chosen = runner
-                    .choose(&logits, &mut IntegerChoice::Greatest)
-                    .map_err(|error| format!("choice: {error}"))?;
-                let greatest = (0..logits.len())
-                    .fold(0, |best, index| if logits[index] > logits[best] { index } else { best });
-                if chosen.index() != greatest {
-                    return Err(refused!(
-                        "at position {position}: the choice is not the greatest logit"
-                    ));
-                }
-                next = format!(", next token {} (its first greatest logit)", chosen.index());
-                if let Some(float) = float_choice {
-                    let same = if float == chosen.index() { "the same" } else { "NOT the same" };
-                    next.push_str(&format!("; the float pass chooses {float}, {same}"));
-                }
-                generated.push(chosen);
-                fed.push(chosen);
-            }
-            let size = runner.session_size();
-            println!(
-                "position {position}, token {}: {} beta-steps in {:.1} s{next}, the logits the \
-             integer pass's; the session {} nodes, {} instructions, {} objects on the heap",
-                token.index(),
-                runner.session_metrics().beta_steps - before,
-                step.elapsed().as_secs_f64(),
-                size.nodes,
-                size.instructions,
-                size.heap_objects,
-            );
-            let metrics = runner.session_metrics();
-            println!(
-                "the heap so far: {} objects at the most, {} surviving a collection at the most, \
-             {} collections",
-                metrics.peak_heap_objects, metrics.peak_survivors, metrics.collections
-            );
-            memory("after the step");
-        }
-        if let Some(pipeline) = &pipeline {
-            let text = |tokens: &[TokenId]| {
-                pipeline.decode(tokens).map_or_else(
-                    |error| format!("({error:?})"),
-                    |bytes| String::from_utf8_lossy(&bytes).into_owned(),
-                )
-            };
-            println!(
-                "the text: {:?} + {:?}, in {:.0} s",
-                text(&ids),
-                text(&generated),
-                started.elapsed().as_secs_f64()
-            );
-        }
-        let (journal, ledger) = runner.finish();
+        let float_forward = float_model.as_ref().map(FloatForward::new);
+        let models = (&integer, &weights, float_forward);
+        let run = (ids.as_slice(), generate, young);
+        let (journal, ledger) =
+            run_steps(&mut library, run, models, (rules, native), pipeline.as_ref())?;
+        let stored = ledger_path.as_ref().map(|path| (path, stored));
+        self.report(&journal, &ledger, stored, (&library, &weights), timelapse_options)
+    }
+
+    /// Says what the journal and the ledger hold, adds the ledger to the
+    /// stored one, lists the journal, writes the entries asked for and
+    /// draws the timelapse.
+    fn report(
+        &self,
+        journal: &Journal,
+        ledger: &Ledger,
+        stored: Option<(&String, Ledger)>,
+        (library, weights): (&Library, &ModelWeights),
+        timelapse_options: TimelapseOptions,
+    ) -> Result<(), Failure> {
+        let Self { list, suggested, entries, timelapse, .. } = self;
         let size = journal.size();
         let in_memory = size.entries * std::mem::size_of::<Entry>()
             + size.arguments * std::mem::size_of::<Argument>()
@@ -395,9 +294,8 @@ impl Token {
             "ledger: {applications} applications, {reduced} reduced, {agreed} agreed with the native \
          definition, {disagreed} disagreed"
         );
-        if let Some(path) = &ledger_path {
-            let mut stored = stored;
-            stored.absorb(&ledger);
+        if let Some((path, mut stored)) = stored {
+            stored.absorb(ledger);
             let mut text = Vec::new();
             stored.write(&mut text).map_err(|error| format!("{path}: {error}"))?;
             std::fs::write(path, text).map_err(|error| file_failed!("{path}: {error}"))?;
@@ -411,10 +309,10 @@ impl Token {
                 .map_err(failed)?;
             println!("listed {} entries in {path}", journal.len());
         }
-        let held = HeldTable::llama(&weights);
-        let sources = Sources { journal: &journal, library: &library, held: &held };
+        let held = HeldTable::llama(weights);
+        let sources = Sources { journal, library, held: &held };
         let mut unpacker = Unpacker::new(MachineOptions::DEFAULT);
-        for (what, entry) in suggestions(&journal) {
+        for (what, entry) in suggestions(journal) {
             let cost = journal.entry(entry).cost_in_run.map_or(0, |cost| cost.beta_steps);
             println!("suggested, {what}: entry {}, {cost} beta-steps", entry.index());
             if let Some(directory) = &suggested {
@@ -430,7 +328,7 @@ impl Token {
             write_entry(&mut unpacker, sources, EntryIndex::new(*entry), path)?;
         }
         if let Some(directory) = &timelapse {
-            let total = run_beta_steps(&journal);
+            let total = run_beta_steps(journal);
             let _ = reset_peak();
             let path = std::path::Path::new(directory);
             let costs = write_frames(&mut unpacker, sources, timelapse_options, path, |index, cost| {
@@ -449,6 +347,134 @@ impl Token {
         }
         Ok(())
     }
+}
+
+/// Runs the integer pass's steps on the library's components, natively
+/// until the positions measured, checking every measured step's logits
+/// against the native integer pass and its choice against the float
+/// pass's, if one is given; the run's journal and ledger.
+fn run_steps(
+    library: &mut Library,
+    (ids, generate, young): (&[TokenId], usize, Option<usize>),
+    (integer, weights, mut float_forward): (&IntegerModel, &ModelWeights, Option<FloatForward<'_>>),
+    (mut rules, native): (ComponentPolicy, Vec<(String, TermDigest)>),
+    pipeline: Option<&Pipeline>,
+) -> Result<(Journal, Ledger), Failure> {
+    let measuring = Rc::new(Cell::new(false));
+    let policy = {
+        let measuring = Rc::clone(&measuring);
+        move |identity: &ComponentIdentity| {
+            let earned = || {
+                native
+                    .iter()
+                    .any(|(name, digest)| name == identity.name && *digest == identity.digest)
+            };
+            if !measuring.get() || earned() { Stage::Native } else { rules.stage(identity) }
+        }
+    };
+    let forward = ModelForward::new(weights);
+    let collection = young.map_or(CollectionPolicy::DEFAULT, |young_objects| CollectionPolicy {
+        young_objects,
+        ..CollectionPolicy::DEFAULT
+    });
+    let options = RunOptions { collection, ..RunOptions::DEFAULT };
+    let mut runner = Runner::new(library, forward, None, policy, options);
+    let mut check = IntegerForward::new(integer);
+    memory("the library and the run made");
+    // With a generation every step is reduced; without one, the last.
+    let steps = if generate > 0 { ids.len() + generate - 1 } else { ids.len() };
+    let mut fed = ids.to_vec();
+    let mut generated = Vec::new();
+    let started = Instant::now();
+    for position in 0..steps {
+        let token = fed[position];
+        let choosing = position + 1 >= ids.len();
+        measuring.set(generate > 0 || position + 1 == ids.len());
+        if !measuring.get() {
+            runner.step(token).map_err(|error| format!("at {position}: {error}"))?;
+            check.step(token).map_err(|error| format!("at {position}: {error}"))?;
+            if let Some(forward) = &mut float_forward {
+                forward.step(token).map_err(|error| format!("float, at {position}: {error}"))?;
+            }
+            continue;
+        }
+        if position > 0 && generate == 0 {
+            println!("{position} positions natively in {:.1} s", started.elapsed().as_secs_f64());
+        }
+        let _ = reset_peak();
+        let before = runner.session_metrics().beta_steps;
+        let step = Instant::now();
+        let logits = runner.step(token).map_err(|error| format!("at {position}: {error}"))?;
+        let expected = check.step(token).map_err(|error| format!("at {position}: {error}"))?;
+        let expected: Vec<Integer> = expected.iter().map(|&x| Integer::from(x)).collect();
+        if logits != expected {
+            return Err(check_failed!(
+                "at position {position}: the logits differ from the integer pass"
+            ));
+        }
+        let float_choice = match &mut float_forward {
+            Some(forward) => {
+                let logits = forward
+                    .step(token)
+                    .map_err(|error| format!("float, at {position}: {error}"))?;
+                argmax(logits)
+            }
+            None => None,
+        };
+        let mut next = String::new();
+        if choosing {
+            let chosen = runner
+                .choose(&logits, &mut IntegerChoice::Greatest)
+                .map_err(|error| format!("choice: {error}"))?;
+            let greatest = (0..logits.len())
+                .fold(0, |best, index| if logits[index] > logits[best] { index } else { best });
+            if chosen.index() != greatest {
+                return Err(refused!(
+                    "at position {position}: the choice is not the greatest logit"
+                ));
+            }
+            next = format!(", next token {} (its first greatest logit)", chosen.index());
+            if let Some(float) = float_choice {
+                let same = if float == chosen.index() { "the same" } else { "NOT the same" };
+                next.push_str(&format!("; the float pass chooses {float}, {same}"));
+            }
+            generated.push(chosen);
+            fed.push(chosen);
+        }
+        let size = runner.session_size();
+        println!(
+            "position {position}, token {}: {} beta-steps in {:.1} s{next}, the logits the \
+         integer pass's; the session {} nodes, {} instructions, {} objects on the heap",
+            token.index(),
+            runner.session_metrics().beta_steps - before,
+            step.elapsed().as_secs_f64(),
+            size.nodes,
+            size.instructions,
+            size.heap_objects,
+        );
+        let metrics = runner.session_metrics();
+        println!(
+            "the heap so far: {} objects at the most, {} surviving a collection at the most, \
+         {} collections",
+            metrics.peak_heap_objects, metrics.peak_survivors, metrics.collections
+        );
+        memory("after the step");
+    }
+    if let Some(pipeline) = pipeline {
+        let text = |tokens: &[TokenId]| {
+            pipeline.decode(tokens).map_or_else(
+                |error| format!("({error:?})"),
+                |bytes| String::from_utf8_lossy(&bytes).into_owned(),
+            )
+        };
+        println!(
+            "the text: {:?} + {:?}, in {:.0} s",
+            text(ids),
+            text(&generated),
+            started.elapsed().as_secs_f64()
+        );
+    }
+    Ok(runner.finish())
 }
 
 /// The components of `names` that `stored` holds the evidence for, as the
