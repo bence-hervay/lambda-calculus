@@ -1074,12 +1074,8 @@ proptest! {
 
 mod lookup_rows {
     use super::*;
-    use crate::number::Integer;
+    use crate::number::{Integer, integers};
     use crate::typed::LookupRow;
-
-    fn integers(weights: &[i64]) -> Vec<Integer> {
-        weights.iter().map(|&weight| Integer::from(weight)).collect()
-    }
 
     /// The end of a row of two digits.
     const END: &str = "(λt a b k f. f a b)";
@@ -1163,12 +1159,8 @@ mod lookup_rows {
 
 mod ternary_rows {
     use super::*;
-    use crate::number::Integer;
+    use crate::number::{Integer, integers};
     use crate::typed::TernaryRow;
-
-    fn integers(weights: &[i64]) -> Vec<Integer> {
-        weights.iter().map(|&weight| Integer::from(weight)).collect()
-    }
 
     const MINUS: &str = "(λa b c. a)";
     const ZERO: &str = "(λa b c. b)";

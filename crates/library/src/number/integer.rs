@@ -233,3 +233,8 @@ impl FromStr for Integer {
         Ok(Self::from_sign_and_magnitude(negative, magnitude))
     }
 }
+
+/// `values` as integers of any size.
+pub(crate) fn integers(values: &[i64]) -> Vec<Integer> {
+    values.iter().map(|&value| Integer::from(value)).collect()
+}

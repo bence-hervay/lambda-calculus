@@ -127,6 +127,7 @@ use crate::component_group;
 use crate::components::Naming;
 use crate::components::integer::accumulator::{FormedMatrix, ProductForm, WeightRow};
 use crate::library::Library;
+use crate::number::integers;
 use crate::number::{Integer, Natural};
 use crate::reference::native::{binary, curried, ternary, unary};
 use crate::reference::{IntoReference, ReferenceOverflow, Specified, Supply, projections};
@@ -394,11 +395,6 @@ fn formed_rows_and_vectors(
 
 /// Rows of entries, or vectors.
 type Entries<'a> = &'a [&'a [i64]];
-
-/// `values` as integers.
-fn integers(values: &[i64]) -> Vec<Integer> {
-    values.iter().map(|&value| Integer::from(value)).collect()
-}
 
 /// The columns of a matrix as rows.
 fn transposed<T: Clone, const M: usize, const N: usize>(matrix: &[[T; N]; M]) -> [[T; M]; N] {

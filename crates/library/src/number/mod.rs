@@ -55,6 +55,7 @@ pub(crate) use self::compact::CompactIntegers;
 pub use self::float::exponential::FixedExponential;
 pub use self::float::{FloatDefect, FloatParts, Floating, RoundingDirection};
 pub use self::integer::Integer;
+pub(crate) use self::integer::integers;
 pub use self::natural::Natural;
 
 /// A number that is too large for, or of the wrong sign for, the machine

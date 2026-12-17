@@ -17,12 +17,9 @@ use crate::evaluation::{
 };
 use crate::library::Library;
 use crate::number::Integer;
+use crate::number::integers;
 use crate::reference::Specified;
 use crate::typed::{Boolean, List, LookupRow, Pair, Signed, TernaryRow};
-
-fn integers(values: &[i64]) -> Vec<Integer> {
-    values.iter().map(|&value| Integer::from(value)).collect()
-}
 
 fn rows(values: &[&[i64]]) -> Vec<Vec<Integer>> {
     values.iter().map(|row| integers(row)).collect()

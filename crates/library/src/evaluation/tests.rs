@@ -16,6 +16,7 @@ use super::{
 use crate::components::data::matrix::{RowApply, apply_by_rows};
 use crate::components::model::llama::{Multiplier, RescaledRows, Rescaling, WeightMatrix};
 use crate::encoding::{DecodeError, Encoding};
+use crate::number::integers;
 use crate::number::{Integer, Natural};
 use crate::typed::{List, Signature, Signed, TermType, Typed};
 use crate::{Library, StandardLibrary};
@@ -100,10 +101,6 @@ impl Component for Apply {
             })
             .collect()
     }
-}
-
-fn integers(values: &[i64]) -> Vec<Integer> {
-    values.iter().map(|&value| Integer::from(value)).collect()
 }
 
 /// A stage for every application, whatever the component.

@@ -122,6 +122,7 @@ use crate::components::Naming;
 use crate::components::control::generate::{ShowType, ShownRest};
 use crate::evaluation::{Held, HeldName, Kept, SharedValue, TermCell, native};
 use crate::library::Library;
+use crate::number::integers;
 use crate::number::{Integer, Natural};
 use crate::reference::native::{binary, curried, ternary, unary};
 use crate::reference::{Specified, Supply};
@@ -398,11 +399,6 @@ crate::component_group! {
         >
         => curried(step::drawn_shown::<S>),
         checked with step::drawn_shows;
-}
-
-/// `values` as integers.
-fn integers(values: &[i64]) -> Vec<Integer> {
-    values.iter().map(|&value| Integer::from(value)).collect()
 }
 
 /// A matrix of `rows` with the multipliers `(m, s)`.

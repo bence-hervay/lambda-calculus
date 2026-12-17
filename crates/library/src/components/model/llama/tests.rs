@@ -19,6 +19,7 @@ use crate::evaluation::{
     Passed, SharedValue, Stage, Staged, StagedError, TermCell, native,
 };
 use crate::library::Library;
+use crate::number::integers;
 use crate::number::{Integer, Natural};
 use crate::reference::Specified;
 use crate::testing::FUEL;
@@ -90,10 +91,6 @@ fn unheld(layer: &HeldLayer) -> LayerWeights {
         up: layer.up.value().clone(),
         down: layer.down.value().clone(),
     }
-}
-
-fn integers(values: &[i64]) -> Vec<Integer> {
-    values.iter().map(|&value| Integer::from(value)).collect()
 }
 
 fn multiplier(multiplier: u64, shift: u64) -> Multiplier {
