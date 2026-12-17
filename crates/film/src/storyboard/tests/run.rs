@@ -403,3 +403,16 @@ fn a_run_s_term_takes_colours_for_its_regions_and_a_tone() {
     assert_eq!(Tone::gamma(0.5).unwrap().light(0.25), 0.5);
     assert_eq!(Tone::LINEAR.light(0.25), 0.25);
 }
+
+#[test]
+fn a_run_s_files_are_kept_as_the_storyboard_names_them() {
+    // Relative, to be found under a directory of models; the home
+    // directory for `~/`.
+    let stories = &crate::storyboard::stories().runs[0];
+    assert_eq!(stories.model, std::path::Path::new("stories260K/stories260K.bin"));
+    assert_eq!(stories.tokenizer, std::path::Path::new("stories260K/tok512.bin"));
+    let run = "run r\n    model ~/m.bin\n    tokenizer t.bin\n";
+    let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap());
+    let spec = &read(&format!("{FILM}{run}shot a 1s\n")).unwrap().runs[0];
+    assert_eq!(spec.model, home.join("m.bin"));
+}

@@ -6,13 +6,16 @@
 //! ```sh
 //! cargo run --release -p lambda-film --example run -- STORYBOARD RUN [STEPS,STEPS,…]
 //! ```
+//!
+//! The files a run names by relative paths are under `$LAMBDA_MODELS`, or
+//! the current directory if it is not set.
 
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::time::Instant;
 
 use lambda_diagram::{Layouter, Style};
-use lambda_film::source::{RecordedRun, RunTerm, RunTermOptions};
+use lambda_film::source::{RecordOptions, RecordedRun, RunTerm, RunTermOptions};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
@@ -27,7 +30,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .find(|run| &run.name == name)
         .ok_or_else(|| format!("{path} has no run called {name}"))?;
     let started = Instant::now();
-    let run = Rc::new(RecordedRun::new(spec)?);
+    let models = std::env::var_os("LAMBDA_MODELS").map(std::path::PathBuf::from);
+    let options = RecordOptions { models: models.as_deref(), ..RecordOptions::default() };
+    let run = Rc::new(RecordedRun::new_with(spec, options)?);
     println!(
         "{} tokens in {:.1} s: {:?}",
         run.tokens().len(),

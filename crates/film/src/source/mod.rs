@@ -8,6 +8,7 @@ mod run;
 mod stepped;
 
 use std::fmt;
+use std::path::PathBuf;
 
 use lambda_syntax::named::Definitions;
 use lambda_term::{TermId, TermStore};
@@ -17,8 +18,8 @@ use crate::storyboard::BeatPosition;
 pub use self::machine::{MachineSourceOptions, MachineStepLimit, MachineTerm};
 pub use self::ribbon::Ribbon;
 pub use self::run::{
-    BlockLevel, BlockPlace, Blocks, PageNumber, RecordOptions, RecordedRun, RunPage, RunStage,
-    RunTerm, RunTermOptions, SavedRunUse,
+    BlockLevel, BlockPlace, Blocks, PageNumber, RecordOptions, RecordedRun, RunFile, RunPage,
+    RunStage, RunTerm, RunTermOptions, SavedRunUse, run_file_path,
 };
 pub use self::stepped::{StepLimit, SteppedTerm, read_term};
 
@@ -51,6 +52,17 @@ pub enum SourceError {
         /// What went wrong.
         message: String,
     },
+    /// A file a run reads is not where it was looked for.
+    MissingFile {
+        /// The run.
+        run: String,
+        /// Which of its files.
+        file: RunFile,
+        /// The file as the storyboard names it.
+        written: PathBuf,
+        /// Where it was looked for.
+        looked_at: PathBuf,
+    },
     /// A run's term or page is marked by what the run tracks, never by
     /// a term read for it.
     NoText,
@@ -82,6 +94,13 @@ impl fmt::Display for SourceError {
             ),
             Self::Step(message) => write!(formatter, "a beta-step: {message}"),
             Self::Run { stage, message } => write!(formatter, "a run, {stage}: {message}"),
+            Self::MissingFile { run, file, written, looked_at } => write!(
+                formatter,
+                "the run \"{run}\" reads its {file}, {}, which is not at {}: download it \
+                 there, or name the directory of models that holds it",
+                written.display(),
+                looked_at.display()
+            ),
             Self::NoText => {
                 formatter.write_str("a run is marked by what it tracks, not by terms read for it")
             }

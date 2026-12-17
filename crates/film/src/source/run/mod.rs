@@ -19,6 +19,7 @@
 //! start, which costs the beta-steps before that frame once.
 
 mod blocks;
+mod files;
 mod page;
 mod term;
 
@@ -51,6 +52,8 @@ use super::SourceError;
 use crate::storyboard::RunSpec;
 
 pub use self::blocks::{BlockLevel, BlockPlace, Blocks};
+use self::files::read_run_file;
+pub use self::files::{RunFile, run_file_path};
 pub use self::page::{PageNumber, RunPage};
 pub use self::term::{RunTerm, RunTermOptions};
 
@@ -92,6 +95,9 @@ pub struct RecordOptions<'a> {
     /// there by the same program from the same files and spec, and saved
     /// there once made if it was not.
     pub saved_runs: Option<&'a Path>,
+    /// The directory of models a run's files named by relative paths are
+    /// under, as [`run_file_path`] says; the current directory if none.
+    pub models: Option<&'a Path>,
 }
 
 /// What became of a run's saved copy.
@@ -161,20 +167,21 @@ impl fmt::Debug for RecordedRun {
 }
 
 impl RecordedRun {
-    /// Runs `spec`: reads its files, holds the model in the standard
-    /// library, and runs the loop that shows its text, staged under its
-    /// policy and journaled.
+    /// Runs `spec`: reads its files, relative paths from the current
+    /// directory, holds the model in the standard library, and runs the
+    /// loop that shows its text, staged under its policy and journaled.
     ///
     /// # Errors
     ///
-    /// Fails if a file cannot be read or is malformed, if a constant is too
-    /// large to hold, or if the run stops.
+    /// Fails if a file is missing, cannot be read or is malformed, if a
+    /// constant is too large to hold, or if the run stops.
     pub fn new(spec: &RunSpec) -> Result<Self, SourceError> {
         Self::new_with(spec, RecordOptions::default())
     }
 
-    /// Runs `spec` as [`new`](Self::new) does, or reads the run from the
-    /// directory of saved runs `options` gives, where the same program
+    /// Runs `spec` as [`new`](Self::new) does, its files under the
+    /// directory of models `options` gives, or reads the run from the
+    /// directory of saved runs it gives, where the same program
     /// saved it from the same files and spec, its paths and name aside;
     /// and saves it there once made. A saved copy that cannot be read, or
     /// a run that cannot be saved, is not an error: the run is made, and
@@ -184,13 +191,11 @@ impl RecordedRun {
     ///
     /// Fails as [`new`](Self::new) does.
     pub fn new_with(spec: &RunSpec, options: RecordOptions<'_>) -> Result<Self, SourceError> {
-        let read = |path: &Path| {
-            std::fs::read(path).map_err(|error| SourceError::Run {
-                stage: RunStage::Read,
-                message: format!("{}: {error}", path.display()),
-            })
+        let read = |file: RunFile, written: &Path| {
+            read_run_file((&spec.name, file), written, options.models)
         };
-        let (model_bytes, tokenizer_bytes) = (read(&spec.model)?, read(&spec.tokenizer)?);
+        let model_bytes = read(RunFile::Model, &spec.model)?;
+        let tokenizer_bytes = read(RunFile::Tokenizer, &spec.tokenizer)?;
         // The run's key: the files' bytes, every other part of the spec but
         // its name, and the program, whose library and machine make it.
         let key = options.saved_runs.map(|_| {

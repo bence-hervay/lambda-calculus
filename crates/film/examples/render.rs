@@ -7,6 +7,7 @@
 //! cargo run --release -p lambda-film --example render -- STORYBOARD --stills 0,90,180 DIRECTORY
 //! cargo run --release -p lambda-film --example render -- STORYBOARD OUT.mp4 --smaller 2 --rate 20
 //! cargo run --release -p lambda-film --example render -- STORYBOARD OUT.mp4 --larger 2
+//! cargo run --release -p lambda-film --example render -- crates/film/storyboards/stories.film stories.mp4 --models ~/models
 //! ```
 //!
 //! `--frames A..B` makes frames `A` to `B − 1` only, having sought frame
@@ -21,8 +22,11 @@
 //! every time kept in seconds; frames are counted at the rate drawn.
 //! `--saved-runs DIRECTORY` reads each run from its saved copy there, if
 //! the same program saved it from the same files, and saves it there once
-//! made. Options come in any order after the storyboard, and any other
-//! word is refused.
+//! made. `--models DIRECTORY` is where the files a run names by relative
+//! paths are, such as `stories260K/stories260K.bin`; without it,
+//! `$LAMBDA_MODELS` if it is set, and the current directory if not.
+//! Options come in any order after the storyboard, and any other word is
+//! refused.
 //! Every run states what each frame cost; its first line is the film's
 //! frames, size and rate as drawn, and the time it took to set up.
 
@@ -32,12 +36,18 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use lambda_film::output::{VideoOptions, VideoWriter, write_png};
+use lambda_film::source::SourceError;
 use lambda_film::storyboard::{EnlargeOptions, FrameSize, PreviewOptions};
 use lambda_film::time::{FrameIndex, FrameRate};
-use lambda_film::{Director, DirectorOptions, read};
+use lambda_film::{Director, DirectorOptions, FilmError, read};
 
 const USAGE: &str = "usage: render STORYBOARD (OUT.mp4 [--frames A..B] | --stills N,N,… DIRECTORY) \
-                     [--smaller N | --larger N] [--rate R] [--saved-runs DIRECTORY]";
+                     [--smaller N | --larger N] [--rate R] [--saved-runs DIRECTORY] \
+                     [--models DIRECTORY]";
+
+/// The variable that names the directory of models when `--models` does
+/// not.
+const MODELS_VARIABLE: &str = "LAMBDA_MODELS";
 
 /// What the command line asks for.
 struct Request<'a> {
@@ -47,6 +57,7 @@ struct Request<'a> {
     size: Size,
     rate: Option<FrameRate>,
     saved_runs: Option<&'a Path>,
+    models: Option<&'a Path>,
 }
 
 /// What size the film is drawn at.
@@ -70,8 +81,8 @@ enum Output<'a> {
 fn parse(arguments: &[String]) -> Result<Request<'_>, String> {
     let mut words = arguments.iter().map(String::as_str);
     let storyboard = words.next().ok_or(USAGE)?;
-    let (mut video, mut stills, mut frames, mut rate, mut saved_runs) =
-        (None, None, None, None, None);
+    let (mut video, mut stills, mut frames, mut rate, mut saved_runs, mut models) =
+        (None, None, None, None, None, None);
     let mut size = Size::Own;
     let count = |text: &str, what: &str| {
         text.parse::<u32>().map_err(|_| format!("not {what}: {text}\n{USAGE}"))
@@ -107,6 +118,7 @@ fn parse(arguments: &[String]) -> Result<Request<'_>, String> {
                 rate = Some(FrameRate::new(frames));
             }
             "--saved-runs" => saved_runs = Some(Path::new(value("a directory")?)),
+            "--models" => models = Some(Path::new(value("a directory")?)),
             option if option.starts_with("--") => {
                 return Err(format!("unknown option {option}\n{USAGE}"));
             }
@@ -120,7 +132,7 @@ fn parse(arguments: &[String]) -> Result<Request<'_>, String> {
         (None, Some(_), Some(_)) => return Err(format!("--frames is for a video\n{USAGE}")),
         (Some(_), Some(_), _) | (None, None, _) => return Err(USAGE.into()),
     };
-    Ok(Request { storyboard, output, frames, size, rate, saved_runs })
+    Ok(Request { storyboard, output, frames, size, rate, saved_runs, models })
 }
 
 fn run(arguments: &[String]) -> Result<(), String> {
@@ -145,9 +157,15 @@ fn run(arguments: &[String]) -> Result<(), String> {
     }
     let (size, rate) = (storyboard.film.size, storyboard.film.rate);
     let started = Instant::now();
-    let options = DirectorOptions { saved_runs: request.saved_runs };
-    let mut director =
-        Director::new_with(storyboard, options).map_err(|error| error.to_string())?;
+    let variable = std::env::var_os(MODELS_VARIABLE).map(std::path::PathBuf::from);
+    let models = request.models.or(variable.as_deref());
+    let options = DirectorOptions { saved_runs: request.saved_runs, models };
+    let mut director = Director::new_with(storyboard, options).map_err(|error| match error {
+        FilmError::Source { error: SourceError::MissingFile { .. }, .. } => {
+            format!("{error}\n(the directory of models: --models DIRECTORY or ${MODELS_VARIABLE})")
+        }
+        _ => error.to_string(),
+    })?;
     let frames = director.frames();
     eprintln!(
         "{frames} frames of {}x{} at {}; set up in {:.2} s",

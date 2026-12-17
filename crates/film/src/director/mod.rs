@@ -57,6 +57,9 @@ pub struct DirectorOptions<'a> {
     /// A directory of saved runs, which each run is read from if it was
     /// saved there, and saved in once made if it was not.
     pub saved_runs: Option<&'a std::path::Path>,
+    /// The directory of models the files of a run named by relative paths
+    /// are under; the current directory if none.
+    pub models: Option<&'a std::path::Path>,
 }
 
 /// The reduction of `term` in `store` by `engine`.
@@ -133,7 +136,7 @@ impl Director {
         storyboard: Storyboard,
         options: DirectorOptions<'_>,
     ) -> Result<Self, FilmError> {
-        let record = RecordOptions { saved_runs: options.saved_runs };
+        let record = RecordOptions { saved_runs: options.saved_runs, models: options.models };
         let needs_library = storyboard.layers.iter().any(|layer| {
             matches!(layer.source, SourceSpec::Term { .. } | SourceSpec::Exhibit { .. })
         });
@@ -565,6 +568,29 @@ mod examples {
 mod tests {
     use super::examples::{drawn, two_shots};
     use super::*;
+
+    #[test]
+    fn a_run_whose_model_is_not_under_the_models_directory_says_where_it_was_looked_for() {
+        let storyboard = crate::storyboard::read(
+            "film 64x36 10fps\nrun stories\n    model stories260K/stories260K.bin\n    \
+             tokenizer stories260K/tok512.bin\nshot a 1s\nlayer a/run\n    source run stories\n",
+        )
+        .unwrap();
+        let models = std::env::temp_dir().join("lambda-film-no-models-here");
+        let options = DirectorOptions { models: Some(&models), ..DirectorOptions::default() };
+        let Err(FilmError::Source { error, .. }) = Director::new_with(storyboard, options) else {
+            panic!("the run has no files");
+        };
+        assert_eq!(
+            error,
+            SourceError::MissingFile {
+                run: "stories".into(),
+                file: crate::source::RunFile::Model,
+                written: "stories260K/stories260K.bin".into(),
+                looked_at: models.join("stories260K/stories260K.bin"),
+            }
+        );
+    }
 
     #[test]
     fn a_shot_that_fades_out_is_black_on_its_last_frame_and_untouched_before_its_fade() {

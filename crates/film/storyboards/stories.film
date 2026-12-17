@@ -76,9 +76,14 @@ palette
     variable 0  argument 220
     value 215  operation 0  result 120
 
+-- The run's files are those of karpathy/tinyllamas on Hugging Face,
+-- stories260K/stories260K.bin and stories260K/tok512.bin, llama2.c's
+-- smallest model and its tokenizer, kept in a directory of models as they
+-- are named there: render finds them under --models DIRECTORY, or
+-- $LAMBDA_MODELS.
 run stories
-    model      ~/untrusted-models/stories260K/stories260K.bin
-    tokenizer  ~/untrusted-models/stories260K/tok512.bin
+    model      stories260K/stories260K.bin
+    tokenizer  stories260K/tok512.bin
     prompt     "Once upon a time,"
     tokens     40
     window     64,8
