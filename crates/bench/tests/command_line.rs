@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use lambda_bench::Error;
-use lambda_bench::command::{ArgumentError, Status, execute_on};
+use lambda_bench::command::{Status, execute_on};
 use lambda_bench::report::Format;
 use lambda_bench::workload::terms::Builder;
 use lambda_bench::workload::{self, Engine, Expectation, Family, Size, Workload};
@@ -59,28 +59,30 @@ fn scratch_file(name: &str) -> PathBuf {
 fn help_names_every_option_and_format() {
     let ran = run(&["--help"]);
     assert_eq!(ran.status.ok(), Some(Status::Succeeded));
-    assert!(ran.output.contains("Usage: lambda-bench [options]"), "{}", ran.output);
+    assert!(ran.output.contains("Usage: lambda-bench [OPTIONS]"), "{}", ran.output);
     for option in [
         "--list",
-        "--filter <text>",
+        "--filter <TEXT>",
         "--quick",
-        "--size <n>",
-        "--repetitions <n>",
-        "--quiet <n>",
-        "--maximum-time <s>",
-        "--warm-up <n>",
-        "--minimum-time <ms>",
-        "--format <name>",
-        "--json <path>",
-        "--markdown <path>",
-        "--collection-minimum <n>",
-        "--collection-growth <n>",
-        "--before <path>",
-        "--after <path>",
-        "--reference <path>",
+        "--size <N>",
+        "--repetitions <N>",
+        "--quiet <N>",
+        "--maximum-time <SECONDS>",
+        "--warm-up <N>",
+        "--minimum-time <MILLISECONDS>",
+        "--format <NAME>",
+        "--json <PATH>",
+        "--markdown <PATH>",
+        "--collection-minimum <N>",
+        "--collection-growth <N>",
+        "--collection-young <N|whole>",
+        "--machine-memory <NAME>",
+        "--before <PATH>",
+        "--after <PATH>",
+        "--reference <PATH>",
         "--help",
     ] {
-        assert!(ran.output.contains(&format!("\n  {option} ")), "{option} in {}", ran.output);
+        assert!(ran.output.contains(&format!("{option} ")), "{option} in {}", ran.output);
     }
     for format in Format::ALL {
         assert!(ran.output.contains(format.name()), "{format}");
@@ -88,6 +90,7 @@ fn help_names_every_option_and_format() {
     for family in Family::ALL {
         assert!(ran.output.contains(family.name()), "{family}");
     }
+    assert!(ran.output.contains("Example:"), "{}", ran.output);
     assert!(ran.progress.is_empty());
 }
 
@@ -113,19 +116,17 @@ fn list_shows_every_workload_or_those_the_filters_select() {
 fn an_argument_the_command_does_not_know_is_an_error_and_nothing_is_measured() {
     let ran = run(&["--quick", "--fast"]);
     let error = ran.status.unwrap_err();
-    assert!(
-        matches!(&error, Error::Arguments(ArgumentError::UnknownOption(option)) if option == "--fast"),
-        "{error:?}"
-    );
-    assert_eq!(error.to_string(), "unknown option `--fast`");
+    assert!(matches!(&error, Error::Arguments(_)), "{error:?}");
+    assert!(error.to_string().starts_with("error: unexpected argument '--fast'"), "{error}");
+    assert_eq!(error.code(), 2);
     assert!(ran.output.is_empty() && ran.progress.is_empty());
 
     let error = run(&["--repetitions"]).status.unwrap_err();
-    assert_eq!(error.to_string(), "`--repetitions` needs a value");
+    assert!(error.to_string().contains("a value is required for '--repetitions <N>'"), "{error}");
     let error = run(&["--repetitions", "none"]).status.unwrap_err();
-    assert_eq!(error.to_string(), "`--repetitions` takes a whole number of at least 1, not `none`");
+    assert!(error.to_string().contains("invalid value 'none' for '--repetitions <N>'"), "{error}");
     let error = run(&["--quick", "--size", "4"]).status.unwrap_err();
-    assert_eq!(error.to_string(), "`--quick` and `--size` cannot be combined");
+    assert!(error.to_string().contains("cannot be used with"), "{error}");
 }
 
 #[test]
@@ -258,9 +259,9 @@ fn a_run_that_waits_for_quiet_repetitions_says_so_in_its_report() {
     assert!(json.output.contains("\"maximum_seconds\": 0.000000000,"), "{}", json.output);
 
     let error = run(&["--quiet", "0"]).status.unwrap_err();
-    assert_eq!(error.to_string(), "`--quiet` takes a whole number of at least 1, not `0`");
+    assert!(error.to_string().contains("invalid value '0' for '--quiet <N>'"), "{error}");
     let error = run(&["--maximum-time", "5"]).status.unwrap_err();
-    assert_eq!(error.to_string(), "`--maximum-time` needs `--quiet` as well");
+    assert!(error.to_string().contains("--quiet <N>"), "{error}");
 }
 
 /// Measures the workloads the filter selects, quickly, into a JSON file of
@@ -340,6 +341,7 @@ fn a_file_that_is_no_report_is_an_error_that_names_it_and_says_where() {
     let error = run(&["--before", &good, "--after", missing]).status.unwrap_err();
     assert!(matches!(error, Error::Read { .. }), "{error:?}");
     assert!(error.to_string().starts_with(&format!("cannot read `{missing}`: ")), "{error}");
+    assert_eq!(error.code(), 4);
 
     let truncated = scratch_file("compare_truncated.json");
     let text = std::fs::read_to_string(&good).unwrap();
@@ -347,6 +349,7 @@ fn a_file_that_is_no_report_is_an_error_that_names_it_and_says_where() {
     let truncated = truncated.to_str().unwrap();
     let error = run(&["--before", truncated, "--after", &good]).status.unwrap_err();
     assert!(matches!(error, Error::Record { .. }), "{error:?}");
+    assert_eq!(error.code(), 1);
     let message = error.to_string();
     assert!(message.starts_with(&format!("cannot compare `{truncated}`: it is not JSON: line ")));
     assert!(message.contains("the text ends where"), "{message}");
@@ -364,9 +367,9 @@ fn a_file_that_is_no_report_is_an_error_that_names_it_and_says_where() {
     );
 
     let error = run(&["--before", &good, "--after", &good, "--quick"]).status.unwrap_err();
-    assert_eq!(error.to_string(), "`--before` and `--quick` cannot be combined");
+    assert!(error.to_string().contains("cannot be used with"), "{error}");
     let error = run(&["--before", &good]).status.unwrap_err();
-    assert_eq!(error.to_string(), "`--before` needs `--after` as well");
+    assert!(error.to_string().contains("--after <PATH>"), "{error}");
 
     for path in [good.as_str(), truncated, other] {
         std::fs::remove_file(path).unwrap();
@@ -485,6 +488,7 @@ fn a_reference_that_is_not_nf_is_an_error_and_nothing_is_measured() {
     let ran = run_on(vec![square("church/square", 4)], &["--reference", &impostor, "--quick"]);
     let error = ran.status.unwrap_err();
     assert!(matches!(error, Error::Reference(_)), "{error:?}");
+    assert_eq!(error.code(), 1);
     assert_eq!(
         error.to_string(),
         format!("`{impostor}` printed `hello` for the identity, not `\\0`: it is not Tromp's nf")
@@ -500,4 +504,5 @@ fn a_reference_that_is_not_nf_is_an_error_and_nothing_is_measured() {
         message.starts_with(&format!("`{missing}` does not run: it ended with exit status: 127")),
         "{message}"
     );
+    assert_eq!(error.code(), 4);
 }

@@ -1,10 +1,16 @@
-//! Reading the command line.
+//! Reading the command line, with clap.
 
+use std::ffi::OsString;
 use std::fmt;
 use std::path::PathBuf;
 use std::str::FromStr;
 use std::time::Duration;
 
+use clap::builder::{PossibleValuesParser, TypedValueParser};
+use clap::error::ErrorKind;
+use clap::{ColorChoice, CommandFactory, FromArgMatches, Parser};
+
+use super::usage;
 use crate::measure::{MachineMemory, MeasureOptions, Repetitions, SizeChoice};
 use crate::report::Format;
 use crate::workload::Size;
@@ -12,8 +18,8 @@ use crate::workload::Size;
 /// What the command line asks for.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Command {
-    /// Print how the command is used.
-    Help,
+    /// Print how the command is used: this text.
+    Help(String),
     /// List the workloads the filters select.
     List {
         /// The filters; see [`RunCommand::filters`].
@@ -75,102 +81,170 @@ pub struct CompareCommand {
     pub files: Vec<(Format, PathBuf)>,
 }
 
-/// A command line that cannot be understood.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub enum ArgumentError {
-    /// An argument that is not an option of the command.
-    UnknownOption(String),
-    /// An option that takes a value came last.
-    MissingValue {
-        /// The option.
-        option: &'static str,
-    },
-    /// The value of an option is not what the option takes.
-    InvalidValue {
-        /// The option.
-        option: &'static str,
-        /// The value it was given.
-        value: String,
-        /// What it takes.
-        expected: String,
-    },
-    /// Two options that cannot be combined.
-    Conflict {
-        /// One of the options.
-        first: &'static str,
-        /// The other.
-        second: &'static str,
-    },
-    /// An option that means something only together with another, which
-    /// was not given.
-    Requires {
-        /// The option that was given.
-        option: &'static str,
-        /// The one it needs.
-        other: &'static str,
-    },
+/// A command line that cannot be understood, as clap found it: an
+/// argument that is not an option, an option without its value or with a
+/// value it cannot take, or options that contradict each other or lack
+/// the one that gives them their meaning.
+#[derive(Debug)]
+pub struct ArgumentError(clap::Error);
+
+impl ArgumentError {
+    /// What kind of mistake it is.
+    #[must_use]
+    pub fn kind(&self) -> ErrorKind {
+        self.0.kind()
+    }
 }
 
 impl fmt::Display for ArgumentError {
+    /// clap's message, without styling: it begins `error:`, quotes the
+    /// usage, and ends in a line break.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::UnknownOption(argument) => write!(formatter, "unknown option `{argument}`"),
-            Self::MissingValue { option } => write!(formatter, "`{option}` needs a value"),
-            Self::InvalidValue { option, value, expected } => {
-                write!(formatter, "`{option}` takes {expected}, not `{value}`")
-            }
-            Self::Conflict { first, second } => {
-                write!(formatter, "`{first}` and `{second}` cannot be combined")
-            }
-            Self::Requires { option, other } => {
-                write!(formatter, "`{option}` needs `{other}` as well")
-            }
-        }
+        write!(formatter, "{}", self.0.render())
     }
 }
 
 impl std::error::Error for ArgumentError {}
 
-/// The options of the command, with what each takes and does. The usage
-/// text is printed from this list, so it cannot fall behind the parser.
-pub(super) const OPTIONS: [(&str, &str, &str); 20] = [
-    ("--list", "", "list the selected workloads instead of measuring them"),
-    ("--filter", "<text>", "select the workloads whose name contains <text>; may be repeated"),
-    ("--quick", "", "run each workload once at its quick size: a check, not a measurement"),
-    ("--size", "<n>", "run the selected workloads at size <n> instead of their own"),
-    ("--repetitions", "<n>", "timed repetitions per workload (default 7)"),
-    ("--quiet", "<n>", "instead: repeat each workload until <n> repetitions ran undisturbed"),
-    ("--maximum-time", "<s>", "with --quiet: give up on a workload after <s> seconds (default 60)"),
-    ("--warm-up", "<n>", "repetitions thrown away before the timed ones (default 1)"),
-    ("--minimum-time", "<ms>", "shortest repetition, in milliseconds (default 10)"),
-    ("--format", "<name>", "how the report is printed: see below (default table)"),
-    ("--json", "<path>", "also write the report as JSON to <path>"),
-    ("--markdown", "<path>", "also write the report as Markdown to <path>"),
-    ("--collection-minimum", "<n>", "machine: no collection below <n> heap objects"),
-    ("--collection-growth", "<n>", "machine: collect at <n> times the survivors, at least 2"),
-    (
-        "--collection-young",
-        "<n>|whole",
-        "machine: collect the young objects alone when <n> have been made, or never",
-    ),
-    (
-        "--machine-memory",
-        "<name>",
-        "machine: `fresh` for every run (default) or `kept` for all of a workload's runs",
-    ),
-    ("--before", "<path>", "measure nothing: compare the JSON report <path> with those of --after"),
-    (
-        "--after",
-        "<path>",
-        "the JSON report of the state after the change; like --before, repeatable",
-    ),
-    (
-        "--reference",
-        "<path>",
-        "measure the machine beside Tromp's nf at <path> and check their normal forms",
-    ),
-    ("--help", "", "print this text"),
+/// The options a comparison of reports cannot be combined with: those that
+/// say how to measure, and the reference, which is a measurement of its
+/// own.
+const MEASURING: [&str; 13] = [
+    "list",
+    "quick",
+    "size",
+    "repetitions",
+    "quiet",
+    "maximum_time",
+    "warm_up",
+    "minimum_time",
+    "collection_minimum",
+    "collection_growth",
+    "collection_young",
+    "machine_memory",
+    "reference",
 ];
+
+/// The command line as clap reads it.
+#[derive(Parser, Debug)]
+#[command(name = "lambda-bench", disable_version_flag = true)]
+struct Arguments {
+    /// List the selected workloads instead of measuring them
+    #[arg(long, help_heading = "Workloads")]
+    list: bool,
+    /// Select the workloads whose name contains TEXT; may be repeated
+    #[arg(long, value_name = "TEXT", help_heading = "Workloads")]
+    filter: Vec<String>,
+    /// Run each workload once at its quick size: a check, not a measurement
+    #[arg(long, conflicts_with = "size", help_heading = "Workloads")]
+    quick: bool,
+    /// Run the selected workloads at size N instead of their own
+    #[arg(long, value_name = "N", help_heading = "Workloads")]
+    size: Option<u64>,
+    /// Timed repetitions per workload [default: 7]
+    #[arg(
+        long,
+        value_name = "N",
+        value_parser = clap::value_parser!(u32).range(1..),
+        conflicts_with = "quiet",
+        help_heading = "Repetitions"
+    )]
+    repetitions: Option<u32>,
+    /// Instead: repeat each workload until N repetitions ran undisturbed
+    #[arg(
+        long,
+        value_name = "N",
+        value_parser = clap::value_parser!(u32).range(1..),
+        help_heading = "Repetitions"
+    )]
+    quiet: Option<u32>,
+    /// With --quiet: give up on a workload after SECONDS [default: 60]
+    #[arg(long, value_name = "SECONDS", requires = "quiet", help_heading = "Repetitions")]
+    maximum_time: Option<u64>,
+    /// Repetitions thrown away before the timed ones [default: 1]
+    #[arg(long, value_name = "N", help_heading = "Repetitions")]
+    warm_up: Option<u32>,
+    /// The shortest a repetition may be, in milliseconds [default: 10]
+    #[arg(long, value_name = "MILLISECONDS", help_heading = "Repetitions")]
+    minimum_time: Option<u64>,
+    /// How the report is printed
+    #[arg(
+        long,
+        value_name = "NAME",
+        default_value_t = Format::Table,
+        value_parser = choice::<Format>(Format::ALL.map(Format::name)),
+        help_heading = "Reports"
+    )]
+    format: Format,
+    /// Also write the report as JSON to PATH
+    #[arg(long, value_name = "PATH", help_heading = "Reports")]
+    json: Vec<PathBuf>,
+    /// Also write the report as Markdown to PATH
+    #[arg(long, value_name = "PATH", help_heading = "Reports")]
+    markdown: Vec<PathBuf>,
+    /// The machine collects no heap below N objects
+    #[arg(long, value_name = "N", help_heading = "Machine")]
+    collection_minimum: Option<usize>,
+    /// The machine collects at N times the survivors, at least 2
+    #[arg(long, value_name = "N", value_parser = at_least_two, help_heading = "Machine")]
+    collection_growth: Option<usize>,
+    /// The machine collects the young objects alone when N have been made, or never: `whole`
+    #[arg(long, value_name = "N|whole", value_parser = young, help_heading = "Machine")]
+    collection_young: Option<usize>,
+    /// A new machine for every run, or one kept for all of a workload's runs [default: fresh]
+    #[arg(
+        long,
+        value_name = "NAME",
+        value_parser = choice::<MachineMemory>(MachineMemory::ALL.map(MachineMemory::name)),
+        help_heading = "Machine"
+    )]
+    machine_memory: Option<MachineMemory>,
+    /// Measure nothing: compare the JSON report PATH with those of --after; may be repeated
+    #[arg(
+        long,
+        value_name = "PATH",
+        requires = "after",
+        conflicts_with_all = MEASURING,
+        help_heading = "Comparing"
+    )]
+    before: Vec<PathBuf>,
+    /// The JSON report of the state after the change; may be repeated
+    #[arg(long, value_name = "PATH", requires = "before", help_heading = "Comparing")]
+    after: Vec<PathBuf>,
+    /// Measure the machine beside Tromp's nf at PATH and check their normal forms
+    #[arg(long, value_name = "PATH", conflicts_with = "list", help_heading = "Comparing")]
+    reference: Option<PathBuf>,
+}
+
+/// A parser for a value that is one of the `names` of `Choice`, so that
+/// the help lists them and a wrong one is answered with them.
+fn choice<Choice>(
+    names: impl IntoIterator<Item = &'static str>,
+) -> impl TypedValueParser<Value = Choice>
+where
+    Choice: FromStr + Clone + Send + Sync + 'static,
+    Choice::Err: std::error::Error + Send + Sync + 'static,
+{
+    PossibleValuesParser::new(names.into_iter().collect::<Vec<_>>())
+        .try_map(|name| name.parse::<Choice>())
+}
+
+/// Reads a growth factor of the collection: a whole number of at least 2.
+fn at_least_two(value: &str) -> Result<usize, String> {
+    match value.parse() {
+        Ok(factor) if factor >= 2 => Ok(factor),
+        _ => Err("a whole number of at least 2".to_owned()),
+    }
+}
+
+/// Reads when the young objects are collected alone: after a number of
+/// them, or, as `whole`, never.
+fn young(value: &str) -> Result<usize, String> {
+    match value {
+        "whole" => Ok(usize::MAX),
+        _ => value.parse().map_err(|_| "a whole number, or `whole`".to_owned()),
+    }
+}
 
 /// Reads the arguments of the command, without the program's name.
 ///
@@ -180,182 +254,82 @@ pub(super) const OPTIONS: [(&str, &str, &str); 20] = [
 /// value or with a value it cannot take, and on options that contradict
 /// each other or lack the one that gives them their meaning.
 pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, ArgumentError> {
-    let mut arguments = arguments.into_iter();
-    let mut help = false;
-    let mut list = false;
-    let mut quick = false;
-    let mut filters = Vec::new();
-    let mut size = None;
-    let mut repetitions = None;
-    let mut quiet = None;
-    let mut maximum_time = None;
-    let mut warm_up = None;
-    let mut minimum_time = None;
-    let mut format = Format::default();
-    let mut files = Vec::new();
-    let mut collection_minimum = None;
-    let mut collection_growth = None;
-    let mut collection_young = None;
-    let mut machine_memory = None;
-    let mut before = Vec::new();
-    let mut after = Vec::new();
-    let mut reference = None;
-    // The first option that says how to measure, which a comparison of
-    // reports cannot be combined with.
-    let mut measuring: Option<&'static str> = None;
-
-    while let Some(argument) = arguments.next() {
-        let mut value =
-            |option: &'static str| arguments.next().ok_or(ArgumentError::MissingValue { option });
-        let option =
-            OPTIONS.iter().map(|(option, _, _)| *option).find(|option| *option == argument);
-        match argument.as_str() {
-            "--help" | "-h" => help = true,
-            "--list" => list = true,
-            "--quick" => quick = true,
-            "--filter" => filters.push(value("--filter")?),
-            "--size" => size = Some(Size::new(number("--size", &value("--size")?, 0)?)),
-            "--repetitions" => {
-                repetitions = Some(number("--repetitions", &value("--repetitions")?, 1)?);
-            }
-            "--quiet" => quiet = Some(number("--quiet", &value("--quiet")?, 1)?),
-            "--maximum-time" => {
-                let seconds: u64 = number("--maximum-time", &value("--maximum-time")?, 0)?;
-                maximum_time = Some(Duration::from_secs(seconds));
-            }
-            "--warm-up" => warm_up = Some(number("--warm-up", &value("--warm-up")?, 0)?),
-            "--minimum-time" => {
-                let milliseconds: u64 = number("--minimum-time", &value("--minimum-time")?, 0)?;
-                minimum_time = Some(Duration::from_millis(milliseconds));
-            }
-            "--format" => {
-                let name = value("--format")?;
-                format = name.parse().map_err(|_| ArgumentError::InvalidValue {
-                    option: "--format",
-                    value: name,
-                    expected: format!("one of {}", format_names()),
-                })?;
-            }
-            "--json" => files.push((Format::Json, PathBuf::from(value("--json")?))),
-            "--markdown" => files.push((Format::Markdown, PathBuf::from(value("--markdown")?))),
-            "--collection-minimum" => {
-                let option = "--collection-minimum";
-                collection_minimum = Some(number(option, &value(option)?, 0)?);
-            }
-            "--collection-growth" => {
-                let option = "--collection-growth";
-                collection_growth = Some(number(option, &value(option)?, 2)?);
-            }
-            "--collection-young" => {
-                let option = "--collection-young";
-                let value = value(option)?;
-                collection_young =
-                    Some(if value == "whole" { usize::MAX } else { number(option, &value, 0)? });
-            }
-            "--machine-memory" => {
-                let name = value("--machine-memory")?;
-                machine_memory = Some(name.parse().map_err(|_| ArgumentError::InvalidValue {
-                    option: "--machine-memory",
-                    value: name,
-                    expected: format!("one of {}", machine_memory_names()),
-                })?);
-            }
-            "--before" => before.push(PathBuf::from(value("--before")?)),
-            "--after" => after.push(PathBuf::from(value("--after")?)),
-            "--reference" => reference = Some(PathBuf::from(value("--reference")?)),
-            _ => return Err(ArgumentError::UnknownOption(argument)),
+    let mut command = Arguments::command()
+        .about(usage::ABOUT)
+        .after_help(usage::after_help())
+        .color(ColorChoice::Never);
+    let arguments = std::iter::once(OsString::from("lambda-bench"))
+        .chain(arguments.into_iter().map(OsString::from));
+    let matches = match command.try_get_matches_from_mut(arguments) {
+        Ok(matches) => matches,
+        Err(error) if error.kind() == ErrorKind::DisplayHelp => {
+            return Ok(Command::Help(error.render().to_string()));
         }
-        let applies_to_reports = ["--help", "--filter", "--format", "--json", "--markdown"];
-        let compares = ["--before", "--after"];
-        measuring = measuring.or(option
-            .filter(|option| !applies_to_reports.contains(option) && !compares.contains(option)));
+        Err(error) => return Err(ArgumentError(error)),
+    };
+    let arguments = Arguments::from_arg_matches(&matches).map_err(ArgumentError)?;
+    // clap lets an argument go without one it requires if that one
+    // conflicts with another that was given (`--maximum-time` with
+    // `--repetitions`, `--after` with `--quick`), so these are checked here.
+    let lacking = match (
+        &arguments.maximum_time,
+        &arguments.quiet,
+        &arguments.after[..],
+        &arguments.before[..],
+    ) {
+        (Some(_), None, _, _) => Some(("--maximum-time <SECONDS>", "--quiet <N>")),
+        (_, _, [_, ..], []) => Some(("--after <PATH>", "--before <PATH>")),
+        _ => None,
+    };
+    if let Some((option, other)) = lacking {
+        let message = format!("{option} needs {other} as well");
+        return Err(ArgumentError(command.error(ErrorKind::MissingRequiredArgument, message)));
     }
-
-    if help {
-        return Ok(Command::Help);
-    }
-    if quick && size.is_some() {
-        return Err(ArgumentError::Conflict { first: "--quick", second: "--size" });
-    }
-    if repetitions.is_some() && quiet.is_some() {
-        return Err(ArgumentError::Conflict { first: "--repetitions", second: "--quiet" });
-    }
-    if maximum_time.is_some() && quiet.is_none() {
-        return Err(ArgumentError::Requires { option: "--maximum-time", other: "--quiet" });
-    }
-    match (before.is_empty(), after.is_empty()) {
-        (true, true) => {}
-        (false, true) => {
-            return Err(ArgumentError::Requires { option: "--before", other: "--after" });
-        }
-        (true, false) => {
-            return Err(ArgumentError::Requires { option: "--after", other: "--before" });
-        }
-        (false, false) => {
-            return match measuring {
-                Some(second) => Err(ArgumentError::Conflict { first: "--before", second }),
-                None => {
-                    Ok(Command::Compare(CompareCommand { before, after, filters, format, files }))
-                }
-            };
-        }
-    }
-    if list {
-        return match reference {
-            Some(_) => Err(ArgumentError::Conflict { first: "--list", second: "--reference" }),
-            None => Ok(Command::List { filters }),
-        };
-    }
-    let mut options = if quick { MeasureOptions::quick() } else { MeasureOptions::default() };
-    if let Some(size) = size {
-        options.size = SizeChoice::Fixed(size);
-    }
-    if let Some(repetitions) = repetitions {
-        options.repetitions = Repetitions::Count(repetitions);
-    }
-    if let Some(quiet) = quiet {
-        let maximum_time = maximum_time.unwrap_or(Repetitions::DEFAULT_MAXIMUM_TIME);
-        options.repetitions = Repetitions::UntilQuiet { quiet, maximum_time };
-    }
-    options.warm_up = warm_up.unwrap_or(options.warm_up);
-    options.minimum_time = minimum_time.unwrap_or(options.minimum_time);
-    let collection = &mut options.machine.collection;
-    collection.minimum_objects = collection_minimum.unwrap_or(collection.minimum_objects);
-    collection.growth_factor = collection_growth.unwrap_or(collection.growth_factor);
-    collection.young_objects = collection_young.unwrap_or(collection.young_objects);
-    options.machine_memory = machine_memory.unwrap_or(options.machine_memory);
-    Ok(match reference {
-        Some(reference) => {
-            Command::Reference(ReferenceCommand { reference, filters, options, format, files })
-        }
-        None => Command::Run(RunCommand { filters, options, format, files }),
-    })
+    Ok(arguments.into_command())
 }
 
-/// The names of the formats, for messages.
-pub(super) fn format_names() -> String {
-    let names: Vec<&str> = Format::ALL.iter().map(|format| format.name()).collect();
-    names.join(", ")
-}
-
-/// The names of the choices of the machine's memory, for messages.
-fn machine_memory_names() -> String {
-    let names: Vec<&str> = MachineMemory::ALL.iter().map(|memory| memory.name()).collect();
-    names.join(", ")
-}
-
-/// Reads a whole number that is at least `minimum`.
-fn number<T>(option: &'static str, value: &str, minimum: T) -> Result<T, ArgumentError>
-where
-    T: FromStr + PartialOrd + fmt::Display,
-{
-    value.parse().ok().filter(|number| *number >= minimum).ok_or_else(|| {
-        ArgumentError::InvalidValue {
-            option,
-            value: value.to_owned(),
-            expected: format!("a whole number of at least {minimum}"),
+impl Arguments {
+    /// What the arguments, which clap has found consistent, ask for.
+    fn into_command(self) -> Command {
+        let mut files: Vec<(Format, PathBuf)> =
+            self.json.into_iter().map(|path| (Format::Json, path)).collect();
+        files.extend(self.markdown.into_iter().map(|path| (Format::Markdown, path)));
+        let (filters, format) = (self.filter, self.format);
+        if !self.before.is_empty() {
+            let (before, after) = (self.before, self.after);
+            return Command::Compare(CompareCommand { before, after, filters, format, files });
         }
-    })
+        if self.list {
+            return Command::List { filters };
+        }
+        let mut options =
+            if self.quick { MeasureOptions::quick() } else { MeasureOptions::default() };
+        if let Some(size) = self.size {
+            options.size = SizeChoice::Fixed(Size::new(size));
+        }
+        if let Some(repetitions) = self.repetitions {
+            options.repetitions = Repetitions::Count(repetitions);
+        }
+        if let Some(quiet) = self.quiet {
+            let maximum_time =
+                self.maximum_time.map_or(Repetitions::DEFAULT_MAXIMUM_TIME, Duration::from_secs);
+            options.repetitions = Repetitions::UntilQuiet { quiet, maximum_time };
+        }
+        options.warm_up = self.warm_up.unwrap_or(options.warm_up);
+        options.minimum_time =
+            self.minimum_time.map_or(options.minimum_time, Duration::from_millis);
+        let collection = &mut options.machine.collection;
+        collection.minimum_objects = self.collection_minimum.unwrap_or(collection.minimum_objects);
+        collection.growth_factor = self.collection_growth.unwrap_or(collection.growth_factor);
+        collection.young_objects = self.collection_young.unwrap_or(collection.young_objects);
+        options.machine_memory = self.machine_memory.unwrap_or(options.machine_memory);
+        match self.reference {
+            Some(reference) => {
+                Command::Reference(ReferenceCommand { reference, filters, options, format, files })
+            }
+            None => Command::Run(RunCommand { filters, options, format, files }),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -371,6 +345,19 @@ mod tests {
             Ok(Command::Run(command)) => command,
             other => panic!("expected a run, found {other:?}"),
         }
+    }
+
+    /// The kind of the error `arguments` are refused with.
+    fn refused(arguments: &[&str]) -> ErrorKind {
+        match parsed(arguments) {
+            Err(error) => error.kind(),
+            Ok(command) => panic!("{arguments:?} were taken: {command:?}"),
+        }
+    }
+
+    #[test]
+    fn the_command_line_is_one_clap_accepts() {
+        Arguments::command().debug_assert();
     }
 
     #[test]
@@ -404,10 +391,10 @@ mod tests {
             "250",
             "--format",
             "markdown",
-            "--json",
-            "report.json",
             "--markdown",
             "report.md",
+            "--json",
+            "report.json",
             "--collection-minimum",
             "4096",
             "--collection-growth",
@@ -465,12 +452,14 @@ mod tests {
         let refined = run(&["--quick", "--quiet", "5"]).options;
         assert_eq!(refined, MeasureOptions { repetitions: minute, ..MeasureOptions::quick() });
 
-        let conflict = ArgumentError::Conflict { first: "--repetitions", second: "--quiet" };
-        assert_eq!(parsed(&["--quiet", "5", "--repetitions", "7"]), Err(conflict));
-        let alone = ArgumentError::Requires { option: "--maximum-time", other: "--quiet" };
-        assert_eq!(parsed(&["--maximum-time", "5"]), Err(alone.clone()));
-        assert_eq!(parsed(&["--maximum-time", "5", "--repetitions", "3"]), Err(alone.clone()));
-        assert_eq!(alone.to_string(), "`--maximum-time` needs `--quiet` as well");
+        assert_eq!(refused(&["--quiet", "5", "--repetitions", "7"]), ErrorKind::ArgumentConflict);
+        assert_eq!(refused(&["--maximum-time", "5"]), ErrorKind::MissingRequiredArgument);
+        assert_eq!(
+            refused(&["--maximum-time", "5", "--repetitions", "3"]),
+            ErrorKind::MissingRequiredArgument
+        );
+        let error = parsed(&["--maximum-time", "5"]).unwrap_err().to_string();
+        assert!(error.contains("--quiet <N>"), "{error}");
     }
 
     #[test]
@@ -508,11 +497,10 @@ mod tests {
 
     #[test]
     fn one_side_alone_is_no_comparison() {
-        let requires = |option, other| Err(ArgumentError::Requires { option, other });
-        assert_eq!(parsed(&["--before", "a.json"]), requires("--before", "--after"));
-        assert_eq!(parsed(&["--after", "b.json", "--quick"]), requires("--after", "--before"));
-        let error = parsed(&["--after", "b.json"]).unwrap_err();
-        assert_eq!(error.to_string(), "`--after` needs `--before` as well");
+        assert_eq!(refused(&["--before", "a.json"]), ErrorKind::MissingRequiredArgument);
+        assert_eq!(refused(&["--after", "b.json", "--quick"]), ErrorKind::MissingRequiredArgument);
+        let error = parsed(&["--after", "b.json"]).unwrap_err().to_string();
+        assert!(error.contains("--before <PATH>"), "{error}");
     }
 
     #[test]
@@ -530,38 +518,29 @@ mod tests {
             vec!["--collection-growth", "3"],
             vec!["--collection-young", "3"],
             vec!["--machine-memory", "kept"],
+            vec!["--reference", "nf"],
         ];
+        assert_eq!(measuring.len(), MEASURING.len());
         for options in measuring {
             let mut arguments = vec!["--before", "a.json"];
             arguments.extend(&options);
             arguments.extend(["--after", "b.json"]);
-            assert_eq!(
-                parsed(&arguments),
-                Err(ArgumentError::Conflict { first: "--before", second: options[0] }),
-                "{options:?}"
-            );
+            assert_eq!(refused(&arguments), ErrorKind::ArgumentConflict, "{options:?}");
         }
-        // Every option is one or the other: it says how to measure, or it
-        // applies to a comparison too; the reference is a measurement of
-        // its own.
-        let shared =
-            ["--filter", "--format", "--json", "--markdown", "--help", "--before", "--after"];
-        assert_eq!(OPTIONS.len(), 12 + shared.len() + 1);
-        assert_eq!(
-            parsed(&["--before", "a.json", "--after", "b.json", "--reference", "nf"]),
-            Err(ArgumentError::Conflict { first: "--before", second: "--reference" })
-        );
     }
 
     #[test]
     fn help_and_list_are_commands_of_their_own() {
-        assert_eq!(parsed(&["--help"]), Ok(Command::Help));
-        assert_eq!(parsed(&["-h"]), Ok(Command::Help));
-        assert_eq!(parsed(&["--list", "--help"]), Ok(Command::Help));
-        assert_eq!(parsed(&["--list"]), Ok(Command::List { filters: Vec::new() }));
+        for arguments in [&["--help"][..], &["-h"], &["--list", "--help"]] {
+            let Ok(Command::Help(text)) = parsed(arguments) else {
+                panic!("{arguments:?} asks for help");
+            };
+            assert!(text.starts_with(usage::ABOUT), "{text}");
+        }
+        assert_eq!(parsed(&["--list"]).unwrap(), Command::List { filters: Vec::new() });
         assert_eq!(
-            parsed(&["--filter", "loop", "--list"]),
-            Ok(Command::List { filters: vec!["loop".to_owned()] })
+            parsed(&["--filter", "loop", "--list"]).unwrap(),
+            Command::List { filters: vec!["loop".to_owned()] }
         );
     }
 
@@ -589,90 +568,63 @@ mod tests {
         );
         assert_eq!(command.format, Format::Markdown);
         assert_eq!(command.files, [(Format::Json, PathBuf::from("nf.json"))]);
-        assert_eq!(
-            parsed(&["--reference", "/opt/nf", "--list"]),
-            Err(ArgumentError::Conflict { first: "--list", second: "--reference" })
-        );
-        assert_eq!(
-            parsed(&["--reference"]),
-            Err(ArgumentError::MissingValue { option: "--reference" })
-        );
+        assert_eq!(refused(&["--reference", "/opt/nf", "--list"]), ErrorKind::ArgumentConflict);
+        assert_eq!(refused(&["--reference"]), ErrorKind::InvalidValue);
     }
 
     #[test]
     fn an_argument_that_is_not_an_option_is_refused() {
-        for argument in ["church", "--fliter", "-q", "--filter=church", ""] {
-            assert_eq!(
-                parsed(&[argument]),
-                Err(ArgumentError::UnknownOption(argument.to_owned())),
-                "{argument:?}"
+        for argument in ["church", "--fliter", "-q", ""] {
+            let kind = refused(&[argument]);
+            assert!(
+                matches!(kind, ErrorKind::UnknownArgument | ErrorKind::InvalidSubcommand),
+                "{argument:?}: {kind:?}"
             );
         }
-        let error = parsed(&["--frobnicate"]).unwrap_err();
-        assert_eq!(error.to_string(), "unknown option `--frobnicate`");
+        let error = parsed(&["--frobnicate"]).unwrap_err().to_string();
+        assert!(error.starts_with("error: unexpected argument '--frobnicate'"), "{error}");
     }
 
     #[test]
     fn an_option_without_its_value_is_refused() {
-        for (_, takes, _) in OPTIONS.iter().filter(|(_, takes, _)| !takes.is_empty()) {
-            assert!(takes.starts_with('<'), "{takes}");
+        for option in ["--filter", "--size", "--repetitions", "--format", "--json", "--before"] {
+            assert_eq!(refused(&[option]), ErrorKind::InvalidValue, "{option}");
         }
-        for (option, _, _) in OPTIONS.iter().filter(|(_, takes, _)| !takes.is_empty()) {
-            assert_eq!(parsed(&[option]), Err(ArgumentError::MissingValue { option }), "{option}");
-        }
-        let error = parsed(&["--filter", "loop", "--size"]).unwrap_err();
-        assert_eq!(error.to_string(), "`--size` needs a value");
-    }
-
-    #[test]
-    fn every_listed_option_is_one_the_parser_knows() {
-        for (option, takes, _) in OPTIONS {
-            let value = if option == "--format" { "json" } else { "3" };
-            let arguments: &[&str] = if takes.is_empty() { &[option] } else { &[option, value] };
-            let known = match parsed(arguments) {
-                Ok(_) => true,
-                Err(error) => !matches!(error, ArgumentError::UnknownOption(_)),
-            };
-            assert!(known, "{option}");
-        }
+        let error = parsed(&["--filter", "loop", "--size"]).unwrap_err().to_string();
+        assert!(error.contains("a value is required for '--size <N>'"), "{error}");
     }
 
     #[test]
     fn a_value_an_option_cannot_take_is_refused() {
-        let invalid = |arguments: &[&str]| match parsed(arguments) {
-            Err(ArgumentError::InvalidValue { option, value, .. }) => (option, value),
-            other => panic!("expected an invalid value, found {other:?}"),
-        };
-        assert_eq!(invalid(&["--size", "large"]), ("--size", "large".to_owned()));
-        assert_eq!(invalid(&["--size", "-1"]), ("--size", "-1".to_owned()));
-        assert_eq!(invalid(&["--repetitions", "0"]), ("--repetitions", "0".to_owned()));
-        assert_eq!(invalid(&["--repetitions", "1.5"]), ("--repetitions", "1.5".to_owned()));
-        assert_eq!(invalid(&["--warm-up", "many"]), ("--warm-up", "many".to_owned()));
-        assert_eq!(invalid(&["--minimum-time", "1s"]), ("--minimum-time", "1s".to_owned()));
-        assert_eq!(invalid(&["--collection-growth", "1"]), ("--collection-growth", "1".to_owned()));
-        assert_eq!(
-            invalid(&["--collection-minimum", "99999999999999999999999"]),
-            ("--collection-minimum", "99999999999999999999999".to_owned())
-        );
-        assert_eq!(invalid(&["--format", "yaml"]), ("--format", "yaml".to_owned()));
-        assert_eq!(invalid(&["--machine-memory", "warm"]), ("--machine-memory", "warm".to_owned()));
-
-        let error = parsed(&["--repetitions", "0"]).unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            "`--repetitions` takes a whole number of at least 1, not `0`"
-        );
-        let error = parsed(&["--format", "yaml"]).unwrap_err();
-        assert_eq!(error.to_string(), "`--format` takes one of table, json, markdown, not `yaml`");
-        let error = parsed(&["--machine-memory", "warm"]).unwrap_err();
-        assert_eq!(error.to_string(), "`--machine-memory` takes one of fresh, kept, not `warm`");
+        for arguments in [
+            ["--size", "large"],
+            ["--repetitions", "0"],
+            ["--repetitions", "1.5"],
+            ["--warm-up", "many"],
+            ["--minimum-time", "1s"],
+            ["--collection-growth", "1"],
+            ["--collection-minimum", "99999999999999999999999"],
+            ["--collection-young", "never"],
+            ["--format", "yaml"],
+            ["--machine-memory", "warm"],
+        ] {
+            let kind = refused(&arguments);
+            assert!(
+                matches!(kind, ErrorKind::InvalidValue | ErrorKind::ValueValidation),
+                "{arguments:?}: {kind:?}"
+            );
+        }
+        // A negative number reads as an option, which there is none of.
+        assert_eq!(refused(&["--size", "-1"]), ErrorKind::UnknownArgument);
+        let error = parsed(&["--format", "yaml"]).unwrap_err().to_string();
+        assert!(error.contains("[possible values: table, json, markdown]"), "{error}");
+        let error = parsed(&["--machine-memory", "warm"]).unwrap_err().to_string();
+        assert!(error.contains("[possible values: fresh, kept]"), "{error}");
     }
 
     #[test]
     fn a_quick_run_at_a_chosen_size_is_a_contradiction() {
-        let conflict = ArgumentError::Conflict { first: "--quick", second: "--size" };
-        assert_eq!(parsed(&["--quick", "--size", "3"]), Err(conflict.clone()));
-        assert_eq!(parsed(&["--size", "3", "--list", "--quick"]), Err(conflict.clone()));
-        assert_eq!(conflict.to_string(), "`--quick` and `--size` cannot be combined");
+        assert_eq!(refused(&["--quick", "--size", "3"]), ErrorKind::ArgumentConflict);
+        assert_eq!(refused(&["--size", "3", "--list", "--quick"]), ErrorKind::ArgumentConflict);
     }
 }

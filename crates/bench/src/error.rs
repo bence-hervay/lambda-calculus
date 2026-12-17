@@ -40,6 +40,23 @@ pub enum Error {
     Reference(ReferenceError),
 }
 
+impl Error {
+    /// The number the process exits with, as `lambda` would for the same
+    /// kind of problem: 1 for input it refuses, 2 for a wrong command line,
+    /// 4 for a file or program it cannot use.
+    #[must_use]
+    pub const fn code(&self) -> u8 {
+        match self {
+            // A filter that selects nothing is most likely a misspelt name.
+            Self::Arguments(_) | Self::Selection(_) => 2,
+            Self::Write { .. }
+            | Self::Read { .. }
+            | Self::Reference(ReferenceError::Failed { .. }) => 4,
+            Self::Record { .. } | Self::Reference(ReferenceError::NotNf { .. }) => 1,
+        }
+    }
+}
+
 impl fmt::Display for Error {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

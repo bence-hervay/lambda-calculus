@@ -9,6 +9,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+clap.workspace = true
 lambda-corpus.workspace = true
 lambda-diagram.workspace = true
 lambda-emulate.workspace = true
@@ -16,6 +17,12 @@ lambda-library.workspace = true
 lambda-reduce.workspace = true
 lambda-syntax.workspace = true
 lambda-term.workspace = true
+
+[dev-dependencies]
+# Only for the test that holds the exit statuses to those of `lambda`. By
+# path, not from the workspace, so that the harness still builds in the
+# tree of an older commit, as `scripts/measure.sh --before` builds it.
+lambda-cli = { path = "../cli" }
 
 [lints]
 workspace = true

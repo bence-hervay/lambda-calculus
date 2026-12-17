@@ -92,15 +92,19 @@ else
 fi
 log() { echo "measure.sh: $*" >&2; }
 
-# Runs the harness, which exits with 1 when a workload failed: that is in
-# its report, and the rest is still worth measuring. Anything else stops.
+# Runs a harness, which exits with 5 when a workload failed: that is in its
+# report, and the rest is still worth measuring. Anything else stops. The
+# harness of a commit before this rule said 1, and only the before side
+# can run one (with --harness): there 1 means the same, since a harness
+# that measures exits with 1 for nothing else.
 failed=false
 harness() {
-    local status=0
+    local failing=$1 status=0
+    shift
     "$@" || status=$?
     case "$status" in
         0) ;;
-        1) failed=true; log "a workload failed; see the report" ;;
+        "$failing" | 5) failed=true; log "a workload failed; see the report" ;;
         *) exit "$status" ;;
     esac
 }
@@ -124,13 +128,13 @@ cargo build --release --quiet -p lambda-bench --manifest-path "$root/Cargo.toml"
 bench="$output/target/release/lambda-bench"
 
 log "measuring this checkout"
-harness "${pin[@]}" "$bench" "${measuring[@]}" --json "$output/report.json" > "$output/report.txt"
+harness 5 "${pin[@]}" "$bench" "${measuring[@]}" --json "$output/report.json" > "$output/report.txt"
 
 if [ -n "$nf" ]; then
     log "setting the machine beside $nf"
     # The closed workloads on the machine that compute something: Church
     # and Scott arithmetic, the read-back of a large normal form, a loop.
-    harness "${pin[@]}" "$bench" --reference "$nf" "${measuring[@]}" \
+    harness 5 "${pin[@]}" "$bench" --reference "$nf" "${measuring[@]}" \
         --filter loop/ --filter church/ --filter scott/ --filter read-back/ \
         --json "$output/reference.json" > "$output/reference.txt"
 fi
@@ -152,7 +156,7 @@ for commit in "${befores[@]}"; do
     cargo build --release --quiet -p lambda-bench --manifest-path "$tree/Cargo.toml" \
         --target-dir "$output/target-before"
     log "measuring $name"
-    harness "${pin[@]}" "$output/target-before/release/lambda-bench" "${measuring[@]}" \
+    harness 1 "${pin[@]}" "$output/target-before/release/lambda-bench" "${measuring[@]}" \
         --json "$output/before-$name.json" > "$output/before-$name.txt"
     "$bench" --before "$output/before-$name.json" --after "$output/report.json" \
         --markdown "$output/comparison-$name.md" > "$output/comparison-$name.txt"
@@ -160,4 +164,4 @@ done
 
 echo "load after: $(cut -d' ' -f1-3 /proc/loadavg)" >> "$output/conditions.txt"
 log "done: $output"
-if $failed; then exit 1; fi
+if $failed; then exit 5; fi

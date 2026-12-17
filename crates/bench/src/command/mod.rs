@@ -35,6 +35,18 @@ pub enum Status {
     WorkloadsFailed,
 }
 
+impl Status {
+    /// The number the process exits with: that of `lambda` for a command
+    /// that did what was asked, 0, or for a check that did not hold, 5.
+    #[must_use]
+    pub const fn code(self) -> u8 {
+        match self {
+            Self::Succeeded => 0,
+            Self::WorkloadsFailed => 5,
+        }
+    }
+}
+
 /// Carries out the command given by `arguments` (without the program's
 /// name) on [every workload](workload::all).
 ///
@@ -72,8 +84,8 @@ pub fn execute_on(
 ) -> Result<Status, Error> {
     let to_output = |error: io::Error| Error::Write { destination: "the output".to_owned(), error };
     match parse(arguments)? {
-        Command::Help => {
-            usage::write(output).map_err(to_output)?;
+        Command::Help(text) => {
+            output.write_all(text.as_bytes()).map_err(to_output)?;
             Ok(Status::Succeeded)
         }
         Command::List { filters } => {

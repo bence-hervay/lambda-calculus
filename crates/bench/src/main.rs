@@ -3,7 +3,8 @@
 use std::io::{self, Write};
 use std::process::ExitCode;
 
-use lambda_bench::command::{Status, execute};
+use lambda_bench::Error;
+use lambda_bench::command::execute;
 
 fn main() -> ExitCode {
     let mut output = io::stdout().lock();
@@ -11,15 +12,20 @@ fn main() -> ExitCode {
     let status = execute(std::env::args().skip(1), &mut output, &mut progress);
     let flushed = output.flush();
     match (status, flushed) {
-        (Ok(Status::Succeeded), Ok(())) => ExitCode::SUCCESS,
-        (Ok(Status::WorkloadsFailed), Ok(())) => ExitCode::from(1),
+        (Ok(status), Ok(())) => ExitCode::from(status.code()),
+        // clap's message names the program and ends its own line.
+        (Err(error @ Error::Arguments(_)), _) => {
+            eprint!("{error}");
+            ExitCode::from(error.code())
+        }
         (Err(error), _) => {
             eprintln!("lambda-bench: {error}");
-            ExitCode::from(2)
+            ExitCode::from(error.code())
         }
         (Ok(_), Err(error)) => {
-            eprintln!("lambda-bench: cannot write to the output: {error}");
-            ExitCode::from(2)
+            let problem = Error::Write { destination: "the output".to_owned(), error };
+            eprintln!("lambda-bench: {problem}");
+            ExitCode::from(problem.code())
         }
     }
 }
