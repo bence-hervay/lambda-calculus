@@ -867,3 +867,18 @@ fn the_steps_run_as_its_chain_reduces_to_what_the_layers_whole_term_gives() {
         }
     });
 }
+
+#[test]
+fn a_model_measured_a_row_at_a_time_is_as_long_as_its_term_built_whole() {
+    with_model(&small_model_file(5), |model| {
+        let options = library::HoldOptions::DEFAULT;
+        let weights = library::model_weights::<f64, 53, 11>(model, options).expect("held");
+        let bits = super::size::model_bits(&weights, options.form);
+        assert_eq!(bits, super::size::model_bits_whole(&weights));
+        assert!(bits.matrices > 0 && bits.embedding > 0 && bits.classifier > 0);
+        assert_eq!(
+            bits.total(),
+            bits.matrices + bits.gains + bits.rotary + bits.classifier + bits.embedding
+        );
+    });
+}

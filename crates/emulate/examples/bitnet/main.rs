@@ -61,6 +61,9 @@
 //! model's components native on the evidence of a ledger; its module
 //! says how.
 //!
+//! `size` measures how long the model's term is in binary lambda calculus,
+//! a row at a time; its module says what it counts.
+//!
 //! The files are read by this crate's own readers; nothing in the
 //! directories is executed.
 
@@ -73,6 +76,7 @@ mod generate;
 mod reading;
 #[path = "../llama/shown.rs"]
 mod shown;
+mod size;
 mod threads;
 mod token;
 mod window;
@@ -80,6 +84,7 @@ mod window;
 use self::classifier::classifier;
 use self::compare::compare;
 use self::generate::generate;
+use self::size::size;
 use self::token::token;
 use self::window::window;
 
@@ -95,12 +100,14 @@ fn main() -> ExitCode {
         [command, directory, rest @ ..] if command == "generate" => generate(directory, rest),
         [command, directory, rest @ ..] if command == "token" => token(directory, rest),
         [command, directory, rest @ ..] if command == "window" => window(directory, rest),
+        [command, directory, rest @ ..] if command == "size" => size(directory, rest),
         _ => Err(concat!(
             "usage: bitnet compare MODEL_DIRECTORY REFERENCE_DIRECTORY [--format binary64,binary32] [--threads N] [--threshold X] [--cases case-00,...] [--layers] [--classifier]\n",
             "       bitnet generate MODEL_DIRECTORY (--prompt TEXT | --case CASE_DIRECTORY) [--format binary64|binary32] [--tokens N]\n",
             "       bitnet classifier MODEL_DIRECTORY REFERENCE_DIRECTORY [--threads N] [--fractions 6,8,10,12,14] [--widths 8,10,12] [--row-widths 4,5,6,7,8,10,12] [--second 14|none] [--sizes] [--cases case-00,...]\n",
             "       bitnet token MODEL_DIRECTORY (--ids IDS | --case CASE_DIRECTORY | --prompt TEXT) [--ledger FILE] [--format binary64|binary32] [--policy RULES] [--young OBJECTS] [--list FILE]\n",
-            "       bitnet window MODEL_DIRECTORY (--prompt TEXT | --ids IDS) [--generate N] [--window W,K] [--end ID|none] [--temperature T] [--seed S] [--format binary64|binary32] [--ledger FILE,...] [--policy RULES] [--check] [--list FILE] [--write-ledger FILE] [--show COLUMNSxROWS [--show-frames DIR]]"
+            "       bitnet window MODEL_DIRECTORY (--prompt TEXT | --ids IDS) [--generate N] [--window W,K] [--end ID|none] [--temperature T] [--seed S] [--format binary64|binary32] [--ledger FILE,...] [--policy RULES] [--check] [--list FILE] [--write-ledger FILE] [--show COLUMNSxROWS [--show-frames DIR]]\n",
+            "       bitnet size MODEL_DIRECTORY [--format binary64|binary32]"
         )
         .to_owned()),
     };

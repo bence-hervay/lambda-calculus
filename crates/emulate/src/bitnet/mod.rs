@@ -110,6 +110,7 @@ mod forward;
 pub mod library;
 mod model;
 pub mod operations;
+pub mod size;
 mod specification;
 
 #[cfg(test)]
