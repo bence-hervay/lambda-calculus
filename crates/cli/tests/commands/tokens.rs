@@ -72,7 +72,7 @@ fn blc_line(library: &Library, term: lambda_term::TermId) -> String {
 
 /// The path of an example of the library's for tokens.
 fn example(name: &str) -> String {
-    format!("{}/../library/src/components/text/token/examples/{name}", env!("CARGO_MANIFEST_DIR"))
+    format!("{}/../library/src/components/text/token/samples/{name}", env!("CARGO_MANIFEST_DIR"))
 }
 
 #[test]

@@ -63,7 +63,7 @@ pub fn description() -> String {
          bytes.\n\n\
          The examples in the help use hello.vocabulary, whose tokens 0 to 255 are the bytes and \
          256 to 258 the texts he, ll and hell, and the inputs beside it, in \
-         crates/library/src/components/text/token/examples.",
+         crates/library/src/components/text/token/samples.",
     )
 }
 

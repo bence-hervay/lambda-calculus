@@ -242,7 +242,7 @@ fn the_example_of_every_subcommand_is_what_the_command_really_prints() {
                 );
             } else if [".vocabulary", ".text", ".tokens"].iter().any(|end| word.ends_with(end)) {
                 *word = format!(
-                    "{}/../library/src/components/text/token/examples/{word}",
+                    "{}/../library/src/components/text/token/samples/{word}",
                     env!("CARGO_MANIFEST_DIR")
                 );
             }

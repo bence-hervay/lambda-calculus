@@ -283,9 +283,9 @@ fn a_fault_of_the_vocabulary_is_reported_at_the_line_of_its_token() {
 
 #[test]
 fn the_example_vocabulary_encodes_its_text_to_its_tokens_and_back() {
-    let vocabulary = file::read(include_str!("../examples/hello.vocabulary")).unwrap();
-    let text = include_bytes!("../examples/hello.text");
-    let tokens: Vec<TokenId> = include_str!("../examples/hello.tokens")
+    let vocabulary = file::read(include_str!("../samples/hello.vocabulary")).unwrap();
+    let text = include_bytes!("../samples/hello.text");
+    let tokens: Vec<TokenId> = include_str!("../samples/hello.tokens")
         .split_whitespace()
         .map(|number| TokenId::new(number.parse().unwrap()))
         .collect();
