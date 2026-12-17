@@ -248,8 +248,9 @@ scripts/measure.sh results/                       # the full report, before/afte
 ```
 
 Building needs a stable Rust at least as new as the `rust-version` in
-[Cargo.toml](Cargo.toml); films need `ffmpeg`. The scripts that compare with
-Tromp's own programs also need a C compiler, GHC and `taskset`.
+[Cargo.toml](Cargo.toml), and compiling the tests about 4 GB of memory a
+job; films need `ffmpeg`. The scripts that compare with Tromp's own
+programs also need a C compiler, GHC and `taskset`.
 The principles, the layout and the working agreements are in
 [AGENTS.md](AGENTS.md).
 
