@@ -19,6 +19,11 @@ for each use of its variable, and a link for each application.
 | [stories260K](https://huggingface.co/karpathy/tinyllamas) | *Once upon a time,* **there was a little boy named Timmy. Timmy loved to play with his toys and run around in the sun. One day, Timmy's mom saw** | 2,489,185,720, every one reduced | 37,852,387 bits of weights; 707,899,752 for the whole program |
 | [BitNet b1.58 2B](https://huggingface.co/microsoft/bitnet-b1.58-2B-4T) | *Lambda calculus is one of the most* **fundamental formal systems in computer science, and it is used to model computation and programming languages. It is a formal system that uses lambda expressions to represent functions and variables.** | ≈ 3.8·10¹², projected | 1.39·10¹¹ bits of weights and tables |
 
+<sub>stories260K's row is the film's run: 40 tokens drawn at temperature 0.5
+with seed 8, in a window of 64 positions that keeps 8.
+`lambda-film run crates/film/storyboards/stories.film stories` makes it again
+and prints both counts.</sub>
+
 **stories260K** writes its story as one closed term: the model, its
 tokenizer, the sampler, the generation loop and the page it writes on,
 reduced from the first beta-step to the last.
@@ -177,21 +182,30 @@ compared on the model's real inputs. Everything skipped stays recoverable:
 any journal entry rebuilds as a term and reduces on its own.
 
 ![A whole forward pass of stories260K, written as one term and reduced](docs/images/whole-token.gif)
-<sub>A whole forward pass of stories260K choosing its first token, as one term reduced by the machine: 50.6 million beta-steps, each frame stretched to fill the picture.</sub>
+<sub>A whole forward pass of stories260K choosing its first token, as one term reduced by the machine: 46.2 million beta-steps, each frame stretched to fill the picture.</sub>
 
 | model | native pass | one token as terms |
 |---|---|---|
-| stories260K (llama2.c) | bit for bit with the reference C | 5.1·10⁷ beta-steps |
+| stories260K (llama2.c) | bit for bit with the reference C | 4.6·10⁷ beta-steps |
 | SmolLM2-135M | matches the reference's scores | 1.7·10¹⁰ beta-steps |
 | SmolLM2-360M | float and integer passes choose the same tokens | 3.9·10¹⁰ beta-steps |
 | SmolLM2-1.7B | float and integer passes choose the same tokens | 1.6·10¹¹ beta-steps |
 | BitNet b1.58 2B | binary64 within 2·10⁻¹³ of the reference | 6.8·10¹⁰ beta-steps |
 
 ```sh
-cargo run --release -p lambda-emulate -- llama2c staged stories260K.bin tok512.bin --window 64,32 --tokens 64 --write-program stories260K-program.blc
-printf 'Once upon a time' | lambda run --file stories260K-program.blc   # one term writes the prompt and its continuation
-cargo run --release -p lambda-emulate -- bitnet token bitnet-b1.58-2B-4T --ids 128000
+# stories260K as one program, choosing the greatest score at every token
+cargo run --release -p lambda-emulate -- llama2c staged models/stories260K/stories260K.bin models/stories260K/tok512.bin \
+    --prompt 'Once upon a time,' --tokens 56 --window 64,8 --write-program stories260K.blc
+# one term reads the prompt and writes its continuation: about 2 minutes and 5 GB
+printf 'Once upon a time,' | lambda run --file stories260K.blc
+
+# one whole token of BitNet as terms
+cargo run --release -p lambda-emulate -- bitnet token models/bitnet-b1.58-2B-4T --ids 128000
 ```
+
+The program writes *Once upon a time,* **there was a little girl named Lily.
+She loved to play outside in the park. One day, she saw a big, red ball. She
+wanted to play with it, but it was too high.**
 
 Model files are downloaded separately: [docs/models.md](docs/models.md) says
 which, from where, how to check them, and how the reference data was made.
