@@ -36,9 +36,9 @@
 //! it, unfolds its loop once and is then ten steps an entry.
 //!
 //! What lost: the dot product that hands its three operations on at every
-//! step (the research's draft, and the shape of `fold`) costs three steps
-//! more per entry, and the sum of the products of `zip_with` builds the
-//! list of products first, for 24 steps an entry against 12. A map and a
+//! step (the shape of `fold`) costs three steps more per entry, and the
+//! sum of the products of `zip_with` builds the list of products first,
+//! for 24 steps an entry against 12. A map and a
 //! zip closed over their function would each save one step an entry over
 //! `map` and `zip_with`; that is not worth a second definition of each.
 
