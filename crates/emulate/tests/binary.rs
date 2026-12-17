@@ -291,3 +291,47 @@ fn a_staged_option_the_run_would_ignore_is_a_usage_error() {
     let ran = run(&[&staged[..], &shown].concat());
     assert_eq!(ran.status.code(), Some(4), "{}", text(&ran.stderr));
 }
+
+#[test]
+fn a_llama2c_model_runs_staged_in_either_pass_and_its_journal_checks() {
+    let directory = scratch("staged");
+    let (checkpoint, tokenizer) = llama2c(&directory);
+    let model = [path(&checkpoint), path(&tokenizer)];
+    let staged = |options: &[&str]| {
+        let ran = run(&[&["llama2c", "staged"], &model[..], &["--prompt", "ab"], options].concat());
+        assert_eq!(ran.status.code(), Some(0), "{options:?}: {}", text(&ran.stderr));
+        text(&ran.stdout).to_owned()
+    };
+    let float = staged(&["--tokens", "2", "--pass", "float", "--journal", "check"]);
+    assert!(float.starts_with("ab") && float.contains("positions of the float pass"), "{float}");
+    let windowed = staged(&["--tokens", "3", "--window", "6,2", "--journal", "check"]);
+    assert!(windowed.contains("The same tokens as the native pass"), "{windowed}");
+    assert!(windowed.contains("rebuilt from the journal"), "{windowed}");
+}
+
+#[test]
+fn two_files_of_logits_are_compared_and_a_malformed_one_refused() {
+    let directory = scratch("compare");
+    let (checkpoint, tokenizer) = llama2c(&directory);
+    let model = [path(&checkpoint), path(&tokenizer)];
+    let logits = |name: &str, prompt: &str| {
+        let file = directory.join(name);
+        let options = ["--prompt", prompt, "--steps", "4", "--logits", path(&file)];
+        let ran = run(&[&["llama2c", "generate"], &model[..], &options].concat());
+        assert_eq!(ran.status.code(), Some(0), "{}", text(&ran.stderr));
+        file
+    };
+    let (first, again, other) =
+        (logits("a.lgts", "ab"), logits("b.lgts", "ab"), logits("c.lgts", "ba"));
+    let same = run(&["llama2c", "compare", path(&first), path(&again)]);
+    assert_eq!(same.status.code(), Some(0), "{}", text(&same.stderr));
+    assert!(text(&same.stdout).contains("fed tokens identical: true"), "{}", text(&same.stdout));
+    let differ = run(&["llama2c", "compare", path(&first), path(&other)]);
+    assert!(
+        text(&differ.stdout).contains("fed tokens identical: false"),
+        "{}",
+        text(&differ.stdout)
+    );
+    let malformed = run(&["llama2c", "compare", path(&first), model[1]]);
+    assert_eq!(malformed.status.code(), Some(1), "{}", text(&malformed.stderr));
+}
