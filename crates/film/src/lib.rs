@@ -94,3 +94,8 @@ pub mod time;
 
 pub use director::{Director, DirectorOptions, FilmError};
 pub use storyboard::{Storyboard, StoryboardError, read};
+
+/// The README's examples, compiled and run as doctests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;
