@@ -99,7 +99,7 @@ impl fmt::Display for StoryboardErrorKind {
             Self::UnterminatedText => formatter.write_str("a quoted text has no closing quote"),
             Self::UnknownEntry(found) => write!(
                 formatter,
-                "unknown entry \"{found}\": expected film, palette, shot or layer"
+                "unknown entry \"{found}\": expected film, palette, shot, layer or run"
             ),
             Self::UnknownDirective { entry, found } => {
                 write!(formatter, "a {entry} has no directive \"{found}\"")

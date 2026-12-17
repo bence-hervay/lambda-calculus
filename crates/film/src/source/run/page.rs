@@ -47,8 +47,10 @@ fn writers_after(
     let rows = shape.rows as usize;
     let pitch = (pitch as usize).max(1);
     let kept = |shift: usize| {
-        (shift..rows).all(|y| {
-            (0..columns).all(|x| !before[y * columns + x] || lit[(y - shift) * columns + x])
+        (shift..rows).all(|row| {
+            (0..columns).all(|column| {
+                !before[row * columns + column] || lit[(row - shift) * columns + column]
+            })
         })
     };
     let shift = (0..=rows / pitch).map(|scrolled| scrolled * pitch).find(|&shift| kept(shift));

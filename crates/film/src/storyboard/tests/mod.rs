@@ -121,6 +121,10 @@ fn a_storyboard_must_start_with_its_film() {
 fn unknown_entries_and_directives_are_named_where_they_stand() {
     let (kind, at) = failure(&format!("{FILM}scene a 1s\n"));
     assert_eq!(
+        kind.to_string(),
+        "unknown entry \"scene\": expected film, palette, shot, layer or run"
+    );
+    assert_eq!(
         (kind, at),
         (StoryboardErrorKind::UnknownEntry("scene".into()), Location::new(2, 1))
     );
