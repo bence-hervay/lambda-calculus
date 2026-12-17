@@ -12,10 +12,15 @@ flamegraph.svg
 *.blc
 *.mp4
 *.lgts
+/glider.txt
 
-# Released models and their reference outputs, downloaded separately.
+# Released models and their reference outputs, downloaded separately, and
+# the reference's own programs that docs/models.md builds.
 /models/
 /reference/
+/llama2.c/
+/dump_logits
+/encode_texts
 
 # Local settings of coding assistants.
 .claude/settings.local.json
