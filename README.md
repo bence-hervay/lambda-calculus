@@ -184,9 +184,9 @@ any journal entry rebuilds as a term and reduces on its own.
 | BitNet b1.58 2B | binary64 within 2·10⁻¹³ of the reference | 6.8·10¹⁰ beta-steps |
 
 ```sh
-cargo run --release -p lambda-emulate --example staged -- stories260K.bin tok512.bin --window 64,32 --tokens 64 --write-program stories260K-program.blc
+cargo run --release -p lambda-emulate -- llama2c staged stories260K.bin tok512.bin --window 64,32 --tokens 64 --write-program stories260K-program.blc
 printf 'Once upon a time' | lambda run --file stories260K-program.blc   # one term writes the prompt and its continuation
-cargo run --release -p lambda-emulate --example bitnet -- token bitnet-b1.58-2B-4T --ids 128000
+cargo run --release -p lambda-emulate -- bitnet token bitnet-b1.58-2B-4T --ids 128000
 ```
 
 Model files are downloaded separately: [docs/models.md](docs/models.md) says

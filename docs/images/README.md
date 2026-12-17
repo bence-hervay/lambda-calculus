@@ -15,7 +15,7 @@ with `lambda` built by `cargo build --release -p lambda-cli`.
 | `display-lambda.png` | `cargo run -q -p lambda-library --example display -- --picture lambda --size 4 > lambda.blc`, `lambda reduce --from blc --file lambda.blc --to blc --output lambda-normal.blc`, then `lambda diagram --from blc --file lambda-normal.blc --frame 578x900 --bands=12 --band-gap 4 --output docs/images/display-lambda.png` |
 | `frames-church-add.png` | `lambda frames --library --same-size --frame 240x160 --directory frames 'church_add (λf x. f (f x)) (λf x. f x)'`, and the seven frames set side by side, each with a border of 8 grey pixels (`ffmpeg … pad=256:176:8:8:0x404040 … hstack=inputs=7`) |
 | `life-run.gif` | the command under the picture in the top README, and the 72 frames joined into a GIF |
-| `whole-token.gif` | the `staged` example of `lambda-emulate` writing a step's term (`--write-term`), drawn by `lambda frames`, and the frames joined into a GIF |
+| `whole-token.gif` | `lambda-emulate llama2c staged` writing a step's term (`--write-term`), drawn by `lambda frames`, and the frames joined into a GIF |
 
 ## Cut from the film
 
@@ -39,4 +39,4 @@ cargo run --release -p lambda-film --example render -- crates/film/storyboards/s
 
 | picture | made by |
 |---|---|
-| `bitnet-lambda-display.gif` | `cargo run --release -p lambda-emulate --example bitnet -- window bitnet-b1.58-2B-4T --prompt 'Lambda calculus is one of the most' --generate 33 --window 64,8 --format binary64 --ledger LEDGER --show 32x8 --show-frames frames`, where `LEDGER` is the evidence of earlier runs that lets components run natively; the 34 pages it draws, joined into a GIF at 4 frames a second. [docs/models.md](../models.md) says where the model comes from. |
+| `bitnet-lambda-display.gif` | `cargo run --release -p lambda-emulate -- bitnet window bitnet-b1.58-2B-4T --prompt 'Lambda calculus is one of the most' --generate 33 --window 64,8 --format binary64 --ledger LEDGER --show 32x8 --show-frames frames`, where `LEDGER` is the evidence of earlier runs that lets components run natively; the 34 pages it draws, joined into a GIF at 4 frames a second. [docs/models.md](../models.md) says where the model comes from. |
