@@ -19,7 +19,7 @@ use lambda_library::{HeldTerm, Library};
 use lambda_reduce::Fuel;
 use lambda_syntax::blc;
 
-use super::request::{Definition, Staged};
+use super::request::Staged;
 use super::show;
 use crate::failure::{Failure, check_failed, file_failed, refused};
 
@@ -36,16 +36,10 @@ pub fn windowed(
     (vocabulary, held_vocabulary): (&Rc<Vocabulary>, &HeldVocabulary),
     library: &mut Library,
 ) -> Result<(), Failure> {
-    if request.definition != Definition::Integer {
-        return Err(Failure::from("a window runs the integer pass alone"));
-    }
     let weights = Rc::new(weights);
     let store = library.store_mut();
     let model = LlamaModel::hold(HeldName::new("model"), Rc::clone(&weights), store);
     if let (Some(path), None) = (&request.write_program, request.show) {
-        if table.is_some() {
-            return Err(Failure::from("a program chooses the first greatest score"));
-        }
         let options = ProgramOptions {
             count: request.tokens as u64,
             end: request.end(),

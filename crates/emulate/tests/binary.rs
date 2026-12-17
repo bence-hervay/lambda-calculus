@@ -260,3 +260,34 @@ fn a_malformed_file_is_refused_and_a_malformed_flag_is_a_usage_error() {
     let unknown = run(&["llama2c", "generate", tokenizer, tokenizer, "--step", "4"]);
     assert_eq!(unknown.status.code(), Some(2));
 }
+
+#[test]
+fn a_staged_option_the_run_would_ignore_is_a_usage_error() {
+    let staged = ["llama2c", "staged", "nowhere.bin", "nowhere-tokenizer.bin"];
+    let refused: [&[&str]; 15] = [
+        &["--window", "8,4", "--show", "8x2", "--show-cycles", "1", "--write-program", "p.blc"],
+        &["--window", "8,4", "--write-program", "p.blc", "--temperature", "0.5"],
+        &["--window", "8,4", "--show", "8x2", "--journal", "check"],
+        &["--window", "8,4", "--show", "8x2", "--show-cycles", "1", "--journal", "check"],
+        &["--window", "8,4", "--journal", "touched"],
+        &["--journal", "touched"],
+        &["--window", "8,4", "--pass", "float"],
+        &["--window", "8,4", "--ledger", "ledger.txt"],
+        &["--window", "8,4", "--timelapse", "frames"],
+        &["--show", "8x2"],
+        &["--write-program", "p.blc"],
+        &["--window", "8,4", "--show-frames", "frames"],
+        &["--term-at", "5"],
+        &["--chain-limit", "5"],
+        &["--seed", "3"],
+    ];
+    for options in refused {
+        let ran = run(&[&staged[..], options].concat());
+        assert_eq!(ran.status.code(), Some(2), "{options:?}: {}", text(&ran.stderr));
+    }
+    // What the interleaved display does take reaches the files, and finds
+    // none.
+    let shown = ["--window", "8,4", "--show", "8x2", "--show-cycles", "1", "--journal", "touched"];
+    let ran = run(&[&staged[..], &shown].concat());
+    assert_eq!(ran.status.code(), Some(4), "{}", text(&ran.stderr));
+}

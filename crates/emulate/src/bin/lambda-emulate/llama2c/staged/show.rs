@@ -152,9 +152,6 @@ pub(crate) fn shown(
         print!("{table}");
     }
     let Some(path) = request.program else { return Ok(()) };
-    if !matches!(drawing, Drawing::Greatest) {
-        return Err(Failure::from("a program chooses the first greatest score"));
-    }
     let shown = Shown { show: &show, layout: &layout, page: &page };
     shown_program_run(library, model, &shown, (options, request.prompt), path, directory)
 }

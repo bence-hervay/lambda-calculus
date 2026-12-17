@@ -15,7 +15,8 @@ mod values;
 
 use std::process::ExitCode;
 
-use clap::{Parser, Subcommand};
+use clap::error::ErrorKind;
+use clap::{CommandFactory, Parser, Subcommand};
 
 /// Run released language models as lambda-calculus reduction
 #[derive(Parser, Debug)]
@@ -48,6 +49,11 @@ enum Command {
 
 fn main() -> ExitCode {
     let command_line = CommandLine::parse();
+    if let Command::Llama2c(llama2c::Command::Staged(staged)) = &command_line.command
+        && let Some(conflict) = staged.conflict()
+    {
+        CommandLine::command().error(ErrorKind::ArgumentConflict, conflict).exit();
+    }
     let outcome = match &command_line.command {
         Command::Llama2c(command) => command.run(),
         Command::Llama(command) => command.run(),
