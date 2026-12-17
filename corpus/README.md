@@ -1,13 +1,15 @@
 # Corpus
 
 Test data shared by the crates: terms together with what reducing them must
-lead to, the character classes tokenizers cut text by, and a font. The
-`lambda-corpus` crate embeds everything here and reads it; the reduction
-engines are tested against it in `crates/reduce/tests`.
+lead to, the components of the standard library as terms, the character
+classes tokenizers cut text by, and a font. The `lambda-corpus` crate embeds
+everything here and reads it; the reduction engines are tested against it in
+`crates/reduce/tests`.
 
 | directory                         | contents                                                     |
 |-----------------------------------|--------------------------------------------------------------|
 | `reductions/`                     | hand-written terms with their expected normal forms          |
+| `library/`                        | generated: the standard library's components up to 16 KiB, each with its type and linked term |
 | `external/strong-reduction-tests` | 1,197 term / normal-form pairs from a third-party test suite |
 | `external/unicode-16.0.0`         | general categories and `White_Space` of the Unicode Character Database 16.0.0 |
 | `external/unicode-17.0.0`         | general categories of the Unicode Character Database 17.0.0  |
@@ -157,6 +159,34 @@ the eleven largest cases to the steppers alone, and then holds the machine
 to the same expectations. Its ignored test
 `the_specification_confirms_the_largest_cases_too` repeats the comparison in
 full, which takes the specification about half a minute.
+
+## The library's components
+
+`library/linked-components.tsv` is generated, not written by hand. It has
+a line for each component of the standard library, in the order `lambda
+library list` gives them: the name, the type and the term `lambda library
+show --linked` writes, separated by tabs. The reduction campaign of
+`crates/reduce/tests` builds its programs from these components.
+
+A component whose linked term is longer than 16 KiB
+(`lambda_corpus::library::LARGEST_TERM`) is left out. Those are the whole
+models and the float formats they compute in, a few hundred kilobytes
+each, which would make the file eight times as large and are programs no
+campaign runs to the end.
+
+When the library changes, the test
+`the_corpus_holds_every_component_linked_as_the_command_writes_it` of
+`lambda-cli` fails and names the first line that differs. The file is
+then written again by:
+
+```sh
+cargo build --release -p lambda-cli
+L=target/release/lambda
+$L library list | awk -F '  +' 'NR > 1 { print $2 "\t" $3 }' |
+  while IFS="$(printf '\t')" read -r name type; do
+    printf '%s\t%s\t%s\n' "$name" "$type" "$($L library show --linked "$name")"
+  done | LC_ALL=C awk -F '\t' 'length($3) <= 16384' > corpus/library/linked-components.tsv
+```
 
 ## External suites
 

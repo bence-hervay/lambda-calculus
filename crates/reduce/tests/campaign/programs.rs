@@ -1,17 +1,19 @@
 //! The library's linked components applied to small encoded arguments:
 //! where real programs live.
 //!
-//! `linked_components.tsv` beside this file holds every component of the
-//! standard library with its type and its linked term, as the command
-//! writes them. It is written again, after the library changes, by
+//! [`LINKED_COMPONENTS`], `corpus/library/linked-components.tsv`, holds
+//! every component of the standard library with its type and its linked
+//! term, as the command writes them, if that term is at most
+//! `LARGEST_TERM` bytes long. A test of `lambda-cli` fails when the
+//! library has changed them; the file is then written again by
 //!
 //! ```sh
 //! cargo build --release -p lambda-cli
 //! L=target/release/lambda
-//! $L library list --json | jq -r '.[] | [.name, .type] | @tsv' |
+//! $L library list | awk -F '  +' 'NR > 1 { print $2 "\t" $3 }' |
 //!   while IFS="$(printf '\t')" read -r name type; do
 //!     printf '%s\t%s\t%s\n' "$name" "$type" "$($L library show --linked "$name")"
-//!   done > crates/reduce/tests/campaign/linked_components.tsv
+//!   done | LC_ALL=C awk -F '\t' 'length($3) <= 16384' > corpus/library/linked-components.tsv
 //! ```
 //!
 //! A program is one component applied to as many arguments as its type
@@ -25,14 +27,12 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
+use lambda_corpus::library::LINKED_COMPONENTS;
 use lambda_syntax::named::{self, ParseOptions};
 use lambda_term::{Index, TermId, TermStore};
 
 use super::choices::Choices;
 use super::types::{self, Signature, Substitution, Type};
-
-/// The components as the command writes them.
-const LINKED_COMPONENTS: &str = include_str!("linked_components.tsv");
 
 /// The most arguments generated for one program, nested ones included.
 const WORK: u32 = 16;

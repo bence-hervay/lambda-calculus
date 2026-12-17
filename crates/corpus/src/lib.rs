@@ -14,6 +14,7 @@
 //! | [`text`]       | the line-oriented format hand-written collections are kept in  |
 //! | [`reductions`] | the hand-written collections of `corpus/reductions`, embedded  |
 //! | [`external`]   | third-party suites and Unicode data of `corpus/external`, embedded and streamed |
+//! | [`library`]    | the standard library's components as the command line writes them |
 //!
 //! [`SUITES`] is the place to start: each [`Suite`] has a name, a
 //! description and a number of cases, and yields its cases one at a time
@@ -36,6 +37,7 @@
 pub mod case;
 mod error;
 pub mod external;
+pub mod library;
 pub mod reductions;
 pub mod suite;
 pub mod text;
