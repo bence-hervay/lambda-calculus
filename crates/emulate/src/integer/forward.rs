@@ -7,7 +7,6 @@ use super::magnitudes::Magnitudes;
 use super::matrix::IntegerMatrix;
 use super::model::IntegerModel;
 use super::product::{Product, Rows};
-use super::tables::rotary_row;
 use crate::model::{Position, TokenId};
 
 /// `x / 2^places` rounded as [`round_shift`] rounds, or `x · 2^−places`
@@ -139,10 +138,9 @@ impl<'model> IntegerForward<'model> {
             return Err(IntegerError::ContextFull { context: shape.context() });
         }
         let options = *model.options();
-        let position = self.position();
         let (width, head_width) = (shape.width(), shape.head_width());
         let key_value_width = shape.key_value_width();
-        let rotary = rotary_row(position.0, head_width / 2, model.rotary_base, options.rotary);
+        let rotary = model.rotary.row(self.position);
         let magnitudes = &mut self.magnitudes;
         let scratch = &mut self.scratch;
         model.embedding.copy_row(token.index() * width, &mut scratch.stream);
@@ -165,8 +163,8 @@ impl<'model> IntegerForward<'model> {
             for (matrix, output, quantity) in matrices {
                 apply(matrix, &scratch.normalised, &mut scratch.products, output, quantity)?;
             }
-            rotate(&mut scratch.query, head_width, &rotary, options.rotary.0, Quantity::Query)?;
-            rotate(&mut scratch.key, head_width, &rotary, options.rotary.0, Quantity::Key)?;
+            rotate(&mut scratch.query, head_width, rotary, options.rotary.0, Quantity::Query)?;
+            rotate(&mut scratch.key, head_width, rotary, options.rotary.0, Quantity::Key)?;
             magnitudes.note_all(Quantity::Query, &scratch.query);
             magnitudes.note_all(Quantity::Key, &scratch.key);
             magnitudes.note_all(Quantity::Value, &scratch.value);

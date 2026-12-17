@@ -54,7 +54,7 @@
 //!
 //! **Feed-forward**: `g = W'_gate n` at `G`, `u = W'_up n` at `U`; the
 //! gate function by table, `σ(g) = round(2^G silu(g / 2^G))` for
-//! `|g| < 16 · 2^G`, zero below and `g` above ([`GateTable`]); the
+//! `|g| < 16 · 2^G`, zero below and `g` above ([`GateTable`](lambda_library::GateTable)); the
 //! hidden unit `h = ⟦σ(g) · u⟧_(G + U − H)`; `W_down h` (to `R`) is
 //! added to `x`.
 //!
@@ -62,8 +62,9 @@
 //! embedding with the final gains and `√D` folded in, quantised by rows
 //! at its own bits) to `L`. The greedy choice is the first greatest.
 //!
-//! A shift by a negative number of places multiplies. The tables are
-//! computed once, natively, in `f64`, and are data of the model.
+//! A shift by a negative number of places multiplies. The tables are the
+//! library's, computed once, natively, in `f64`, and are data of the
+//! model.
 //!
 //! # Where this goes
 //!
@@ -76,12 +77,12 @@ pub mod arithmetic;
 mod error;
 mod forward;
 mod library;
+mod lookup;
 mod magnitudes;
 mod matrix;
 mod model;
 mod options;
 mod product;
-pub mod tables;
 #[cfg(test)]
 mod tests;
 
@@ -93,4 +94,3 @@ pub use self::magnitudes::Magnitudes;
 pub use self::matrix::{IntegerMatrix, MatrixWeights};
 pub use self::model::{IntegerLayer, IntegerModel};
 pub use self::options::{Fraction, QuantiseOptions};
-pub use self::tables::{GATE_LIMIT, GateTable, PowerTable, rotary_row};

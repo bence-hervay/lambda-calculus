@@ -1,9 +1,11 @@
 //! A float model made into integers.
 
+use lambda_library::{GateTable, PowerTable, RotaryTable};
+
 use super::error::{IntegerError, Quantity};
+use super::lookup::{Gates, Powers, Rotary};
 use super::matrix::{IntegerMatrix, Quantisation};
 use super::options::QuantiseOptions;
-use super::tables::{GateTable, PowerTable};
 use crate::model::{FloatModel, Shape};
 
 /// One block in integers.
@@ -41,8 +43,10 @@ pub struct IntegerModel {
     pub(super) epsilon: i64,
     /// The rotary base.
     pub(super) rotary_base: f64,
-    pub(super) powers: PowerTable,
-    pub(super) gates: GateTable,
+    pub(super) powers: Powers,
+    pub(super) gates: Gates,
+    /// The rotary angles of every position of the context.
+    pub(super) rotary: Rotary,
 }
 
 impl IntegerModel {
@@ -134,6 +138,9 @@ impl IntegerModel {
             * residual
             * residual)
             .round() as i64;
+        let rotary_base = f64::from(constants.rotary_base);
+        let pairs = shape.head_width() / 2;
+        let rotary = RotaryTable::new(shape.context(), pairs, rotary_base, options.rotary);
         Ok(Self {
             shape,
             options,
@@ -141,9 +148,10 @@ impl IntegerModel {
             layers,
             classifier,
             epsilon,
-            rotary_base: f64::from(constants.rotary_base),
-            powers: PowerTable::new(options.exponent, options.power),
-            gates: GateTable::new(options.gate),
+            rotary_base,
+            powers: Powers::new(&PowerTable::new(options.exponent, options.power)),
+            gates: Gates::new(&GateTable::new(options.gate)),
+            rotary: Rotary::new(&rotary, pairs),
         })
     }
 

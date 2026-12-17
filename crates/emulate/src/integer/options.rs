@@ -1,9 +1,6 @@
 //! The choices that make a float model into an integer one.
 
-/// Bits after the binary point: a quantity at `Fraction(f)` is the
-/// integer `round(value · 2^f)`.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-pub struct Fraction(pub u32);
+pub use lambda_library::Fraction;
 
 /// The widths an integer model is made with. Every field is part of the
 /// definition of what the model computes: two models made with different

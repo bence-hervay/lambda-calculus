@@ -61,21 +61,20 @@ impl IntegerModel {
     #[must_use]
     pub const fn widths(&self) -> Widths {
         let options = self.options();
-        let fraction = llama::Fraction;
         Widths {
-            normalised: fraction(options.normalised.0),
-            norm_reciprocal: fraction(options.norm_reciprocal_bits),
-            query: fraction(options.query.0),
-            key: fraction(options.key.0),
-            value: fraction(options.value.0),
-            rotary: fraction(options.rotary.0),
-            exponent: fraction(options.exponent.0),
-            power: fraction(options.power.0),
-            attention_reciprocal: fraction(options.attention_reciprocal_bits),
-            attended: fraction(options.attended.0),
-            gate: fraction(options.gate.0),
-            up: fraction(options.up.0),
-            hidden: fraction(options.hidden.0),
+            normalised: options.normalised,
+            norm_reciprocal: llama::Fraction(options.norm_reciprocal_bits),
+            query: options.query,
+            key: options.key,
+            value: options.value,
+            rotary: options.rotary,
+            exponent: options.exponent,
+            power: options.power,
+            attention_reciprocal: llama::Fraction(options.attention_reciprocal_bits),
+            attended: options.attended,
+            gate: options.gate,
+            up: options.up,
+            hidden: options.hidden,
         }
     }
 

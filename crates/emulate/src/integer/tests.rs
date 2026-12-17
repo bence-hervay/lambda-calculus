@@ -99,46 +99,37 @@ fn a_row_is_quantised_by_its_own_step() {
 }
 
 #[test]
-fn the_power_table_halves_every_two_to_the_exponent() {
+fn the_native_lookups_read_the_librarys_tables_entry_for_entry() {
+    use lambda_library::{GateTable, Natural, PowerTable, RotaryTable};
+
+    use super::lookup::{Gates, Powers, Rotary};
+
     let table = PowerTable::new(Fraction(4), Fraction(10));
-    assert_eq!(table.get(0), 1 << 10);
-    assert_eq!(table.get(16), 1 << 9);
-    assert_eq!(table.get(32), 1 << 8);
-    assert_eq!(table.get(8), (1024.0 * 0.5_f64.sqrt()).round() as i64);
-    assert_eq!(table.len(), 11 * 16 + 2);
-    assert_eq!(table.get(11 * 16), 1, "2^(10 − 11) is a half, rounded away from zero");
-    assert_eq!(table.get(11 * 16 + 1), 0);
-    assert_eq!(table.get(u64::MAX), 0);
-    assert!((1..table.len()).all(|d| table.get(d as u64) <= table.get(d as u64 - 1)));
-}
-
-#[test]
-fn the_gate_table_is_silu_inside_and_its_limits_outside() {
-    let table = GateTable::new(Fraction(8));
-    let silu = |g: i64| {
-        let x = g as f64 / 256.0;
-        (256.0 * x / (1.0 + (-x).exp())).round() as i64
-    };
-    for g in [-4096, -4095, -300, -1, 0, 1, 77, 256, 4095] {
-        assert_eq!(table.get(g), silu(g), "{g}");
+    let powers = Powers::new(&table);
+    let length = table.entries().len() as u64;
+    for distance in (0..length + 3).chain([u64::MAX]) {
+        let expected = u64::try_from(&table.get(&Natural::from(distance))).expect("small");
+        assert_eq!(powers.get(distance), expected as i64, "{distance}");
     }
-    assert_eq!((table.get(-4097), table.get(-1 << 40)), (0, 0));
-    assert_eq!((table.get(4096), table.get(1 << 40)), (4096, 1 << 40));
-    // The formula agrees at the edges, so the limits change nothing.
-    assert_eq!((silu(-4097), silu(4096)), (0, 4096));
-}
-
-#[test]
-fn a_rotary_row_is_the_rounded_cosine_and_sine() {
-    assert_eq!(rotary_row(0, 2, 10_000.0, Fraction(14)), [(1 << 14, 0), (1 << 14, 0)]);
-    let row = rotary_row(3, 2, 10_000.0, Fraction(14));
-    let one = 16_384.0_f64;
-    assert_eq!(row[0], ((one * 3_f64.cos()).round() as i64, (one * 3_f64.sin()).round() as i64));
-    let angle = 3.0 / 100.0;
-    assert_eq!(
-        row[1],
-        ((one * f64::cos(angle)).round() as i64, (one * f64::sin(angle)).round() as i64)
-    );
+    let table = GateTable::new(Fraction(8));
+    let gates = Gates::new(&table);
+    let limit = table.limit();
+    for gate in (-limit - 2..limit + 2).chain([-1 << 40, 1 << 40]) {
+        let expected = i64::try_from(&table.get(&Integer::from(gate))).expect("small");
+        assert_eq!(gates.get(gate), expected, "{gate}");
+    }
+    let table = RotaryTable::new(5, 2, 10_000.0, Fraction(14));
+    let rotary = Rotary::new(&table, 2);
+    for position in 0..5 {
+        let expected: Vec<(i64, i64)> = table
+            .row(position)
+            .iter()
+            .map(|(cosine, sine)| {
+                (i64::try_from(cosine).expect("small"), i64::try_from(sine).expect("small"))
+            })
+            .collect();
+        assert_eq!(rotary.row(position), expected, "{position}");
+    }
 }
 
 #[test]
