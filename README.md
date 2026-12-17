@@ -189,7 +189,8 @@ printf 'Once upon a time' | lambda run --file stories260K-program.blc   # one te
 cargo run --release -p lambda-emulate --example bitnet -- token bitnet-b1.58-2B-4T --ids 128000
 ```
 
-Model files are downloaded separately and are not part of the repository.
+Model files are downloaded separately: [docs/models.md](docs/models.md) says
+which, from where, how to check them, and how the reference data was made.
 
 ## How it fits together
 
