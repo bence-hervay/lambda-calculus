@@ -5,23 +5,14 @@ use proptest::prelude::*;
 use super::laws::{before, booleans, dearer, same};
 use crate::StandardLibrary;
 use crate::cost::law::{Input, Pattern};
-use crate::cost::{MeasureOptions, measure_with};
 use crate::encoding::Encoding;
-use crate::library::{EvaluateError, Library};
+use crate::library::EvaluateError;
 use crate::number::{Integer, Natural};
 use crate::reference::Specified;
-use crate::testing::{FUEL, agrees, assert_agrees, naturals};
+use crate::testing::{FUEL, agrees, assert_agrees, beta_steps, naturals};
 use crate::typed::number::Binary;
 use crate::typed::{Boolean, Church, Fixed, List, Signed, Typed, Vector};
 use crate::{DecodeError, Found};
-
-/// The beta-steps of a term on the machine.
-pub(in crate::components::data) fn beta_steps(library: &Library, term: lambda_term::TermId) -> u64 {
-    measure_with(library.store(), term, FUEL, MeasureOptions::MACHINE_ONLY)
-        .unwrap_or_else(|error| panic!("{error}"))
-        .machine
-        .beta_steps
-}
 
 #[test]
 fn a_vector_is_mapped_and_zipped_at_its_length() {

@@ -11,7 +11,7 @@ use crate::encoding::Encoding;
 use crate::encoding::list::{CELL, CONSTRUCTORS, EMPTY};
 use crate::number::Integer;
 use crate::reference::Specified;
-use crate::testing::{FUEL, agrees, assert_agrees};
+use crate::testing::{FUEL, agrees, assert_agrees, beta_steps};
 use crate::typed::{Fixed, Matrix, Typed, Vector};
 use crate::{DecodeStep, Found, StandardLibrary};
 
@@ -418,15 +418,6 @@ proptest! {
             prop_assert_eq!(&one[..=position], &other[..=position]);
         }
     }
-}
-
-/// The beta-steps of a term on the machine of the laws.
-fn beta_steps(library: &crate::library::Library, term: TermId) -> u64 {
-    let options = crate::cost::MeasureOptions::MACHINE_ONLY;
-    crate::cost::measure_with(library.store(), term, FUEL, options)
-        .expect("it terminates")
-        .machine
-        .beta_steps
 }
 
 /// `model_multi_head_hard` on the sequence drawn for the laws and on the

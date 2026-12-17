@@ -13,7 +13,7 @@ use crate::encoding::Encoding;
 use crate::library::Library;
 use crate::number::Natural;
 use crate::reference::Specified;
-use crate::testing::{FUEL, assert_agrees, naturals};
+use crate::testing::{FUEL, assert_agrees, beta_steps, naturals};
 use crate::typed::number::Binary;
 use crate::typed::{Church, List, Typed};
 
@@ -199,13 +199,6 @@ fn without_the_mask_a_model_reads_the_padding() {
             assert_agrees(&mut library, &generated);
         }
     }
-}
-
-/// The beta-steps of a term on the machine of the laws.
-fn beta_steps(library: &Library, term: TermId) -> u64 {
-    let options = MeasureOptions::MACHINE_ONLY;
-    let measurement = measure_with(library.store(), term, FUEL, options).expect("it terminates");
-    measurement.machine.beta_steps
 }
 
 /// The most objects alive at once while a term is evaluated, on the

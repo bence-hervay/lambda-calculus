@@ -12,23 +12,14 @@ use super::{
 use crate::components::model::attention::HeadWeights;
 use crate::components::model::layer::tests::{integers, tokens};
 use crate::cost::law::{Pattern, Seed};
-use crate::cost::{MeasureOptions, measure_with};
 use crate::encoding::Encoding;
 use crate::library::Library;
 use crate::number::Integer;
 use crate::reference::Specified;
-use crate::testing::{FUEL, agrees, assert_agrees};
+use crate::testing::{FUEL, agrees, assert_agrees, beta_steps};
 use crate::typed::number::Binary;
 use crate::typed::{Fixed, Function, List, Matrix, TermType, Typed, Vector};
 use crate::{DecodeStep, Found, StandardLibrary};
-
-/// What evaluating `term` costs on the default machine.
-fn beta_steps(library: &Library, term: lambda_term::TermId) -> u64 {
-    measure_with(library.store(), term, FUEL, MeasureOptions::MACHINE_ONLY)
-        .unwrap_or_else(|error| panic!("{error}"))
-        .machine
-        .beta_steps
-}
 
 /// The demonstration's model with the heads selecting by `rule`: one term
 /// from four tokens to four tokens.

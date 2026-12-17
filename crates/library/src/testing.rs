@@ -3,6 +3,7 @@
 use lambda_reduce::Fuel;
 use proptest::test_runner::TestCaseError;
 
+use crate::cost::{MeasureOptions, measure_with};
 use crate::encoding::Encoding;
 use crate::library::Library;
 use crate::number::Natural;
@@ -29,6 +30,15 @@ pub(crate) fn agrees<T: Encoding>(
     specified
         .check(library, FUEL)
         .map_err(|disagreement| TestCaseError::fail(disagreement.render(library)))
+}
+
+/// The beta-steps the default machine takes to evaluate `term`.
+#[track_caller]
+pub(crate) fn beta_steps(library: &Library, term: lambda_term::TermId) -> u64 {
+    measure_with(library.store(), term, FUEL, MeasureOptions::MACHINE_ONLY)
+        .unwrap_or_else(|error| panic!("{error}"))
+        .machine
+        .beta_steps
 }
 
 /// Machine numbers as numbers of any size, for a list of binary numerals.

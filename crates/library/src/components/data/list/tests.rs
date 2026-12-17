@@ -310,20 +310,11 @@ proptest! {
 }
 
 mod extended {
-    use lambda_reduce::Fuel;
-
     use super::*;
-    use crate::cost::{MeasureOptions, measure_with};
     use crate::encoding::Encoding;
     use crate::reference::native::binary;
+    use crate::testing::beta_steps;
     use crate::typed::{Function2, Optional};
-
-    /// The beta-steps the machine takes to evaluate `term`.
-    fn beta_steps(library: &Library, term: lambda_term::TermId) -> u64 {
-        let fuel = Fuel::steps(1_000_000);
-        let measured = measure_with(library.store(), term, fuel, MeasureOptions::MACHINE_ONLY);
-        measured.unwrap().machine.beta_steps
-    }
 
     #[test]
     fn reverse_turns_a_list_round() {
