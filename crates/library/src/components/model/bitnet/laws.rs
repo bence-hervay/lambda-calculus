@@ -7,7 +7,7 @@ use super::BitNet;
 use super::classifier::Reach;
 use super::step::{BitNetEntry, EntryValue, ModelParts, checked_model_with, natively};
 use crate::TokenId;
-use crate::cost::law::{Growth, Input, Law, Pattern, Seed, Shape, SplitMix, Unit, Workload};
+use crate::cost::law::{Growth, Input, Law, Pattern, Seed, Shape, Unit, Workload, split_mix};
 use crate::encoding::Encoding;
 use crate::library::Library;
 use crate::typed::{List, Token};
@@ -31,10 +31,10 @@ fn step_after_a_log(library: &mut Library, input: Input) -> TermId {
     let length = usize::try_from(input.size).expect("a log that fits in memory");
     let weights = checked_model_with::<24, 8>(length + 1, Reach::BEST);
     let vocabulary = u64::try_from(weights.shape().sizes().vocabulary).expect("a vocabulary");
-    let mut draws = SplitMix::new(seed, input.size);
+    let mut draws = split_mix(seed, input.size);
     let mut log: Vec<EntryValue<24, 8>> = Vec::with_capacity(length);
     for _ in 0..length {
-        let token = u32::try_from(draws.next() % vocabulary).expect("a token below five");
+        let token = u32::try_from(draws.next_u64() % vocabulary).expect("a token below five");
         let (entry, _) = natively(&weights, &log, TokenId::new(token));
         log.push(entry);
     }

@@ -16,8 +16,9 @@ mod tiktoken;
 mod trainer;
 mod vocabulary;
 
+use lambda_term::random::Xorshift;
+
 use super::{Entry, Rank, Shortcut, Start, Vocabulary};
-use crate::cost::law::Xorshift;
 
 /// The 256 bytes as texts of their own, with their values as ranks, and
 /// then `texts` with the ranks after them, in order.
@@ -46,7 +47,7 @@ fn samples() -> Vec<Vec<u8>> {
         .extend(trainer::PARAGRAPHS.split("\n\n").map(|paragraph| paragraph.as_bytes().to_vec()));
     samples.extend(trainer::words(text).into_iter().map(<[u8]>::to_vec));
     let mut draws = Xorshift::new(0x2545_F491_4F6C_DD1D);
-    let mut next = move || draws.next();
+    let mut next = move || draws.next_u64();
     for _ in 0..300 {
         let length = (next() % 65) as usize;
         let first = (next() % (text.len() - 64) as u64) as usize;

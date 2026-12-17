@@ -3,11 +3,11 @@
 
 use lambda_reduce::Fuel;
 use lambda_term::NodeLimit;
+use lambda_term::random::Xorshift;
 
 use super::*;
 use crate::StandardLibrary;
 use crate::cost::DEFAULT_NODE_LIMIT;
-use crate::cost::law::Xorshift;
 use crate::library::Library;
 use crate::reference::Specified;
 
@@ -20,7 +20,7 @@ fn logits(count: usize, seed: u64) -> Vec<Integer> {
     let mut draws = Xorshift::new(seed | 1);
     (0..count)
         .map(|_| {
-            let state = draws.next();
+            let state = draws.next_u64();
             let spread = (state % 2_000) as i64 - 1_000;
             let lift = if state.is_multiple_of(7) { 2_500 } else { 0 };
             Integer::from(spread + lift)

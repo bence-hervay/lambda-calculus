@@ -3,8 +3,9 @@
 //! lengths, in binary32 and binary64, and what a choice of a token costs
 //! at the lengths of two vocabularies.
 
+use lambda_term::random::Xorshift;
+
 use crate::StandardLibrary;
-use crate::cost::law::Xorshift;
 use crate::library::Library;
 use crate::number::float::network;
 use crate::number::{Floating, Integer, Natural};
@@ -29,7 +30,7 @@ fn probe_bitnet_quantisation() {
         let mut draws = Xorshift::new(0x2545_F491_4F6C_DD1D_u64 ^ width as u64);
         let entries: Vec<Single> = (0..width)
             .map(|_| {
-                let state = draws.next();
+                let state = draws.next_u64();
                 let unit =
                     f64::from(u32::try_from(state >> 40).expect("24 bits")) / f64::from(1 << 24);
                 Floating::from_f32((4.0 * unit - 2.0) as f32)
@@ -69,7 +70,7 @@ fn drawn<const P: usize, const W: usize>(
     let mut draws = Xorshift::new(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
     (0..count)
         .map(|_| {
-            let unit = draws.unit();
+            let unit = draws.next_unit();
             Floating::<53, 11>::from_f64(low + (high - low) * unit).convert::<P, W>()
         })
         .collect()
@@ -138,7 +139,7 @@ fn measure_bitnet<const P: usize, const W: usize>(library: &mut Library, name: &
     let mut draws = Xorshift::new(0x2545_F491_4F6C_DD1D);
     let sums: Vec<Integer> = (0..n)
         .map(|_| {
-            let state = draws.next();
+            let state = draws.next_u64();
             Integer::from((state >> 44) as i64 - (1 << 19))
         })
         .collect();

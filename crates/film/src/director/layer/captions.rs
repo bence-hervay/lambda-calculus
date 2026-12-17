@@ -106,6 +106,8 @@ fn stacked(
 
 #[cfg(test)]
 mod tests {
+    use lambda_term::random::Xorshift;
+
     use super::*;
     use crate::raster::TextWriter;
 
@@ -163,13 +165,8 @@ mod tests {
         let words = ["embedding", "attention", "MLP", "classifier"];
         let gap = i64::from(scale) * 3;
         let line = text.height(counter_scale);
-        let mut seed: u64 = 0x2545_f491_4f6c_dd1d;
-        let mut next = |below: i64| {
-            seed ^= seed << 13;
-            seed ^= seed >> 7;
-            seed ^= seed << 17;
-            (seed % below.unsigned_abs()) as i64
-        };
+        let mut draws = Xorshift::new(0x2545_f491_4f6c_dd1d);
+        let mut next = |below: i64| (draws.next_u64() % below.unsigned_abs()) as i64;
         let mut checked = 0;
         for digits in 1..=12 {
             let steps = format!("{} β-reductions", "9".repeat(digits));

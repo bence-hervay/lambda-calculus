@@ -1,10 +1,10 @@
 use std::fmt::Debug;
 
 use lambda_reduce::Fuel;
+use lambda_term::random::Xorshift;
 
 use super::*;
 use crate::StandardLibrary;
-use crate::cost::law::Xorshift;
 use crate::evaluation::{
     Component, ComponentIdentity, Evaluator, Held, HeldName, Kept, Output, Passed, SharedValue,
     Stage, Staged, TermCell, native,
@@ -45,7 +45,7 @@ fn activations(seed: u64, count: usize) -> Vec<Single> {
     let mut draws = Xorshift::new(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
     (0..count)
         .map(|_| {
-            let state = draws.next();
+            let state = draws.next_u64();
             let unit = f64::from(u32::try_from(state >> 40).expect("24 bits")) / f64::from(1 << 24);
             Floating::from_f32((4.0 * unit - 2.0) as f32)
         })
@@ -88,7 +88,7 @@ fn doubles(seed: u64, count: usize) -> Vec<Double> {
     let mut draws = Xorshift::new(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
     (0..count)
         .map(|_| {
-            let unit = draws.unit();
+            let unit = draws.next_unit();
             Floating::from_f64(4.0 * unit - 2.0)
         })
         .collect()

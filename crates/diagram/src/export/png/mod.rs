@@ -175,6 +175,7 @@ mod tests {
     use std::io;
 
     use ::png::{BitDepth, ColorType};
+    use lambda_term::random::Xorshift;
     use proptest::prelude::*;
 
     use super::testing::{chunks, crc_32, decode, kinds, scanlines, try_decode};
@@ -204,13 +205,10 @@ mod tests {
     /// time.
     fn noise(width: u32, height: u32) -> Bitmap {
         let mut bitmap = Bitmap::new(dimensions(width, height), PixelLimit::DEFAULT).unwrap();
-        let mut state = 0x2545_F491_4F6C_DD1D_u64;
+        let mut draws = Xorshift::new(0x2545_F491_4F6C_DD1D);
         for row in 0..height {
             for column in 0..width {
-                state ^= state << 13;
-                state ^= state >> 7;
-                state ^= state << 17;
-                if state & 1 == 1 {
+                if draws.next_u64() & 1 == 1 {
                     bitmap.set(Column::new(column), Row::new(row), Pixel::Lit);
                 }
             }
@@ -510,13 +508,11 @@ mod tests {
     /// A greymap of noise: every level, the same one every time.
     fn grey_noise(width: u32, height: u32) -> Greymap {
         let mut greymap = Greymap::new(dimensions(width, height), PixelLimit::DEFAULT).unwrap();
-        let mut state = 0x2545_F491_4F6C_DD1D_u64;
+        let mut draws = Xorshift::new(0x2545_F491_4F6C_DD1D);
         for row in 0..height {
             for column in 0..width {
-                state ^= state << 13;
-                state ^= state >> 7;
-                state ^= state << 17;
-                greymap.set(Column::new(column), Row::new(row), crate::Grey::new(state as u8));
+                let level = draws.next_u64() as u8;
+                greymap.set(Column::new(column), Row::new(row), crate::Grey::new(level));
             }
         }
         greymap

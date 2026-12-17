@@ -2,6 +2,8 @@
 
 use std::fmt;
 
+use lambda_term::random::SplitMix64;
+
 use crate::number::Natural;
 
 /// How the bits of an input of a given size are chosen.
@@ -32,8 +34,8 @@ impl Pattern {
     #[must_use]
     pub fn bits(self, size: u64) -> Vec<bool> {
         let mut generator = match self {
-            Self::Random(Seed(seed)) => SplitMix::new(seed, size),
-            Self::Ones | Self::Power | Self::Alternating => SplitMix::new(0, size),
+            Self::Random(Seed(seed)) => split_mix(seed, size),
+            Self::Ones | Self::Power | Self::Alternating => split_mix(0, size),
         };
         (0..size)
             .map(|position| {
@@ -43,7 +45,7 @@ impl Pattern {
                     Self::Ones => true,
                     Self::Power => false,
                     Self::Alternating => from_the_top.is_multiple_of(2),
-                    Self::Random(_) => generator.next() >> 63 == 1,
+                    Self::Random(_) => generator.next_u64() >> 63 == 1,
                 }
             })
             .collect()
@@ -110,52 +112,8 @@ impl Input {
     }
 }
 
-/// `SplitMix64`: a small generator of good enough bits, which needs no crate
-/// and gives the same bits on every platform.
-pub(crate) struct SplitMix(u64);
-
-impl SplitMix {
-    /// A generator for the seed and the size: each size draws its own
-    /// bits.
-    pub(crate) const fn new(seed: u64, size: u64) -> Self {
-        Self(seed ^ size.wrapping_mul(0xD1B5_4A32_D192_ED03))
-    }
-
-    /// The next 64 bits.
-    pub(crate) const fn next(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut mixed = self.0;
-        mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        mixed ^ (mixed >> 31)
-    }
-}
-
-/// Xorshift64: the generator the checks, the laws and the probes draw their
-/// examples with, for bits that are the same on every platform and every
-/// run. Each draw shifts the state left by 13, right by 7 and left by 17,
-/// and is the state that results.
-pub(crate) struct Xorshift(u64);
-
-impl Xorshift {
-    /// A generator from `state`, which must not be zero: zero draws only
-    /// zeros.
-    pub(crate) const fn new(state: u64) -> Self {
-        Self(state)
-    }
-
-    /// The next 64 bits.
-    pub(crate) const fn next(&mut self) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0
-    }
-
-    /// The next number from 0 up to 1, from the top 53 bits of a draw.
-    #[cfg(test)]
-    #[expect(clippy::cast_precision_loss, reason = "53 bits fit a binary64 exactly")]
-    pub(crate) fn unit(&mut self) -> f64 {
-        (self.next() >> 11) as f64 / (1_u64 << 53) as f64
-    }
+/// The `SplitMix64` generator for `seed` and `size`: each size draws its
+/// own bits.
+pub(crate) const fn split_mix(seed: u64, size: u64) -> SplitMix64 {
+    SplitMix64::new(seed ^ size.wrapping_mul(0xD1B5_4A32_D192_ED03))
 }

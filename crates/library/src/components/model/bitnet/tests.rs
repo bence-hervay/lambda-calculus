@@ -5,6 +5,7 @@
 use std::fmt::Debug;
 
 use lambda_reduce::Fuel;
+use lambda_term::random::Xorshift;
 
 use super::checks::{
     bfloat, small_cache, small_classifier, small_embedding, small_layer, small_streams,
@@ -26,7 +27,6 @@ use crate::StandardLibrary;
 use crate::TokenId;
 use crate::components::ComponentGroup;
 use crate::components::model::llama::{Shape, Sizes};
-use crate::cost::law::Xorshift;
 use crate::encoding::{DecodeError, DecodeStep, Encoding, Found};
 use crate::evaluation::{
     Application, Component, ComponentIdentity, Evaluator, Held, HeldName, Lifetime, Observer,
@@ -387,7 +387,7 @@ fn feed_forward_weights<const P: usize, const W: usize>(
     lifetime: Lifetime,
 ) -> FeedForwardWeights<P, W> {
     let mut draws = Xorshift::new(seed);
-    let mut next = move || draws.next();
+    let mut next = move || draws.next_u64();
     let mut matrix = |rows: usize, columns: usize, scale: f64| {
         let rows = (0..rows)
             .map(|_| (0..columns).map(|_| Trit::ALL[(next() % 3) as usize]).collect())
@@ -550,7 +550,7 @@ fn the_classifier_held_a_row_at_a_time_finds_the_native_token_by_its_parts() {
 /// from −4 to 4.
 fn drawn_classifier(seed: u64, tokens: usize, columns: usize) -> (Embedding, Vec<f64>) {
     let mut draws = Xorshift::new(seed);
-    let mut draw = move || 2.0 * draws.unit() - 1.0;
+    let mut draw = move || 2.0 * draws.next_unit() - 1.0;
     let rows: Vec<Vec<_>> = (0..tokens)
         .map(|token| {
             let scale = f64::from(1 << (2 + token % 6)).recip();

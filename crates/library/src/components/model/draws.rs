@@ -1,7 +1,7 @@
 //! Weights drawn for the laws: dense matrices whose cost grows smoothly
 //! with their bits, and matrices quantised as a model's are.
 
-use crate::cost::law::{Pattern, Seed, SplitMix};
+use crate::cost::law::{Pattern, Seed, split_mix};
 use crate::number::{Integer, Natural};
 
 /// The most bits a drawn weight has.
@@ -84,8 +84,8 @@ impl Draws {
 /// so that the same seed and count give the same numbers on every
 /// platform.
 fn normal(seed: Seed, count: u64) -> impl Iterator<Item = f64> {
-    let mut generator = SplitMix::new(seed.0, count);
-    let mut uniform = move || (generator.next() >> 11) as f64 / (1_u64 << 53) as f64;
+    let mut generator = split_mix(seed.0, count);
+    let mut uniform = move || generator.next_unit();
     (0..count).map(move |_| (0..12).map(|_| uniform()).sum::<f64>() - 6.0)
 }
 

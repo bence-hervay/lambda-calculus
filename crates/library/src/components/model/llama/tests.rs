@@ -1,4 +1,5 @@
 use lambda_term::NodeLimit;
+use lambda_term::random::Xorshift;
 
 use super::components::{
     Apply, Attend, Choose, Embed, Gated, HeldSamplingTable, Normalise, Reciprocal, Rescale,
@@ -12,7 +13,6 @@ use super::{
 use crate::components::control::sample::{LengthLimit, SamplingTable, TableOptions, TableTooLarge};
 use crate::components::model::draws::Draws;
 use crate::cost::DEFAULT_NODE_LIMIT;
-use crate::cost::law::Xorshift;
 use crate::cost::law::{Pattern, Seed};
 use crate::encoding::Encoding;
 use crate::evaluation::{
@@ -1111,7 +1111,9 @@ impl MachineDraws {
     fn take(&mut self, count: usize, bound: u32) -> Vec<i32> {
         let span = 2 * u64::from(bound) + 1;
         (0..count)
-            .map(|_| i32::try_from(self.0.next() % span).expect("within the span") - bound as i32)
+            .map(|_| {
+                i32::try_from(self.0.next_u64() % span).expect("within the span") - bound as i32
+            })
             .collect()
     }
 }

@@ -1,3 +1,5 @@
+use lambda_term::random::Xorshift;
+
 use super::rows::power_of_two;
 use super::scores::{best, float_score};
 use super::*;
@@ -6,7 +8,6 @@ use crate::components::control::sample::{LengthLimit, SamplingTable, TableOption
 use crate::components::model::bitnet::ClassifierWeights;
 use crate::components::model::bitnet::components::{ClassifierStream, Scores};
 use crate::components::model::bitnet::embedding::{Bfloat16, Embedding, EmbeddingError};
-use crate::cost::law::Xorshift;
 use crate::evaluation::{Lifetime, native};
 use crate::number::{Floating, Integer, Natural};
 
@@ -24,7 +25,7 @@ struct Draw(Xorshift);
 
 impl Draw {
     fn next(&mut self) -> f64 {
-        2.0 * self.0.unit() - 1.0
+        2.0 * self.0.next_unit() - 1.0
     }
 }
 

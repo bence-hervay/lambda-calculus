@@ -22,6 +22,8 @@
 //!   same in every store and every run, for identities that outlive a store.
 //! * [`option`] gives the small enums that tools offer as choices their
 //!   names: one macro, and one error for a name that is not among them.
+//! * [`random`] draws the bits of examples that must be the same on every
+//!   platform and every run, by xorshift and by `SplitMix64`.
 //!
 //! Algorithms never recurse on the host stack in proportion to the height of a
 //! term: a Church numeral for one million is a million nodes deep.
@@ -48,6 +50,7 @@ pub mod binding;
 pub mod digest;
 pub mod operations;
 pub mod option;
+pub mod random;
 pub mod store;
 pub mod table;
 #[cfg(any(test, feature = "testing"))]

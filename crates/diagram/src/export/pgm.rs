@@ -111,6 +111,7 @@ fn write_header(magic: &str, greymap: &Greymap, writer: &mut impl Write) -> io::
 
 #[cfg(test)]
 mod tests {
+    use lambda_term::random::Xorshift;
     use proptest::prelude::*;
 
     use super::*;
@@ -232,13 +233,11 @@ mod tests {
         ) {
             let polarity = if dark { Polarity::DarkOnLight } else { Polarity::LightOnDark };
             let mut greymap = Greymap::new(dimensions(width, height), PixelLimit::DEFAULT).unwrap();
-            let mut state = seed | 1;
+            let mut draws = Xorshift::new(seed | 1);
             for row in 0..height {
                 for column in 0..width {
-                    state ^= state << 13;
-                    state ^= state >> 7;
-                    state ^= state << 17;
-                    greymap.set(Column::new(column), Row::new(row), Grey::new(state as u8));
+                    let level = draws.next_u64() as u8;
+                    greymap.set(Column::new(column), Row::new(row), Grey::new(level));
                 }
             }
             let expected: Vec<u8> = greymap
