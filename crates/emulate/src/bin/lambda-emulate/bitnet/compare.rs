@@ -17,10 +17,11 @@ use lambda_library::components::model::bitnet::classifier::{Classifier, Classify
 use lambda_library::components::text::pipeline::Pipeline;
 
 use super::format::Format;
-use super::reading::{case_names, read_ids, read_pipeline, read_prompt, with_model};
+use super::reading::{read_ids, read_pipeline, read_prompt, with_model};
 use super::threads::run_on_threads;
 use crate::failure::{Failure, refused};
-use crate::files::read_rows;
+use crate::files::{case_directories, read_rows};
+use lambda_emulate::validation::{Precision, RowsShape};
 
 /// A reference case.
 struct Case {
@@ -57,11 +58,27 @@ fn read_case(
     }
     let vocabulary = shape.vocabulary();
     let stages = shape.layers() + 1;
-    let hidden = read_rows(path, "hidden.f64", shape.width(), stages * prompt.len(), 8)?;
+    let hidden = read_rows(
+        path,
+        "hidden.f64",
+        RowsShape {
+            rows: stages * prompt.len(),
+            columns: shape.width(),
+            precision: Precision::Double,
+        },
+    )?;
     let hidden = hidden.chunks_exact(prompt.len()).map(<[Vec<f64>]>::to_vec).collect();
     Ok(Case {
-        prompt_scores: read_rows(path, "prompt.f64", vocabulary, prompt.len(), 8)?,
-        step_scores: read_rows(path, "steps.f64", vocabulary, generated.len(), 8)?,
+        prompt_scores: read_rows(
+            path,
+            "prompt.f64",
+            RowsShape { rows: prompt.len(), columns: vocabulary, precision: Precision::Double },
+        )?,
+        step_scores: read_rows(
+            path,
+            "steps.f64",
+            RowsShape { rows: generated.len(), columns: vocabulary, precision: Precision::Double },
+        )?,
         hidden,
         name,
         prompt,
@@ -266,9 +283,9 @@ impl Compare {
         let pipeline = read_pipeline(directory)?;
         with_model(directory, |model| {
             let shape = *model.shape();
-            let cases = case_names(reference, options.cases.as_deref())?
+            let cases = case_directories(reference, options.cases.as_deref())?
                 .into_iter()
-                .map(|name| read_case(&format!("{reference}/{name}"), name, &shape, &pipeline))
+                .map(|(path, name)| read_case(&path, name, &shape, &pipeline))
                 .collect::<Result<Vec<_>, _>>()?;
             println!(
                 "the prompt.txt of each of the {} cases encodes to the ids of its ids.txt",

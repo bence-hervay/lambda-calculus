@@ -11,7 +11,7 @@ use lambda_emulate::huggingface::tokenizer::read_tokenizer_file;
 use lambda_emulate::memory::Resident;
 use lambda_library::components::text::pipeline::Pipeline;
 
-use crate::failure::{Failure, file_failed, refused};
+use crate::failure::{Failure, refused};
 use crate::files::{self, read_file};
 use crate::huggingface::{read_checkpoint, read_checkpoint_bytes};
 
@@ -41,9 +41,7 @@ pub fn encode(pipeline: &Pipeline, text: &str) -> Result<Vec<TokenId>, Failure> 
 /// The tokens of a case's `prompt.txt`, without the line's end the file
 /// closes with.
 pub fn read_prompt(case: &str, pipeline: &Pipeline) -> Result<Vec<TokenId>, Failure> {
-    let text = String::from_utf8(read_file(case, "prompt.txt")?)
-        .map_err(|_| format!("{case}/prompt.txt is not UTF-8"))?;
-    encode(pipeline, text.strip_suffix('\n').unwrap_or(&text))
+    encode(pipeline, &files::read_prompt_text(case)?)
 }
 
 /// Reads the model of `directory` and hands it to `work`.
@@ -70,17 +68,4 @@ pub fn read_ids(case: &str) -> Result<(Vec<TokenId>, Vec<TokenId>), Failure> {
         return Err(refused!("{case}/ids.txt needs a prompt and generated ids"));
     }
     Ok((prompt, generated))
-}
-
-/// The names of the `case-*` directories of `reference`, sorted, only
-/// those of `chosen` if it is given.
-pub fn case_names(reference: &str, chosen: Option<&[String]>) -> Result<Vec<String>, Failure> {
-    let mut names: Vec<String> = std::fs::read_dir(reference)
-        .map_err(|error| file_failed!("{reference}: {error}"))?
-        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
-        .filter(|name| name.starts_with("case-"))
-        .filter(|name| chosen.is_none_or(|chosen| chosen.contains(name)))
-        .collect();
-    names.sort();
-    Ok(names)
 }

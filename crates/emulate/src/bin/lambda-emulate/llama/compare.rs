@@ -11,6 +11,7 @@ use lambda_term::option::named_option;
 use super::reading::read_model;
 use crate::failure::Failure;
 use crate::files::{case_directories, read_ids, read_rows};
+use lambda_emulate::validation::{Precision, RowsShape};
 
 /// A pass the comparison runs.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -201,19 +202,39 @@ impl Compare {
             (self.directory.as_str(), self.reference.as_str(), self.passes.clone());
         let (model, _) = read_model(directory)?;
         let vocabulary = model.shape().vocabulary();
-        let directories = case_directories(reference)?;
+        let directories = case_directories(reference, None)?;
         let mut cases = Vec::with_capacity(directories.len());
         for (path, name) in directories {
             let (prompt, generated) = read_ids(&path)?;
             let steps = generated.len();
             cases.push(Case {
-                prompt_scores: read_rows(&path, "prompt.f32", vocabulary, prompt.len(), 4)?,
+                prompt_scores: read_rows(
+                    &path,
+                    "prompt.f32",
+                    RowsShape {
+                        rows: prompt.len(),
+                        columns: vocabulary,
+                        precision: Precision::Single,
+                    },
+                )?,
                 steps_double: if std::path::Path::new(&format!("{path}/steps.f64")).exists() {
-                    Some(read_rows(&path, "steps.f64", vocabulary, steps, 8)?)
+                    Some(read_rows(
+                        &path,
+                        "steps.f64",
+                        RowsShape {
+                            rows: steps,
+                            columns: vocabulary,
+                            precision: Precision::Double,
+                        },
+                    )?)
                 } else {
                     None
                 },
-                steps_single: read_rows(&path, "steps.f32", vocabulary, steps, 4)?,
+                steps_single: read_rows(
+                    &path,
+                    "steps.f32",
+                    RowsShape { rows: steps, columns: vocabulary, precision: Precision::Single },
+                )?,
                 name,
                 prompt,
                 generated,

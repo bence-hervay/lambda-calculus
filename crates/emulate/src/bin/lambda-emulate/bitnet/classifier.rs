@@ -67,9 +67,10 @@ use lambda_library::typed::{List, Signed};
 use lambda_library::{Encoding, Integer};
 use lambda_term::TermStore;
 
-use super::reading::{case_names, read_ids, with_model};
+use super::reading::{read_ids, with_model};
 use super::threads::run_on_threads;
 use crate::failure::{Failure, refused};
+use crate::files::case_directories;
 
 /// How many rows of the embedding a job scores.
 const ROWS_A_JOB: usize = 256;
@@ -743,10 +744,9 @@ fn report(model: &BitNetModel<'_>, reference: &str, options: &Classifier) -> Res
     survey.print();
     eprintln!("surveyed the embedding in {}", seconds(started.elapsed()));
     let started = Instant::now();
-    let names = case_names(reference, options.cases.as_deref())?;
-    let cases = names
+    let cases = case_directories(reference, options.cases.as_deref())?
         .iter()
-        .map(|name| read_ids(&format!("{reference}/{name}")))
+        .map(|(path, _)| read_ids(path))
         .collect::<Result<Vec<_>, _>>()?;
     let positions: Vec<Position> = run_on_threads(cases.len(), options.threads, |case| {
         positions(model, &cases[case].0, &cases[case].1)

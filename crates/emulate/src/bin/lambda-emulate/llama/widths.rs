@@ -381,7 +381,7 @@ impl Widths {
         let mut cases = Vec::new();
         if let Some(reference) = &reference {
             let (prompts, steps) = (category(PROMPTS), category(STEPS));
-            for (path, _) in case_directories(reference)? {
+            for (path, _) in case_directories(reference, None)? {
                 let (prompt, generated) = read_ids(&path)?;
                 let mut ids = prompt.clone();
                 ids.extend(generated.iter().take(generated.len().saturating_sub(1)));
