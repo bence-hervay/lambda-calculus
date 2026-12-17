@@ -118,6 +118,7 @@ printf '.O...\n..O..\nOOO..\n.....\n.....\n' > glider.txt
 cargo run --release -p lambda-library --example life -- --small --generations 4 --term glider.txt > run.blc
 lambda frames --engine machine --shared-form --frames 72 --frame 640x200 --same-size \
     --fuel unlimited --from blc --file run.blc --directory frames
+# a film, from a storyboard
 cargo run --release -p lambda-film --example render -- crates/film/storyboards/church-add.film add.mp4
 ```
 
@@ -138,7 +139,7 @@ value).
 | `logic` · `recursion` | booleans, comparisons, fixed points |
 | `natural` · `integer` | Church and binary numerals, signed integers, accumulators for sums of products |
 | `fraction` · `float` | fixed point; IEEE 754 binary16, bfloat16, binary32, binary64 bit for bit, with exp, softmax, attention; an 8-bit format small enough to watch them reduce |
-| `data` | pairs, lists, vectors and matrices typed by shape, tries, matrices held in a chosen form of product |
+| `data` · `composite` | pairs, lists, vectors and matrices typed by shape, tries, matrices held in a chosen form of product; programs that use several families at once |
 | `control` | loops (lazy and strict), an imperative language compiled to one term, machines, a random generator, the generation loop |
 | `text` | byte-level BPE tokenizers as terms, checked against Hugging Face's |
 | `model` | transformers as one term: hand-weighted models; Llama and BitNet, each a step over a log of positions, run in a rolling window |
