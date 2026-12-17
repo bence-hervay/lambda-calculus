@@ -113,3 +113,8 @@ pub use model::{
     ShapeError, Size, Sizes, Tensor, TokenId, WeightsDoNotFit, WrongEntryCount,
 };
 pub use sampling::{Choice, Sampler, SplitMix64};
+
+/// The README's examples, compiled and run as doctests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;
