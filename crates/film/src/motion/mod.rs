@@ -56,6 +56,7 @@ mod crossings;
 mod occlusion;
 mod outline;
 mod paint;
+mod pairs;
 mod provenance;
 mod segments;
 mod tree;
@@ -66,7 +67,8 @@ mod tests;
 
 pub use self::outline::{OUTLINE_THICKNESS, outline};
 pub use self::paint::{EMPHASISED_THICKNESS, Mapping, paint};
+pub use self::pairs::{Pair, Pairing, pairs};
 pub use self::provenance::{Arrival, Departure, Origin, Provenance, ProvenanceError};
-pub use self::segments::{Pair, Pairing, Segment, node_segments, pairs};
+pub use self::segments::{Segment, node_segments};
 pub use self::tree::{Place, Position, Shape, Stroke, Tree, TreeError, TreeLimit};
 pub use self::tween::{Ink, Part, StepColours, Timing, Tween};

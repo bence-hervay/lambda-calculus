@@ -15,7 +15,7 @@ use lambda_reduce::{Step, Stepper, Strategy};
 use lambda_syntax::named::parse;
 use lambda_term::{TermId, TermStore};
 
-use super::segments::leftmost_variable;
+use super::pairs::leftmost_variable;
 use super::*;
 use crate::colour::{Hue, Rgb};
 use crate::picture::PictureBox;

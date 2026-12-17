@@ -4,8 +4,9 @@ use std::collections::HashMap;
 
 use lambda_term::TermId;
 
+use super::pairs::{Pair, Pairing, pairs};
 use super::provenance::{Arrival, Departure, Provenance};
-use super::segments::{Pair, Pairing, Segment, node_segments, pairs};
+use super::segments::{Segment, node_segments};
 use super::tree::{Position, Tree};
 use crate::colour::Rgb;
 use crate::picture::PictureBox;
