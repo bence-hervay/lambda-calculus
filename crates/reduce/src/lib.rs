@@ -12,6 +12,23 @@
 //! [`Stepper`] and the machine's [`Normalizer`] implement [`Reducer`], so
 //! tests, measurements and benchmarks can treat them alike.
 //!
+//! ```
+//! use lambda_reduce::{Fuel, ReadBackLimit, Reducer, Stepper, Strategy, normalize};
+//! use lambda_syntax::named;
+//! use lambda_term::TermStore;
+//!
+//! let mut store = TermStore::new();
+//! let plus = "λm n f x. m f (n f x)";
+//! let two = "λf x. f (f x)";
+//! let sum = named::parse(&format!("({plus}) ({two}) ({two})"), &mut store).unwrap();
+//! let four = named::parse("λf x. f (f (f (f x)))", &mut store).unwrap();
+//!
+//! let machine = normalize(&mut store, sum, Fuel::DEFAULT, ReadBackLimit::DEFAULT).unwrap();
+//! assert_eq!(machine.finished(), Some(four));
+//! let stepper = Stepper::new(Strategy::NormalOrder).reduce(&mut store, sum, Fuel::DEFAULT);
+//! assert_eq!(stepper.unwrap().finished(), Some(four));
+//! ```
+//!
 //! A run ends in one of three ways. It finishes, with the term the
 //! strategy stops at; it runs out of fuel, and hands back what it can be
 //! continued from ([`Outcome::OutOfFuel`]); or the term reaches a limit

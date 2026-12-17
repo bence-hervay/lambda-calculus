@@ -19,6 +19,19 @@
 //! description and a number of cases, and yields its cases one at a time
 //! whatever its source. [`Error`] is the error of reading a suite or
 //! decoding one of its cases, for code that does both.
+//!
+//! ```
+//! use lambda_corpus::{Expectation, Suite};
+//! use lambda_term::TermStore;
+//!
+//! let mut store = TermStore::new();
+//! let combinators = Suite::named("combinators").unwrap();
+//! for case in combinators.cases() {
+//!     let decoded = case.unwrap().decode(&mut store).unwrap();
+//!     // Every combinator of the suite has a normal form.
+//!     assert!(matches!(decoded.expectation, Expectation::NormalForm(_)));
+//! }
+//! ```
 
 pub mod case;
 mod error;

@@ -25,6 +25,23 @@
 //!
 //! Algorithms never recurse on the host stack in proportion to the height of a
 //! term: a Church numeral for one million is a million nodes deep.
+//!
+//! ```
+//! use lambda_term::{Index, Node, TermStore};
+//!
+//! let mut store = TermStore::new();
+//! // λx. x x, built twice: the second time finds every node there already.
+//! let x = store.var(Index::new(0));
+//! let body = store.app(x, x);
+//! let first = store.abs(body);
+//! let nodes = store.len();
+//! let x = store.var(Index::new(0));
+//! let body = store.app(x, x);
+//! let second = store.abs(body);
+//! assert_eq!(first, second);
+//! assert_eq!(store.len(), nodes);
+//! assert_eq!(store.node(first), Node::Abs(body));
+//! ```
 
 pub mod analysis;
 pub mod binding;

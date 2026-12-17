@@ -10,6 +10,22 @@
 //! | [`blc`]       | John Tromp's binary lambda calculus      | `0000011100111010` |
 //! | [`graph`]     | every distinct subterm once, in bytes    | `[3, 0, 2, 0, 1]`  |
 //!
+//! ```
+//! use lambda_syntax::de_bruijn::{self, IndexBase};
+//! use lambda_syntax::{blc, named};
+//! use lambda_term::TermStore;
+//!
+//! let mut store = TermStore::new();
+//! let two = named::parse("λf x. f (f x)", &mut store).unwrap();
+//! assert_eq!(de_bruijn::print(&store, two, IndexBase::Zero), "λ λ 1 (1 0)");
+//! assert_eq!(blc::encode(&store, two).to_text(), "0000011100111010");
+//! // A binder is named by its depth when printed.
+//! assert_eq!(named::print(&store, two), "λa b. a (a b)");
+//! // Every format reads back into the same term of the store.
+//! let bits = blc::Bits::from_text("0000011100111010").unwrap();
+//! assert_eq!(blc::decode(&bits, &mut store), Ok(two));
+//! ```
+//!
 //! Parsers and decoders report malformed input as values, with the position of
 //! the problem; they never panic on any input and never recurse on the host
 //! stack, however deeply the input nests.
