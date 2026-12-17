@@ -296,9 +296,41 @@ impl Compare {
     }
 }
 
+/// What every case gave in every format.
+struct Outcomes {
+    jobs: Vec<(Format, usize)>,
+    outcomes: Vec<Outcome>,
+}
+
+impl Outcomes {
+    /// What case `case` gave in `format`.
+    fn of(&self, format: Format, case: usize) -> &Outcome {
+        let job = self.jobs.iter().position(|&job| job == (format, case)).expect("every job");
+        &self.outcomes[job]
+    }
+}
+
 /// Runs every case in every format and prints what they give.
 fn report(model: &BitNetModel<'_>, cases: &[Case], options: &Compare) -> Result<(), Failure> {
-    let shape = *model.shape();
+    let outcomes = run_cases(model, cases, options)?;
+    for &format in &options.formats {
+        print_format(format, cases, &outcomes, options, model.shape().layers());
+    }
+    if options.formats.contains(&Format::Binary64) && options.formats.contains(&Format::Binary32) {
+        print_formats_compared(cases, &outcomes);
+    }
+    if let Some(memory) = Resident::read() {
+        println!("peak resident memory {:.2} GB", memory.peak.gigabytes());
+    }
+    Ok(())
+}
+
+/// Runs every case in every format of `options`, on its threads.
+fn run_cases(
+    model: &BitNetModel<'_>,
+    cases: &[Case],
+    options: &Compare,
+) -> Result<Outcomes, Failure> {
     let jobs: Vec<(Format, usize)> = options
         .formats
         .iter()
@@ -337,119 +369,123 @@ fn report(model: &BitNetModel<'_>, cases: &[Case], options: &Compare) -> Result<
     })
     .into_iter()
     .collect::<Result<Vec<_>, _>>()?;
-    let outcome = |format: Format, case: usize| {
-        let job = jobs.iter().position(|&job| job == (format, case)).expect("every job");
-        &outcomes[job]
-    };
-    for &format in &options.formats {
-        println!("{}:", format.name());
-        println!(
-            "| case | positions | prompt, largest | steps, largest | first stream over {:.0e} | final stream | best as the reference's, prompt | steps | generated | seconds a position |",
-            options.threshold
+    Ok(Outcomes { jobs, outcomes })
+}
+
+/// The table of `format`: every case's gaps from the reference and best
+/// tokens, the classifier's candidates if it ran, and the time taken.
+fn print_format(
+    format: Format,
+    cases: &[Case],
+    outcomes: &Outcomes,
+    options: &Compare,
+    layers: usize,
+) {
+    println!("{}:", format.name());
+    println!(
+        "| case | positions | prompt, largest | steps, largest | first stream over {:.0e} | final stream | best as the reference's, prompt | steps | generated | seconds a position |",
+        options.threshold
+    );
+    println!("|---|---|---|---|---|---|---|---|---|---|");
+    for (number, case) in cases.iter().enumerate() {
+        let result = outcomes.of(format, number);
+        let first = result.stages.iter().position(|&gap| gap > options.threshold).map_or(
+            "none".to_owned(),
+            |stage| match stage {
+                0 => "embedding".to_owned(),
+                stage if stage == layers => "final".to_owned(),
+                stage => format!("layer {}", stage - 1),
+            },
         );
-        println!("|---|---|---|---|---|---|---|---|---|---|");
-        for (number, case) in cases.iter().enumerate() {
-            let result = outcome(format, number);
-            let first = result.stages.iter().position(|&gap| gap > options.threshold).map_or(
-                "none".to_owned(),
-                |stage| match stage {
-                    0 => "embedding".to_owned(),
-                    stage if stage == shape.layers() => "final".to_owned(),
-                    stage => format!("layer {}", stage - 1),
-                },
-            );
-            println!(
-                "| {} | {} | {:.3e} | {:.3e} | {first} | {:.3e} | {} of {} | {} of {} | {} of {} | {:.3} |",
-                case.name,
-                result.positions,
-                result.prompt_largest,
-                result.steps_largest,
-                result.stages[shape.layers()],
-                result.best_prompt,
-                case.prompt.len(),
-                result.best_steps,
-                case.generated.len(),
-                result.best_generated,
-                case.generated.len(),
-                result.seconds / result.positions as f64
-            );
-            if options.layers {
-                let gaps: Vec<String> =
-                    result.stages.iter().map(|gap| format!("{gap:.0e}")).collect();
-                println!("  {} stream by stage: {}", case.name, gaps.join(" "));
-            }
-            for disagreement in &result.disagreements {
-                println!("  {} {}: {disagreement}", format.name(), case.name);
-            }
-        }
-        if options.classifier {
-            let mut counts: Vec<usize> = (0..cases.len())
-                .flat_map(|case| outcome(format, case).candidates.iter().copied())
-                .collect();
-            counts.sort_unstable();
-            let agreed: usize = (0..cases.len()).map(|case| outcome(format, case).classified).sum();
-            let seconds: f64 = (0..cases.len()).map(|case| outcome(format, case).classifying).sum();
-            let centile = |fraction: f64| {
-                let at = ((counts.len().saturating_sub(1)) as f64 * fraction).round() as usize;
-                counts.get(at).copied().unwrap_or(0)
-            };
-            println!(
-                "{}: the library's classifier gives the pass's best token at {agreed} of {} positions; candidates median {}, 90th centile {}, largest {}; {:.3} s a position",
-                format.name(),
-                counts.len(),
-                centile(0.5),
-                centile(0.9),
-                counts.last().copied().unwrap_or(0),
-                seconds / counts.len().max(1) as f64
-            );
-        }
-        let positions: usize = (0..cases.len()).map(|case| outcome(format, case).positions).sum();
-        let seconds: f64 = (0..cases.len()).map(|case| outcome(format, case).seconds).sum();
         println!(
-            "{}: {positions} positions in {seconds:.1} s, {:.3} s a position",
-            format.name(),
-            seconds / positions as f64
+            "| {} | {} | {:.3e} | {:.3e} | {first} | {:.3e} | {} of {} | {} of {} | {} of {} | {:.3} |",
+            case.name,
+            result.positions,
+            result.prompt_largest,
+            result.steps_largest,
+            result.stages[layers],
+            result.best_prompt,
+            case.prompt.len(),
+            result.best_steps,
+            case.generated.len(),
+            result.best_generated,
+            case.generated.len(),
+            result.seconds / result.positions as f64
         );
+        if options.layers {
+            let gaps: Vec<String> = result.stages.iter().map(|gap| format!("{gap:.0e}")).collect();
+            println!("  {} stream by stage: {}", case.name, gaps.join(" "));
+        }
+        for disagreement in &result.disagreements {
+            println!("  {} {}: {disagreement}", format.name(), case.name);
+        }
     }
-    if options.formats.contains(&Format::Binary64) && options.formats.contains(&Format::Binary32) {
-        let mut gaps = Vec::new();
-        let mut same = 0;
-        for (number, case) in cases.iter().enumerate() {
-            let (double, single) =
-                (outcome(Format::Binary64, number), outcome(Format::Binary32, number));
-            let prompt = case.prompt.len();
-            // The prompt's positions, then every step: the first step is
-            // the prompt's last position, counted again as the reference
-            // counts it.
-            let compared = (0..prompt).chain(prompt - 1..double.scores.len());
-            for position in compared {
-                let (ours, theirs) = (&single.scores[position], &double.scores[position]);
-                gaps.push(largest_difference(ours, theirs));
-                let narrowed: Vec<f32> = ours.iter().map(|&x| x as f32).collect();
-                if argmax(&narrowed) == Some(first_greatest(theirs)) {
-                    same += 1;
-                }
-            }
-        }
-        gaps.sort_by(f64::total_cmp);
-        let median = if gaps.is_empty() {
-            0.0
-        } else if gaps.len() % 2 == 1 {
-            gaps[gaps.len() / 2]
-        } else {
-            (gaps[gaps.len() / 2 - 1] + gaps[gaps.len() / 2]) / 2.0
+    if options.classifier {
+        let mut counts: Vec<usize> = (0..cases.len())
+            .flat_map(|case| outcomes.of(format, case).candidates.iter().copied())
+            .collect();
+        counts.sort_unstable();
+        let agreed: usize = (0..cases.len()).map(|case| outcomes.of(format, case).classified).sum();
+        let seconds: f64 = (0..cases.len()).map(|case| outcomes.of(format, case).classifying).sum();
+        let centile = |fraction: f64| {
+            let at = ((counts.len().saturating_sub(1)) as f64 * fraction).round() as usize;
+            counts.get(at).copied().unwrap_or(0)
         };
         println!(
-            "binary32 against binary64 at {} positions: largest difference of a score, median {median:.3e}, largest {:.3e}, smallest {:.3e}; the same best token at {same}",
-            gaps.len(),
-            gaps.last().copied().unwrap_or(0.0),
-            gaps.first().copied().unwrap_or(0.0)
+            "{}: the library's classifier gives the pass's best token at {agreed} of {} positions; candidates median {}, 90th centile {}, largest {}; {:.3} s a position",
+            format.name(),
+            counts.len(),
+            centile(0.5),
+            centile(0.9),
+            counts.last().copied().unwrap_or(0),
+            seconds / counts.len().max(1) as f64
         );
     }
-    if let Some(memory) = Resident::read() {
-        println!("peak resident memory {:.2} GB", memory.peak.gigabytes());
+    let positions: usize = (0..cases.len()).map(|case| outcomes.of(format, case).positions).sum();
+    let seconds: f64 = (0..cases.len()).map(|case| outcomes.of(format, case).seconds).sum();
+    println!(
+        "{}: {positions} positions in {seconds:.1} s, {:.3} s a position",
+        format.name(),
+        seconds / positions as f64
+    );
+}
+
+/// How far binary32's scores are from binary64's at every position, and
+/// how often the two choose the same best token.
+fn print_formats_compared(cases: &[Case], outcomes: &Outcomes) {
+    let mut gaps = Vec::new();
+    let mut same = 0;
+    for (number, case) in cases.iter().enumerate() {
+        let (double, single) =
+            (outcomes.of(Format::Binary64, number), outcomes.of(Format::Binary32, number));
+        let prompt = case.prompt.len();
+        // The prompt's positions, then every step: the first step is
+        // the prompt's last position, counted again as the reference
+        // counts it.
+        let compared = (0..prompt).chain(prompt - 1..double.scores.len());
+        for position in compared {
+            let (ours, theirs) = (&single.scores[position], &double.scores[position]);
+            gaps.push(largest_difference(ours, theirs));
+            let narrowed: Vec<f32> = ours.iter().map(|&x| x as f32).collect();
+            if argmax(&narrowed) == Some(first_greatest(theirs)) {
+                same += 1;
+            }
+        }
     }
-    Ok(())
+    gaps.sort_by(f64::total_cmp);
+    let median = if gaps.is_empty() {
+        0.0
+    } else if gaps.len() % 2 == 1 {
+        gaps[gaps.len() / 2]
+    } else {
+        (gaps[gaps.len() / 2 - 1] + gaps[gaps.len() / 2]) / 2.0
+    };
+    println!(
+        "binary32 against binary64 at {} positions: largest difference of a score, median {median:.3e}, largest {:.3e}, smallest {:.3e}; the same best token at {same}",
+        gaps.len(),
+        gaps.last().copied().unwrap_or(0.0),
+        gaps.first().copied().unwrap_or(0.0)
+    );
 }
 
 /// The library's classifiers of `embedding` in binary64 and binary32,
