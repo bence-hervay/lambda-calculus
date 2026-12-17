@@ -4,14 +4,17 @@
 
 Parse, convert, reduce and draw terms; build large ones from typed, tested
 components; run released language models as beta-reduction, with any step
-recoverable as an actual term.
+recoverable as an actual term. Terms are written in binary lambda calculus
+(BLC), John Tromp's encoding of a term as bits, and drawn as his lambda
+diagrams: a horizontal line for each abstraction, a vertical line from it
+for each use of its variable, and a link for each application.
 
 ![Eight library components on their cards, with the term of a whole language model rising behind them](docs/images/film-components.png)
 <sub>From the project's film: eight components of the library, each a term reduced on its card, and behind them the term of stories260K about to write a story. Every picture is the [Tromp diagram](https://tromp.github.io/cl/diagrams.html) of a real state of a real reduction.</sub>
 
 ## Language models writing English as terms
 
-| model | prompt → **continuation** | beta-reductions | model in BLC |
+| model | prompt → **continuation** | beta-reductions | size in BLC |
 |---|---|---:|---:|
 | [stories260K](https://huggingface.co/karpathy/tinyllamas) | *Once upon a time,* **there was a little boy named Timmy. Timmy loved to play with his toys and run around in the sun. One day, Timmy's mom saw** | 2,489,185,720, every one reduced | 37,852,387 bits of weights; 707,899,752 for the whole program |
 | [BitNet b1.58 2B](https://huggingface.co/microsoft/bitnet-b1.58-2B-4T) | *Lambda calculus is one of the most* **fundamental formal systems in computer science, and it is used to model computation and programming languages. It is a formal system that uses lambda expressions to represent functions and variables.** | ≈ 3.8·10¹², projected | 1.39·10¹¹ bits of weights and tables |
