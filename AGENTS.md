@@ -79,6 +79,13 @@ Test data that more than one crate uses lives in `corpus/` at the top level
 and is read through `lambda-corpus`. Data taken from elsewhere sits under
 `corpus/external/` with its licence and a note on where it came from.
 
+`docs/` holds what belongs to no one crate: [`docs/models.md`](docs/models.md)
+says where every released model comes from and how its reference data was
+made, and `docs/images/` holds the pictures the READMEs show, with a page
+that gives the command that made each. `scripts/` holds the check, the
+measurements and the harnesses that run other people's programs; it is the
+only place that runs or restates upstream code.
+
 ## Naming
 
 * Spell words out: `argument`, `function`, `occurrences`, `maximum`, not
@@ -199,9 +206,16 @@ cargo fmt --all
 * Keep this file and the README in step with the code. The README stays
   short and visual: where the project stands, a line a command, a row a
   family or a model, and pictures the project drew itself (in
-  `docs/images`, small). Options, counts and explanations belong in
+  `docs/images`, small, each with the command that made it in
+  `docs/images/README.md`). Options, counts and explanations belong in
   `--help`, the crates' documentation and the cost tables, which the
   README links to rather than repeats.
+* Every crate has a README.md, its landing page: what it is for, a
+  picture where it draws, an example with its output, and a map of its
+  modules that matches `src/`. Examples are tested, never pasted: a
+  README's Rust blocks run as doctests through a `ReadmeDoctests` item in
+  its `lib.rs`, and every `$ lambda …` line of a `console` block runs in
+  `lambda-cli`'s tests against the output shown under it.
 * When several people or agents work at once, each has a working copy and
   a branch of its own (`git worktree`), stays inside the directories it was
   given, and commits there in small green steps; whoever coordinates checks
