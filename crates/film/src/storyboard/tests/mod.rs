@@ -252,3 +252,87 @@ fn every_easing_a_storyboard_does_not_name_is_its_film_s() {
     }
     assert!(read_boards >= 4);
 }
+
+/// Every directive of every entry, each given a malformed argument: the
+/// kind of entry, the line, the word that is wrong or none if one is
+/// missing at the end, and the kind of error it is.
+const MALFORMED: [(&str, &str, Option<&str>, &str); 51] = [
+    ("film", "background #12345g", Some("#12345g"), "Expected"),
+    ("film", "plain reddish", Some("reddish"), "Expected"),
+    ("film", "font unscii-9 scale 3", Some("unscii-9"), "Expected"),
+    ("film", "tempo smoother 0.3s soon", Some("soon"), "Expected"),
+    ("film", "counter middle", Some("middle"), "UnknownName"),
+    ("shot", "counter sideways", Some("sideways"), "UnknownName"),
+    ("shot", "fade out at soon", Some("soon"), "Expected"),
+    ("layer", "source film x", Some("film"), "UnknownDirective"),
+    ("layer", "engine walker", Some("walker"), "UnknownDirective"),
+    ("layer", "steps every 1s", Some("every"), "UnknownDirective"),
+    ("layer", "beat soon at 0", Some("soon"), "Expected"),
+    ("layer", "pace quickly", Some("quickly"), "UnknownDirective"),
+    ("layer", "fade 0.4x", Some("0.4x"), "Expected"),
+    ("layer", "tint #zz0000", Some("#zz0000"), "Expected"),
+    ("layer", "border nothing", Some("nothing"), "Undefined"),
+    ("layer", "ground sky", Some("sky"), "UnknownName"),
+    ("layer", "region nowhere #ffffff", Some("nowhere"), "UnknownName"),
+    ("layer", "tone cubic", Some("cubic"), "UnknownDirective"),
+    ("layer", "style twirl", Some("twirl"), "UnknownDirective"),
+    ("layer", "mark redex nowhere", Some("nowhere"), "UnknownDirective"),
+    ("layer", "camera at 0s fit nowhere", Some("nowhere"), "UnknownDirective"),
+    ("layer", "follow soon", Some("soon"), "Expected"),
+    ("layer", "settle soon", Some("soon"), "Expected"),
+    ("layer", "place middle", Some("middle"), "UnknownDirective"),
+    ("layer", "move at 1s to middle", Some("middle"), "UnknownDirective"),
+    ("layer", "title at 0s", Some("at"), "Expected"),
+    ("layer", "example at 0s spread soon", Some("soon"), "Expected"),
+    ("layer", "say \"x\" both", Some("both"), "UnknownDirective"),
+    ("layer", "result \"8\" hue nowhere at 1s land 2s", Some("nowhere"), "Undefined"),
+    ("layer", "replay soon", Some("soon"), "Expected"),
+    ("layer", "appear soon", Some("soon"), "Expected"),
+    ("layer", "leave soon", Some("soon"), "Expected"),
+    ("layer", "whiten soon", Some("soon"), "Expected"),
+    ("layer", "average at 1s over soon", Some("soon"), "Expected"),
+    ("layer", "stretch at soon over 1s", Some("soon"), "Expected"),
+    ("layer", "contrast at soon over 1s", Some("soon"), "Expected"),
+    ("layer", "turn nowhere at 1s over 1s", Some("nowhere"), "Expected"),
+    ("layer", "new nowhere fade 1s", Some("nowhere"), "Expected"),
+    ("layer", "fly at 1s over 1s to nowhere", Some("nowhere"), "Undefined"),
+    ("layer", "caption 1s \"x\"", Some("1s"), "Expected"),
+    ("layer", "caption 0s..1s \"x\" sideways", Some("sideways"), "Unexpected"),
+    ("run", "model", None, "Missing"),
+    ("run", "tokenizer", None, "Missing"),
+    ("run", "prompt once", Some("once"), "Expected"),
+    ("run", "tokens many", Some("many"), "Expected"),
+    ("run", "window wide", Some("wide"), "Expected"),
+    ("run", "page big", Some("big"), "Expected"),
+    ("run", "cycles 2.5", Some("2.5"), "OutOfRange"),
+    ("run", "policy sometimes", Some("sometimes"), "Unexpected"),
+    ("run", "draw hot", Some("hot"), "Expected"),
+    ("run", "draw 0.5 seed none", Some("none"), "Expected"),
+];
+
+#[test]
+fn every_directive_refuses_a_malformed_argument_where_it_stands() {
+    for (entry, line, wrong, kind_name) in MALFORMED {
+        // The directive stands on the line it is in, before any other.
+        let (source, at) = match entry {
+            "film" => (format!("{FILM}    {line}\nshot a 4s\n"), 2),
+            "shot" => (format!("{FILM}shot a 4s\n    {line}\n"), 3),
+            "layer" => {
+                (format!("{FILM}shot a 4s\nlayer a/b\n    {line}\n    source term \"x\"\n"), 4)
+            }
+            "run" => {
+                (format!("{FILM}run r\n    {line}\n    model m\n    tokenizer t\nshot a 4s\n"), 3)
+            }
+            _ => unreachable!("{entry}"),
+        };
+        let column = wrong.map_or(line.len(), |word| line.find(word).unwrap()) + 5;
+        let column = u32::try_from(column).unwrap();
+        let (kind, location) = failure(&source);
+        let named = format!("{kind:?}");
+        assert!(named.starts_with(kind_name), "{line}: {named}");
+        if let Some(word) = wrong {
+            assert!(named.contains(word), "{line}: {named}");
+        }
+        assert_eq!(location, Location::new(at, column), "{line}: {named}");
+    }
+}
