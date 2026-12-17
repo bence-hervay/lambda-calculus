@@ -243,6 +243,29 @@ mod tests {
         assert!(lengths.false_matches < 0.01, "{lengths:?}");
     }
 
+    /// A chain of applications to sixteen variables, each built on the
+    /// last, found in a table of 2²⁷ buckets, which a store of some sixty
+    /// million nodes has: such a table takes a node's bucket from bits 0 to
+    /// 26 of its hash. A test cannot build that many, so it builds a few
+    /// hundred thousand and looks them up in a table of 2¹⁹ buckets by bits
+    /// 8 to 26, the top of those the large table uses, and checks that they
+    /// are found at once there too. A hash that keeps bit 26 fixed for this
+    /// shape, as `FxHash` does, gives them half of the table's buckets.
+    #[test]
+    fn a_chain_applied_to_sixteen_variables_is_found_at_once_by_the_bits_a_large_table_uses() {
+        let mut store = TermStore::new();
+        let variables: Vec<_> = (0..16).map(|index| store.var(crate::Index::new(index))).collect();
+        let mut chain = variables[0];
+        for argument in 0..1 << 18 {
+            chain = store.app(chain, variables[argument % 16]);
+        }
+        let hashes: Vec<u64> =
+            (0..store.len()).map(|position| store.hash_at(position).rotate_right(8)).collect();
+        let lengths = probe_lengths_of(&hashes);
+        assert!(lengths.mean < 1.01 && lengths.maximum <= 4, "{lengths:?}");
+        assert!(lengths.insertion_mean < 1.2, "{lengths:?}");
+    }
+
     #[test]
     fn a_long_chain_of_applications_and_a_tower_of_binders_are_found_at_once() {
         let mut store = TermStore::new();

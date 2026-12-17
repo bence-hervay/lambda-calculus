@@ -8,11 +8,9 @@ mod node;
 mod node_limit;
 
 use std::fmt;
-use std::hash::BuildHasher;
 
 use hashbrown::HashTable;
 use hashbrown::hash_table::Entry;
-use rustc_hash::FxBuildHasher;
 
 pub use self::id::TermId;
 pub use self::identity::StoreId;
@@ -260,18 +258,28 @@ impl fmt::Debug for TermStore {
     }
 }
 
-/// Hashes a node by its contents.
+/// Hashes a node by its contents: each word, offset by a constant of its
+/// own, is a factor of one 128-bit product, and the two halves of the
+/// product are folded together, so that every bit of the hash depends on
+/// every bit of the node. The constants are digits of π; their upper
+/// halves keep both factors from ever being zero.
 ///
-/// The two words are hashed one after the other, so that each reaches
-/// every bit of the hash. Hashed as one word with the body in its upper
-/// half, as it once was, an abstraction left bits 26 to 57 of its hash
-/// empty: `FxHash` multiplies, which carries the upper half of a word only
-/// into the upper half of the product, and rotates the product by 26. A
-/// table of more than 2²⁶ buckets then looked for every abstraction in its
-/// first 2²⁶, and once those filled every new one probed far: building a
-/// term slowed to a crawl at some eighty million nodes.
+/// A table of 2ᵏ buckets takes a bucket from the low k bits of a hash and
+/// a tag from the top seven, so both ends must vary with every key, and
+/// `FxHash`, which the store used before, does not promise it. Its
+/// product leaves the upper half of a word out of the lower half of the
+/// hash, which it then rotates by 26: hashed as one word with the body in
+/// its upper half, an abstraction left bits 26 to 57 empty. Hashed as two
+/// words, the low bit of the product is the parity of their sum: a chain
+/// of applications to sixteen variables, each built on the last, keeps it
+/// fixed, and the rotation makes it bit 26 of the hash. Either way a table
+/// of more than 2²⁶ buckets, a store of some sixty million nodes, used
+/// half of them or less, and building a term slowed to a crawl there.
 fn hash_of(node: PackedNode) -> u64 {
-    FxBuildHasher.hash_one(node.key())
+    let (first, second) = node.key();
+    let product = u128::from(u64::from(first) ^ 0x243F_6A88_85A3_08D3)
+        * u128::from(u64::from(second) ^ 0x1319_8A2E_0370_7344);
+    (product as u64) ^ ((product >> 64) as u64)
 }
 
 /// Computes the cached facts of a new node from those of its subterms.
@@ -323,6 +331,67 @@ mod tests {
         assert_eq!(varying_with_body, u64::MAX, "{varying_with_body:064b}");
         assert_eq!(varying_with_argument, u64::MAX, "{varying_with_argument:064b}");
         assert_eq!(varying_with_function, u64::MAX, "{varying_with_function:064b}");
+    }
+
+    /// Whether `nodes` hashed spread over a table as random keys would.
+    ///
+    /// A table of 2ᵏ buckets takes a bucket from the low k bits of a hash
+    /// and a tag from the top seven. Too few keys fit in a test to fill a
+    /// table of more than 2²⁶ buckets, where hashes once failed, so the
+    /// low bits are checked as a table of 2¹⁹ buckets would use them, and
+    /// each bit a table of up to 2³² buckets could use is checked to be
+    /// set about as often as not.
+    fn spreads(nodes: impl Fn(usize) -> Node) -> Result<(), String> {
+        const KEYS: usize = 1 << 18;
+        const BITS: u32 = 19;
+        let hashes: Vec<u64> = (0..KEYS).map(|key| hash_of(PackedNode::pack(nodes(key)))).collect();
+        let mut used = vec![0_u64; (1 << BITS) / 64];
+        for hash in &hashes {
+            let bucket = *hash as usize & ((1 << BITS) - 1);
+            used[bucket / 64] |= 1 << (bucket % 64);
+        }
+        // Half as many keys as buckets: random keys use 1 − e^(−1/2) of them.
+        let count: u32 = used.iter().map(|word| word.count_ones()).sum();
+        let expected = f64::from(1_u32 << BITS) * (1.0 - (-0.5_f64).exp());
+        if f64::from(count) < 0.97 * expected {
+            return Err(format!("{count} of the low buckets used, where {expected:.0} would be"));
+        }
+        for bit in 0..32 {
+            let set = hashes.iter().filter(|hash| *hash >> bit & 1 == 1).count();
+            if !(KEYS * 2 / 5..=KEYS * 3 / 5).contains(&set) {
+                return Err(format!("bit {bit} set in {set} hashes of {KEYS}"));
+            }
+        }
+        let mut tags = [0_usize; 128];
+        for hash in &hashes {
+            tags[(hash >> 57) as usize] += 1;
+        }
+        let (fewest, most) = (tags.iter().min().copied(), tags.iter().max().copied());
+        if fewest < Some(KEYS / 128 * 3 / 4) || most > Some(KEYS / 128 * 5 / 4) {
+            return Err(format!("tags from {fewest:?} to {most:?} times"));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_hashes_of_nodes_built_in_order_spread_like_random_keys() {
+        let id = TermId::from_position;
+        let shapes: [(&str, &dyn Fn(usize) -> Node); 7] = [
+            ("variables", &|key| Node::Var(Index::new(u32::try_from(key).expect("small")))),
+            ("a chain of abstractions", &|key| Node::Abs(id(key))),
+            ("a chain applied to sixteen variables", &|key| Node::App(id(key + 16), id(key % 16))),
+            ("sixteen variables applied to a chain", &|key| Node::App(id(key % 16), id(key + 16))),
+            ("terms applied to themselves", &|key| Node::App(id(key), id(key))),
+            ("terms applied to the next", &|key| Node::App(id(key), id(key + 1))),
+            ("a grid of applications", &|key| Node::App(id(key % 512), id(key / 512))),
+        ];
+        let failures: Vec<String> = shapes
+            .into_iter()
+            .filter_map(|(name, shape)| {
+                spreads(shape).err().map(|failure| format!("{name}: {failure}"))
+            })
+            .collect();
+        assert!(failures.is_empty(), "{failures:#?}");
     }
 
     #[test]
