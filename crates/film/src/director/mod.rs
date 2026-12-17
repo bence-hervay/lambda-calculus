@@ -3,6 +3,7 @@
 //! written, and the frame handed out in sRGB.
 
 mod card;
+mod cast;
 mod counter;
 mod error;
 mod framed;
@@ -15,41 +16,21 @@ use std::fmt;
 use std::rc::Rc;
 
 use lambda_diagram::{Layouter, PixelLimit, Style};
-use lambda_library::StandardLibrary;
-use lambda_term::{TermId, TermStore};
 
-use self::card::{Counts, Widest};
+use self::cast::Cast;
 pub use self::counter::Count;
 use self::counter::{BACKDROP, backdrop};
 pub use self::error::FilmError;
-use self::layer::{LayerState, Pass, PendingCaption, Slot, caption_tops, most_bits};
+use self::layer::{LayerState, Pass, PendingCaption, Slot, caption_tops};
 use crate::colour::SrgbTable;
-use crate::motion::TreeLimit;
 use crate::raster::{Accumulator, Canvas, TextWriter};
-use crate::source::exhibit::exhibit;
-use crate::source::{
-    MachineSourceOptions, MachineTerm, RecordOptions, RecordedRun, Reduction, RunPage, RunTerm,
-    RunTermOptions, SourceError, StepLimit, SteppedTerm, read_term,
-};
-use crate::storyboard::{
-    CopyTint, Engine, Layer, LayerIndex, MarkRule, RunIndex, RunView, SourceSpec, StepStyle,
-    Storyboard,
-};
+use crate::source::RecordedRun;
+use crate::storyboard::{Layer, Storyboard};
 use crate::time::{FrameIndex, Seconds, progress};
 
 /// The most pixels a picture drawn whole may have: two bytes a pixel are
 /// held while it is labelled.
 pub const PICTURE_LIMIT: PixelLimit = PixelLimit::pixels(1 << 25);
-
-/// The most positions a state of a card's reduction may have to be shown
-/// in motion, its colours carried.
-const CARD_TREE_LIMIT: TreeLimit = TreeLimit::positions(1 << 22);
-
-/// How the reader that samples a run's term around each frame reads it: a
-/// frame's term as large as the frame's reader allows, in a store let go
-/// at a quarter of its size, as it only measures the terms it reads.
-const SAMPLER_OPTIONS: RunTermOptions =
-    RunTermOptions { store: RunTermOptions::DEFAULT.store / 4, ..RunTermOptions::DEFAULT };
 
 /// How a director makes what it needs before the first frame.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -60,20 +41,6 @@ pub struct DirectorOptions<'a> {
     /// The directory of models the files of a run named by relative paths
     /// are under; the current directory if none.
     pub models: Option<&'a std::path::Path>,
-}
-
-/// The reduction of `term` in `store` by `engine`.
-fn reduction(store: TermStore, term: TermId, engine: Engine) -> Result<Reduction, SourceError> {
-    Ok(match engine {
-        Engine::Stepper(strategy) => {
-            Reduction::Stepped(Box::new(SteppedTerm::of(store, term, strategy, StepLimit::DEFAULT)))
-        }
-        Engine::Machine(copied_values) => {
-            let options = MachineSourceOptions { copied_values, ..MachineSourceOptions::DEFAULT };
-            let machine = MachineTerm::new(store, term, options)?;
-            Reduction::Machine(Box::new(machine))
-        }
-    })
 }
 
 /// How the director goes through a frame.
@@ -136,137 +103,11 @@ impl Director {
         storyboard: Storyboard,
         options: DirectorOptions<'_>,
     ) -> Result<Self, FilmError> {
-        let record = RecordOptions { saved_runs: options.saved_runs, models: options.models };
-        let needs_library = storyboard.layers.iter().any(|layer| {
-            matches!(layer.source, SourceSpec::Term { .. } | SourceSpec::Exhibit { .. })
-        });
-        let mut standard = needs_library.then(StandardLibrary::new);
-        // Each run is made once, when the first layer that shows it needs it.
-        let mut runs: Vec<Option<Rc<RecordedRun>>> = vec![None; storyboard.runs.len()];
-        let mut slots = Vec::new();
-        let mut layers: Vec<LayerState> = Vec::new();
-        for (index, layer) in storyboard.layers.iter().enumerate() {
-            let failed = |error| FilmError::Source { layer: layer.name.clone(), error };
-            // How many arguments the component of the term is applied to,
-            // if it is known.
-            let mut arguments = None;
-            // The display its term reduces to, if it unfolds into its
-            // screen, and the interleaved display, if it draws on one.
-            let mut screen = None;
-            let mut interleaved = None;
-            // A second reader of its run's term, if its camera settles.
-            let mut sampler_made = None;
-            let reduction = match &layer.source {
-                SourceSpec::Term { text, engine } => {
-                    let library = &standard.as_ref().expect("loaded for a term").library;
-                    let mut store = library.store().clone();
-                    let term = read_term(text, &mut store, library).map_err(failed)?;
-                    Some(reduction(store, term, *engine).map_err(failed)?)
-                }
-                SourceSpec::Exhibit { name, engine } => {
-                    let StandardLibrary { library, components } =
-                        standard.as_mut().expect("loaded for an exhibit");
-                    let exhibit = exhibit(name).expect("the storyboard names exhibits that exist");
-                    let applied = exhibit.linked(components, library);
-                    arguments = Some(applied.arguments);
-                    screen = exhibit.screen();
-                    interleaved = exhibit.interleaved();
-                    Some(
-                        reduction(library.store().clone(), applied.term, *engine)
-                            .map_err(failed)?,
-                    )
-                }
-                SourceSpec::Same(_) => None,
-                SourceSpec::Run { run: RunIndex(run), view } => {
-                    let recorded = match &runs[*run] {
-                        Some(recorded) => Rc::clone(recorded),
-                        None => {
-                            let recorded = Rc::new(
-                                RecordedRun::new_with(&storyboard.runs[*run], record)
-                                    .map_err(failed)?,
-                            );
-                            runs[*run] = Some(Rc::clone(&recorded));
-                            recorded
-                        }
-                    };
-                    // A camera that settles on the run's term reads it at
-                    // the frames around each, ahead of the frame, with a
-                    // reader of its own, so that each reads forward.
-                    if layer.settle > Seconds::ZERO {
-                        let sampler = RunTerm::new(Rc::clone(&recorded), SAMPLER_OPTIONS);
-                        sampler_made = Some(Box::new(sampler.map_err(failed)?));
-                    }
-                    Some(match view {
-                        RunView::Term => Reduction::Run(Box::new(
-                            RunTerm::new(recorded, RunTermOptions::DEFAULT).map_err(failed)?,
-                        )),
-                        RunView::Page => {
-                            Reduction::Page(Box::new(RunPage::new(recorded).map_err(failed)?))
-                        }
-                    })
-                }
-            };
-            let slot = match (reduction, &layer.source) {
-                (Some(reduction), _) => {
-                    // A card carries its colours through states larger than
-                    // a step is otherwise followed in.
-                    let limit = if layer.card.as_ref().is_some_and(|card| !card.said.is_empty()) {
-                        CARD_TREE_LIMIT
-                    } else {
-                        TreeLimit::DEFAULT
-                    };
-                    let mut slot = Slot::new(reduction, (arguments, screen, interleaved), limit);
-                    slot.sampler = sampler_made.take();
-                    slots.push(slot);
-                    slots.len() - 1
-                }
-                (None, SourceSpec::Same(LayerIndex(other))) => layers[*other].slot,
-                (None, _) => unreachable!("every other source makes a reduction"),
-            };
-            let library = standard.as_ref().map(|standard| &standard.library);
-            let mut marks: Vec<(MarkRule, Option<TermId>)> = Vec::new();
-            for mark in &layer.marks {
-                let term = match &mark.rule {
-                    MarkRule::Term(text) => {
-                        let library = library.expect("loaded for a term");
-                        let read = slots[slot].reduction.read(text, library);
-                        Some(read.map_err(|error| FilmError::Source {
-                            layer: layer.name.clone(),
-                            error,
-                        })?)
-                    }
-                    _ => None,
-                };
-                marks.push((mark.rule.clone(), term));
-            }
-            let colours = layer.marks.iter().map(|mark| mark.colour).collect();
-            let plain = layer.tint.unwrap_or(storyboard.film.plain);
-            let copies = match layer.style {
-                StepStyle::Move(motion) => motion.copies,
-                StepStyle::Fade => CopyTint::Keep,
-            };
-            layers.push(LayerState::new(index, slot, marks, colours, (plain, copies)));
-        }
-        // Every card writes its title and counts at the scales at which the
-        // widest of the film's fit side by side, so each card is reduced to
-        // its end first.
-        let mut counted = Vec::new();
-        for (layer, state) in storyboard.layers.iter().zip(&layers) {
-            let Some(card) = &layer.card else { continue };
-            let failed = |error| FilmError::Source { layer: layer.name.clone(), error };
-            let slot = &mut slots[state.slot];
-            let steps = slot.reduction.total().map_err(failed)?;
-            let bits = most_bits(slot).map_err(failed)?;
-            counted.push((card, Some(Counts { steps, bits })));
-        }
-        let widest = Widest::of(counted);
-        for state in &mut layers {
-            state.widest = widest;
-        }
+        let Cast { runs, slots, layers } = Cast::new(&storyboard, options)?;
         let size = storyboard.film.size;
         Ok(Self {
             storyboard,
-            runs: runs.into_iter().flatten().collect(),
+            runs,
             slots,
             layers,
             canvas: Canvas::new(size),
@@ -568,29 +409,6 @@ mod examples {
 mod tests {
     use super::examples::{drawn, two_shots};
     use super::*;
-
-    #[test]
-    fn a_run_whose_model_is_not_under_the_models_directory_says_where_it_was_looked_for() {
-        let storyboard = crate::storyboard::read(
-            "film 64x36 10fps\nrun stories\n    model stories260K/stories260K.bin\n    \
-             tokenizer stories260K/tok512.bin\nshot a 1s\nlayer a/run\n    source run stories\n",
-        )
-        .unwrap();
-        let models = std::env::temp_dir().join("lambda-film-no-models-here");
-        let options = DirectorOptions { models: Some(&models), ..DirectorOptions::default() };
-        let Err(FilmError::Source { error, .. }) = Director::new_with(storyboard, options) else {
-            panic!("the run has no files");
-        };
-        assert_eq!(
-            error,
-            SourceError::MissingFile {
-                run: "stories".into(),
-                file: crate::source::RunFile::Model,
-                written: "stories260K/stories260K.bin".into(),
-                looked_at: models.join("stories260K/stories260K.bin"),
-            }
-        );
-    }
 
     #[test]
     fn a_shot_that_fades_out_is_black_on_its_last_frame_and_untouched_before_its_fade() {

@@ -162,7 +162,7 @@ mod tests {
             };
             let applied = exhibit(name).unwrap().linked(&components, &mut library);
             let reduced =
-                crate::director::reduction(library.store().clone(), applied.term, *engine);
+                crate::director::cast::reduction(library.store().clone(), applied.term, *engine);
             let mut slot = Slot::new(reduced.unwrap(), (None, None, None), TreeLimit::DEFAULT);
             let total = slot.reduction.total().unwrap();
             slot.reduction.reach(total).unwrap();
