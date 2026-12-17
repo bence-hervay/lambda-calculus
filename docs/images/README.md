@@ -1,0 +1,41 @@
+# Pictures
+
+Every picture here was drawn by the project itself, from a real term or a
+real reduction. This page says how each was made, so it can be made again
+when the drawing changes. Commands run from the root of the repository,
+with `lambda` built by `cargo build --release -p lambda-cli`.
+
+## Drawn by the `lambda` command
+
+| picture | made by |
+|---|---|
+| `binary-add.png` | `lambda diagram --library binary_add --frame 1280x400 --bands --output docs/images/binary-add.png` |
+| `float-to-bits.png` | `lambda diagram --library float_to_bits --frame 578x900 --bands --output docs/images/float-to-bits.png` |
+| `reversal-model.png` | `cargo run -q -p lambda-library --example model_term -- reversal > reversal.blc`, then `lambda diagram --from blc --file reversal.blc --frame 1280x400 --bands --output docs/images/reversal-model.png` |
+| `display-lambda.png` | `cargo run -q -p lambda-library --example display -- --picture lambda --size 4 > lambda.blc`, `lambda reduce --from blc --file lambda.blc --to blc --output lambda-normal.blc`, then `lambda diagram --from blc --file lambda-normal.blc --frame 578x900 --bands=12 --band-gap 4 --output docs/images/display-lambda.png` |
+| `frames-church-add.png` | `lambda frames --library --same-size --frame 240x160 --directory frames 'church_add (λf x. f (f x)) (λf x. f x)'`, and the seven frames set side by side, each with a border of 8 grey pixels (`ffmpeg … pad=256:176:8:8:0x404040 … hstack=inputs=7`) |
+| `life-run.gif` | the command under the picture in the top README, and the 72 frames joined into a GIF |
+| `whole-token.gif` | the `staged` example of `lambda-emulate` writing a step's term (`--write-term`), drawn by `lambda frames`, and the frames joined into a GIF |
+
+## Cut from the film
+
+The film is `crates/film/storyboards/stories.film`, rendered at 1920 × 1080
+and 30 frames a second:
+
+```sh
+cargo run --release -p lambda-film --example render -- crates/film/storyboards/stories.film film.mp4 --rate 30
+```
+
+| picture | cut by |
+|---|---|
+| `film-components.png` | `ffmpeg -ss 208 -i film.mp4 -frames:v 1 -vf scale=960:540:flags=area docs/images/film-components.png` |
+| `softmax-card.png` | the same at 201.5 seconds |
+| `stories-run.png` | the same at 251 seconds |
+| `display-once.png` | the frames at 237 and 245 seconds, each scaled to 480 × 270, set side by side with a gap of 4 pixels (`[0]pad=484:270[l];[l][1]hstack=inputs=2`) |
+| `church-add.gif` | `ffmpeg -ss 22 -t 12 -i film.mp4 -vf "crop=1880:540:20:0,fps=15,scale=752:-1:flags=area,tpad=stop_mode=clone:stop_duration=2,split[a][b];[a]palettegen=max_colors=32:stats_mode=diff[p];[b][p]paletteuse=dither=none:diff_mode=rectangle" docs/images/church-add.gif` |
+
+## From a run of a released model
+
+| picture | made by |
+|---|---|
+| `bitnet-lambda-display.gif` | `cargo run --release -p lambda-emulate --example bitnet -- window bitnet-b1.58-2B-4T --prompt 'Lambda calculus is one of the most' --generate 33 --window 64,8 --format binary64 --ledger LEDGER --show 32x8 --show-frames frames`, where `LEDGER` is the evidence of earlier runs that lets components run natively; the 34 pages it draws, joined into a GIF at 4 frames a second. [docs/models.md](../models.md) says where the model comes from. |
