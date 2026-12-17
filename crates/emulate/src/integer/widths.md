@@ -1,7 +1,7 @@
 # The widths measured
 
 Each configuration was measured against the float pass of the same
-model's files, by the `llama` example's `widths` command: on 33 texts
+model's files, by `lambda-emulate llama widths`: on 33 texts
 (licences, copyright notices, docstrings, repository documents,
 paragraphs, documentation comments, and the prompts and steps of a
 reference's cases), the share of positions at which the integer pass
@@ -9,8 +9,8 @@ chooses the token the float pass chooses; the reference's 96 steps it
 chooses as the float pass does; and how many of the 96 greedy tokens it
 writes from the cases' prompts are the reference's before the first that
 is not. The bar for a model's own choice is all 96 steps and all 96
-greedy tokens. A configuration is named as the example names it: `wWaA`
-is [`QuantiseOptions::STORIES_260K`] with
+greedy tokens. A configuration is named as that command names it: `wWaA`
+is `QuantiseOptions::STORIES_260K` with
 `QuantiseOptions::with_widths(W, A)`, and `e6p14` sets
 the `exponent` to 6 and the `power` to 14.
 
