@@ -171,7 +171,7 @@ fn glyph(bitmap: &str, before: usize, height: NonZeroU32) -> Result<GlyphBitmap,
     let digits = bitmap.len();
     let rows = height.get() as usize;
     let wrong = HexErrorKind::Length { digits, height };
-    if digits == 0 || digits % (2 * rows) != 0 {
+    if digits == 0 || !digits.is_multiple_of(2 * rows) {
         return Err(wrong);
     }
     let row_digits = digits / rows;

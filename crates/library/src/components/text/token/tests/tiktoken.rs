@@ -29,10 +29,10 @@ pub(super) fn encode(ranks: &HashMap<Vec<u8>, u32>, piece: &[u8]) -> Vec<u32> {
         let mut lowest: Option<(u32, usize)> = None;
         for part in 0..boundaries.len().saturating_sub(2) {
             let joined = &piece[boundaries[part]..boundaries[part + 2]];
-            if let Some(&rank) = ranks.get(joined) {
-                if lowest.is_none_or(|(least, _)| rank < least) {
-                    lowest = Some((rank, part));
-                }
+            if let Some(&rank) = ranks.get(joined)
+                && lowest.is_none_or(|(least, _)| rank < least)
+            {
+                lowest = Some((rank, part));
             }
         }
         match lowest {

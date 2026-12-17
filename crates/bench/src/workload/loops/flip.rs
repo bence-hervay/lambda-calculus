@@ -18,7 +18,7 @@ pub fn problems(size: Size) -> Result<Vec<Problem>, WorkloadError> {
     let mut builder = Builder::new()?;
     builder.define(DEFINITIONS)?;
     let source = format!("({}) flip (λs. s) true", church_numeral(size.get()));
-    let expectation = Expectation::Boolean(size.get() % 2 == 0);
+    let expectation = Expectation::Boolean(size.get().is_multiple_of(2));
     Ok(vec![builder.problem(&source, Fuel::UNLIMITED, expectation)?])
 }
 

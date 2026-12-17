@@ -78,10 +78,11 @@ impl FromStr for Limit {
             return Ok(Self::Unlimited);
         }
         // `u64::from_str` accepts a sign; a limit has none.
-        if !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit()) {
-            if let Ok(count) = text.parse() {
-                return Ok(Self::AtMost(count));
-            }
+        if !text.is_empty()
+            && text.bytes().all(|byte| byte.is_ascii_digit())
+            && let Ok(count) = text.parse()
+        {
+            return Ok(Self::AtMost(count));
         }
         Err(InvalidLimit { given: text.to_owned() })
     }

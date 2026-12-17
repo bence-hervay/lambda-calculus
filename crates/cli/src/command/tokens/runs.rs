@@ -167,15 +167,15 @@ pub fn agreed<Value: PartialEq + Clone>(
         Some(Ok(ran)) => Some(&ran.value),
         Some(Err(_)) | None => None,
     };
-    if let (Some(natively), Some(as_term)) = (&natively, as_term) {
-        if let Some((position, native, term)) = first_difference(natively, as_term) {
-            return Err(TokensError::Disagreement {
-                operation,
-                position,
-                natively: native.map(&describe),
-                as_term: term.map(&describe),
-            });
-        }
+    if let (Some(natively), Some(as_term)) = (&natively, as_term)
+        && let Some((position, native, term)) = first_difference(natively, as_term)
+    {
+        return Err(TokensError::Disagreement {
+            operation,
+            position,
+            natively: native.map(&describe),
+            as_term: term.map(&describe),
+        });
     }
     Ok(natively.or_else(|| as_term.cloned()))
 }

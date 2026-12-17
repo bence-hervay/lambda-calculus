@@ -389,15 +389,14 @@ impl LayerState {
         if let (Some(card), Reduction::Stepped(stepped), None) =
             (&layer.card, &slot.reduction, &self.said)
             && !card.said.is_empty()
+            && let Ok(tree) = slot.motions.tree(stepped, slot.base, layouter)
         {
-            if let Ok(tree) = slot.motions.tree(stepped, slot.base, layouter) {
-                let parts = said_parts(tree, slot.arguments, &card.said);
-                self.said_boxes = said_boxes(tree, &parts, card.said.len());
-                // Reduced, it is white, and each step lights up and goes
-                // back to white.
-                self.step_colours.carried = Some(vec![Rgb::WHITE; parts.len()]);
-                self.said = Some(parts);
-            }
+            let parts = said_parts(tree, slot.arguments, &card.said);
+            self.said_boxes = said_boxes(tree, &parts, card.said.len());
+            // Reduced, it is white, and each step lights up and goes
+            // back to white.
+            self.step_colours.carried = Some(vec![Rgb::WHITE; parts.len()]);
+            self.said = Some(parts);
         }
         // A card's term that has become a display unfolds into its screen,
         // its unlit pixels left out.

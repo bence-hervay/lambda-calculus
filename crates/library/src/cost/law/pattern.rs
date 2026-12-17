@@ -42,7 +42,7 @@ impl Pattern {
                     _ if from_the_top == 0 => true,
                     Self::Ones => true,
                     Self::Power => false,
-                    Self::Alternating => from_the_top % 2 == 0,
+                    Self::Alternating => from_the_top.is_multiple_of(2),
                     Self::Random(_) => generator.next() >> 63 == 1,
                 }
             })

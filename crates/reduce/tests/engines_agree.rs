@@ -276,11 +276,10 @@ proptest! {
         match by_value.outcome {
             Outcome::Finished(_) => {
                 prop_assert!(Strategy::CallByValue.is_normal_form(&store, by_value.term()));
-                if let Some((normal_form, _)) = verdict {
-                    if let Some((rest, _)) = finished_by_normal_order(&mut store, by_value.term()) {
+                if let Some((normal_form, _)) = verdict
+                    && let Some((rest, _)) = finished_by_normal_order(&mut store, by_value.term()) {
                         prop_assert_eq!(rest, normal_form);
                     }
-                }
             }
             Outcome::OutOfReadBack(_) => unreachable!("only the machine stops for reading back"),
             Outcome::OutOfFuel(_) => {

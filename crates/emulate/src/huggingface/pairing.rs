@@ -26,7 +26,7 @@
 /// Panics unless `head_width` is even and not zero.
 #[must_use]
 pub const fn file_row(row: usize, head_width: usize) -> usize {
-    assert!(head_width > 0 && head_width % 2 == 0, "heads of pairs");
+    assert!(head_width > 0 && head_width.is_multiple_of(2), "heads of pairs");
     let (head, within) = (row / head_width, row % head_width);
     let half = head_width / 2;
     let file_within = if within % 2 == 0 { within / 2 } else { half + within / 2 };
@@ -41,7 +41,7 @@ pub const fn file_row(row: usize, head_width: usize) -> usize {
 /// Panics unless `head_width` is even and not zero.
 #[must_use]
 pub const fn model_row(row: usize, head_width: usize) -> usize {
-    assert!(head_width > 0 && head_width % 2 == 0, "heads of pairs");
+    assert!(head_width > 0 && head_width.is_multiple_of(2), "heads of pairs");
     let (head, within) = (row / head_width, row % head_width);
     let half = head_width / 2;
     let model_within = if within < half { 2 * within } else { 2 * (within - half) + 1 };

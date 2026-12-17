@@ -22,7 +22,7 @@ fn logits(count: usize, seed: u64) -> Vec<Integer> {
         .map(|_| {
             let state = draws.next();
             let spread = (state % 2_000) as i64 - 1_000;
-            let lift = if state % 7 == 0 { 2_500 } else { 0 };
+            let lift = if state.is_multiple_of(7) { 2_500 } else { 0 };
             Integer::from(spread + lift)
         })
         .collect()

@@ -64,7 +64,7 @@ impl<T: Copy> ChunkedTable<T> {
     pub(crate) fn truncate(&mut self, length: usize) {
         let kept = length.div_ceil(CHUNK);
         if let Some(Some(last)) =
-            self.chunks.get_mut(length / CHUNK).filter(|_| length % CHUNK != 0)
+            self.chunks.get_mut(length / CHUNK).filter(|_| !length.is_multiple_of(CHUNK))
         {
             last[length % CHUNK..].fill(self.vacant);
         }

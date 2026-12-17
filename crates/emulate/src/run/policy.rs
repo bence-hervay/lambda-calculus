@@ -99,7 +99,11 @@ impl Policy for ComponentPolicy {
             Rule::Stage(stage) => stage,
             Rule::Sample { every } => {
                 let count = self.applications.entry(component.name).or_insert(0);
-                let stage = if *count % every.get() == 0 { Stage::Compare } else { Stage::Native };
+                let stage = if (*count).is_multiple_of(every.get()) {
+                    Stage::Compare
+                } else {
+                    Stage::Native
+                };
                 *count += 1;
                 stage
             }

@@ -114,11 +114,11 @@ pub(super) fn run(
                 }
                 Message::Ended { beta_steps, tree, stop } => {
                     let term = store.insert_tree(&tree);
-                    if let Some(Plan { observer, .. }) = &mut plan {
-                        if beta_steps > shown {
-                            let observation = Observation { beta_steps, term, redex: None };
-                            observer.observe(store, &observation)?;
-                        }
+                    if let Some(Plan { observer, .. }) = &mut plan
+                        && beta_steps > shown
+                    {
+                        let observation = Observation { beta_steps, term, redex: None };
+                        observer.observe(store, &observation)?;
                     }
                     let ending = match stop {
                         Stop::Finished => Ending::Finished,

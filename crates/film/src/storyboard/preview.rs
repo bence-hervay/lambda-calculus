@@ -92,7 +92,7 @@ impl Storyboard {
     pub fn previewed(mut self, options: PreviewOptions) -> Result<Self, PreviewError> {
         let divisor = options.divisor.get();
         let divided = |what: &'static str, pixels: u32| {
-            if pixels % divisor == 0 {
+            if pixels.is_multiple_of(divisor) {
                 Ok(pixels / divisor)
             } else {
                 Err(PreviewError { what, pixels, divisor })

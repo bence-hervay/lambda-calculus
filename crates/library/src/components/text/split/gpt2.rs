@@ -39,12 +39,11 @@ pub(super) fn piece_end(text: &str, start: usize) -> usize {
     let rest = &text[start..];
     let mut characters = rest.chars();
     let first = characters.next().expect("a piece starts before the end of the text");
-    if first == '\'' {
-        if let Some(contraction) =
+    if first == '\''
+        && let Some(contraction) =
             CONTRACTIONS.iter().find(|ending| rest[1..].starts_with(**ending))
-        {
-            return start + 1 + contraction.len();
-        }
+    {
+        return start + 1 + contraction.len();
     }
     let (space, class) = match CharacterClass::of(first) {
         CharacterClass::WhiteSpace if first == ' ' => match characters.next() {

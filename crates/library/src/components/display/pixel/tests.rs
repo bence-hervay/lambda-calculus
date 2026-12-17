@@ -252,7 +252,7 @@ fn a_gradient_goes_up_in_equal_steps_of_one_texture_a_unit() {
     for k in 2..=12 {
         let size = size(k);
         let pitch = size.pitch().0;
-        for units in (1..=pitch / 3).filter(|units| pitch % units == 0) {
+        for units in (1..=pitch / 3).filter(|units| pitch.is_multiple_of(*units)) {
             let gradient = Gradient::new(size, units).unwrap();
             let unit = gradient.unit();
             assert_eq!(unit * units, pitch);

@@ -263,7 +263,7 @@ fn a_watched_run_sees_the_start_every_interval_and_the_end() {
         let (_, run, seen) = watched(selection, TWO_TWO, 1_000, 4);
         let counts: Vec<u64> = seen.iter().map(|observation| observation.beta_steps).collect();
         let mut expected: Vec<u64> = (0..=total).step_by(4).collect();
-        if total % 4 != 0 {
+        if !total.is_multiple_of(4) {
             expected.push(total);
         }
         assert_eq!(counts, expected, "{selection}: the end is seen once");

@@ -363,16 +363,13 @@ pub(super) fn read_layer(
                 if matches!(key.target, TargetWords::Display) {
                     parts.display_camera.get_or_insert(directive.span);
                 }
-                if let TargetWords::Mark((mark_name, span)) = &key.target {
-                    if !parts.marks.iter().any(|mark| &mark.name == mark_name) {
-                        return Err(error(
-                            StoryboardErrorKind::Undefined {
-                                what: "mark",
-                                name: mark_name.clone(),
-                            },
-                            *span,
-                        ));
-                    }
+                if let TargetWords::Mark((mark_name, span)) = &key.target
+                    && !parts.marks.iter().any(|mark| &mark.name == mark_name)
+                {
+                    return Err(error(
+                        StoryboardErrorKind::Undefined { what: "mark", name: mark_name.clone() },
+                        *span,
+                    ));
                 }
                 if parts.cameras.last().is_some_and(|last| last.at > key.at) {
                     return Err(error(

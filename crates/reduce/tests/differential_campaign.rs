@@ -256,13 +256,11 @@ fn check_engines(
     check_call_by_name(store, term, fuel, reference, &path, effort)?;
     if let Run::Stopped { term: value, .. } =
         judge::run(Strategy::CallByValue, store, term, eager_fuel, effort)
-    {
-        if let Run::Stopped { term: normal_form, .. } =
+        && let Run::Stopped { term: normal_form, .. } =
             judge::normal_order(store, value, judge_fuel, effort)
-        {
-            claims.add(store, "normal order after call by value", normal_form)?;
-            stepped = true;
-        }
+    {
+        claims.add(store, "normal order after call by value", normal_form)?;
+        stepped = true;
     }
 
     let machine_fuel = match reference {
@@ -389,13 +387,11 @@ fn confirm_by_steps(
     }
     if let Run::Stopped { term: value, .. } =
         judge::run(Strategy::CallByValue, store, term, eager_fuel, effort)
-    {
-        if let Run::Stopped { term: normal_form, .. } =
+        && let Run::Stopped { term: normal_form, .. } =
             judge::normal_order(store, value, judge_fuel, effort)
-        {
-            claims.add(store, "normal order after call by value with more fuel", normal_form)?;
-            return Ok(true);
-        }
+    {
+        claims.add(store, "normal order after call by value with more fuel", normal_form)?;
+        return Ok(true);
     }
     Ok(false)
 }

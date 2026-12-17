@@ -112,7 +112,7 @@ impl Gradient {
         if units > pitch / 3 {
             return Err(GradientError::TooManyUnits { units, most: pitch / 3 });
         }
-        if pitch % units != 0 {
+        if !pitch.is_multiple_of(units) {
             return Err(GradientError::UnitsDoNotDivide { units, pitch });
         }
         Ok(Self { size, units })
@@ -139,7 +139,7 @@ impl Gradient {
     /// The first step the gradient has: one twice-long unit's worth if a
     /// pixel has an even number of units, two otherwise.
     const fn first_step(self) -> u32 {
-        if self.units % 2 == 0 { 1 } else { 2 }
+        if self.units.is_multiple_of(2) { 1 } else { 2 }
     }
 
     /// The levels: the steps from the first to `unit − 1`.

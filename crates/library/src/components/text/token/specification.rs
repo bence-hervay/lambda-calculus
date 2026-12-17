@@ -167,10 +167,10 @@ pub(super) fn merged<P: Ord>(
     loop {
         let mut best: Option<(P, usize, TokenId)> = None;
         for (position, window) in tokens.windows(2).enumerate() {
-            if let Some((priority, made)) = pair(window[0], window[1]) {
-                if best.as_ref().is_none_or(|(least, _, _)| priority < *least) {
-                    best = Some((priority, position, made));
-                }
+            if let Some((priority, made)) = pair(window[0], window[1])
+                && best.as_ref().is_none_or(|(least, _, _)| priority < *least)
+            {
+                best = Some((priority, position, made));
             }
         }
         let Some((_, position, made)) = best else {

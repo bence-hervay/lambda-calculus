@@ -161,7 +161,10 @@ pub fn rotary_turn<F: Float>(position: u32, pair: usize, head_width: usize, base
 ///
 /// Panics unless `vector` is a whole number of heads of even width.
 pub fn rotate<F: Float>(vector: &mut [F], head_width: usize, position: u32, base: f32) {
-    assert!(head_width % 2 == 0 && vector.len() % head_width == 0, "whole heads of pairs");
+    assert!(
+        head_width.is_multiple_of(2) && vector.len().is_multiple_of(head_width),
+        "whole heads of pairs"
+    );
     let half = head_width / 2;
     for head in vector.chunks_exact_mut(head_width) {
         let (first, second) = head.split_at_mut(half);

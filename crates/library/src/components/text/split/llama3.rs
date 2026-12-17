@@ -70,10 +70,10 @@ pub(super) fn piece_end(text: &str, start: usize) -> usize {
     let mut characters = rest.chars();
     let first = characters.next().expect("a piece starts before the end of the text");
     let second = characters.next();
-    if first == '\'' {
-        if let Some(length) = contraction(&rest[1..]) {
-            return start + 1 + length;
-        }
+    if first == '\''
+        && let Some(length) = contraction(&rest[1..])
+    {
+        return start + 1 + length;
     }
     let class = CharacterClass::of(first);
     let second_class = second.map(CharacterClass::of);

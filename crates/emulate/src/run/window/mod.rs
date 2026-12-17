@@ -351,10 +351,10 @@ impl<P: FnMut(Progress)> Observer for Journaled<'_, P> {
         }
         if C::NAME == self.step {
             (self.progress)(Progress::Stepped(self.steps));
-        } else if self.picks.contains(&C::NAME) {
-            if let Some(token) = Self::picked(output) {
-                (self.progress)(Progress::Picked(token));
-            }
+        } else if self.picks.contains(&C::NAME)
+            && let Some(token) = Self::picked(output)
+        {
+            (self.progress)(Progress::Picked(token));
         }
     }
 }

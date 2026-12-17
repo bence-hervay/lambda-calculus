@@ -667,7 +667,7 @@ fn tabled(rows: u64, distinct: u64) -> (Vec<Vec<Integer>>, Vec<Integer>) {
                 .map(|column| {
                     let value = i64::try_from(magnitude((index + column * 5) % distinct))
                         .expect("a magnitude below 256");
-                    Integer::from(if (index + column) % 3 == 0 { -value } else { value })
+                    Integer::from(if (index + column).is_multiple_of(3) { -value } else { value })
                 })
                 .collect()
         })

@@ -235,10 +235,10 @@ fn notes(comparison: &Comparison) -> Vec<(String, String)> {
                 Standing::Absent => note(format!("not in the reports {side}")),
             }
         }
-        if let (Standing::Measured(before), Standing::Measured(after)) = (&row.before, &row.after) {
-            if before.size != after.size {
-                note(format!("measured at size {} before and {} after", before.size, after.size));
-            }
+        if let (Standing::Measured(before), Standing::Measured(after)) = (&row.before, &row.after)
+            && before.size != after.size
+        {
+            note(format!("measured at size {} before and {} after", before.size, after.size));
         }
         let count = |count: Option<u64>| count.map_or_else(|| "nothing".to_owned(), grouped);
         let moved: Vec<String> = row

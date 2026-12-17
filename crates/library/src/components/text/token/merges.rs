@@ -123,10 +123,10 @@ impl Vocabulary {
             let both = [merge.left.as_slice(), merge.right.as_slice()].concat();
             let made = text(&both)?;
             let rank = self.rank(made).expect("a text has a rank");
-            if let Some(previous) = previous {
-                if rank <= previous {
-                    return Err(MergesError::OutOfOrder { merge: position, rank, previous });
-                }
+            if let Some(previous) = previous
+                && rank <= previous
+            {
+                return Err(MergesError::OutOfOrder { merge: position, rank, previous });
             }
             previous = Some(rank);
             listed.insert((left, right), (position, made));

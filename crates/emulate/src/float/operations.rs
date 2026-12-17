@@ -83,7 +83,10 @@ pub fn rotate(
     position: u32,
     base: f32,
 ) {
-    assert!(head_width % 2 == 0 && vector.len() % head_width == 0, "whole heads of pairs");
+    assert!(
+        head_width.is_multiple_of(2) && vector.len().is_multiple_of(head_width),
+        "whole heads of pairs"
+    );
     for head in vector.chunks_exact_mut(head_width) {
         for (pair, entries) in head.chunks_exact_mut(2).enumerate() {
             let angle = rotary_angle(mathematics, position, pair, head_width, base);

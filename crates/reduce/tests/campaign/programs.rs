@@ -180,19 +180,20 @@ impl Generator<'_> {
             return self.generate(&base, budget);
         }
         let encodable = is_encodable(&target);
-        if budget > 0 && (!encodable || self.choices.below(4) == 0) {
-            if let Some(applied) = self.apply_component(&target, budget - 1) {
-                return applied;
-            }
+        if budget > 0
+            && (!encodable || self.choices.below(4) == 0)
+            && let Some(applied) = self.apply_component(&target, budget - 1)
+        {
+            return applied;
         }
         if encodable {
             return self.encode(&target);
         }
         if let Type::Function(_, result) = &target {
-            if budget == 0 {
-                if let Some(applied) = self.apply_component(&target, 0) {
-                    return applied;
-                }
+            if budget == 0
+                && let Some(applied) = self.apply_component(&target, 0)
+            {
+                return applied;
             }
             let (body, text) = self.generate(result, budget);
             return (self.store.abs(body), format!("λunused. {text}"));

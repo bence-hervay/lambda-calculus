@@ -25,7 +25,7 @@ impl StoredRotary {
     /// Fails unless both lists have the same whole number of rows of
     /// `pairs` entries.
     pub fn new(pairs: usize, cosines: Vec<f32>, sines: Vec<f32>) -> Result<Self, WrongEntryCount> {
-        let fits = |entries: &[f32]| pairs != 0 && entries.len() % pairs == 0;
+        let fits = |entries: &[f32]| pairs != 0 && entries.len().is_multiple_of(pairs);
         if fits(&cosines) && cosines.len() == sines.len() {
             Ok(Self { pairs, cosines, sines })
         } else {

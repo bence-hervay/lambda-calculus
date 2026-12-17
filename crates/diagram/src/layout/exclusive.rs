@@ -112,7 +112,7 @@ impl Exclusive {
             }
             Self::Column { column, top, bottom, crossed } => {
                 let crossed = crossed.is_some_and(|(first, last)| {
-                    first <= at_row && at_row <= last && at_row.get() % 2 == 0
+                    first <= at_row && at_row <= last && at_row.get().is_multiple_of(2)
                 });
                 column == at_column && top <= at_row && at_row <= bottom && !crossed
             }

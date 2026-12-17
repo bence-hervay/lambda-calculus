@@ -161,10 +161,10 @@ fn check_normal_order(
     failures: &mut Vec<String>,
 ) -> bool {
     let specified = specification::normalize(store, case.term, SPECIFICATION);
-    if let Some(verdict) = specified {
-        if verdict.normal_form != case.normal_form {
-            failures.push(format!("{}: the specification finds another normal form", case.name));
-        }
+    if let Some(verdict) = specified
+        && verdict.normal_form != case.normal_form
+    {
+        failures.push(format!("{}: the specification finds another normal form", case.name));
     }
     let reduction =
         Stepper::new(Strategy::NormalOrder).reduce(store, case.term, Fuel::steps(fuel)).unwrap();

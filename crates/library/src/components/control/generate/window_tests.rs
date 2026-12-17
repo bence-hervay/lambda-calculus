@@ -293,20 +293,20 @@ fn specification(run: &Run, seed: Option<u64>) -> Specified {
         TokenId::new(u32::try_from(drawn).expect("below the modulus"))
     };
     let mut tokens = Vec::new();
-    if let Some((&last, earlier)) = run.prompt.split_last() {
-        if run.count > 0 {
-            for &token in earlier {
-                feed(token);
+    if let Some((&last, earlier)) = run.prompt.split_last()
+        && run.count > 0
+    {
+        for &token in earlier {
+            feed(token);
+        }
+        let mut token = last;
+        while (tokens.len() as u64) < run.count {
+            let chosen = pick(feed(token));
+            if run.end == Some(chosen) {
+                break;
             }
-            let mut token = last;
-            while (tokens.len() as u64) < run.count {
-                let chosen = pick(feed(token));
-                if run.end == Some(chosen) {
-                    break;
-                }
-                tokens.push(chosen);
-                token = chosen;
-            }
+            tokens.push(chosen);
+            token = chosen;
         }
     }
     Specified { tokens, steps, rolls }

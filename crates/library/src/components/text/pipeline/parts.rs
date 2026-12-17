@@ -196,11 +196,11 @@ fn ranks(tokens: &[Vec<u8>], is_special: &[bool], merges: &[(TokenId, TokenId)])
         else {
             continue;
         };
-        if let Some(&index) = texts.get([left.as_slice(), right.as_slice()].concat().as_slice()) {
-            if !made[index] {
-                made[index] = true;
-                ranks[index] = rank(position);
-            }
+        if let Some(&index) = texts.get([left.as_slice(), right.as_slice()].concat().as_slice())
+            && !made[index]
+        {
+            made[index] = true;
+            ranks[index] = rank(position);
         }
     }
     ranks
