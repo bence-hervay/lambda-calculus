@@ -29,6 +29,7 @@ pub enum Command {
     Token(token::Token),
     Window(Box<window::Window>),
     Size(size::Size),
+    Continuations(crate::continuations::Bitnet),
 }
 
 impl Command {
@@ -42,6 +43,7 @@ impl Command {
             Self::Token(command) => command.run(),
             Self::Window(command) => command.run(),
             Self::Size(command) => command.run(),
+            Self::Continuations(command) => command.run(),
         }
     }
 }

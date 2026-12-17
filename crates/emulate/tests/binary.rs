@@ -234,7 +234,7 @@ fn continuations_are_written_greedily_and_from_seeds() {
     std::fs::write(&prompts, "ab\n---\nba\n").expect("the prompts are written");
     let arguments = [path(&checkpoint), path(&tokenizer), path(&prompts)];
     let options = ["--greedy", "--seeds", "1-2", "--tokens", "3", "--window", "8,2"];
-    let written = run(&[&["continuations", "llama2c"], &arguments[..], &options[..]].concat());
+    let written = run(&[&["llama2c", "continuations"], &arguments[..], &options[..]].concat());
     assert_eq!(written.status.code(), Some(0), "{}", text(&written.stderr));
 }
 

@@ -1,4 +1,4 @@
-//! `continuations`: what a model writes after each prompt of a file, from
+//! `<format> continuations`: what a model writes after each prompt of a file, from
 //! its plain pass alone, rolled and drawn as the runs that show their text
 //! roll and draw, so that each text is the one the lambda-calculus run of
 //! the same prompt writes. No term is made.
@@ -9,7 +9,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
-use clap::{Args, Subcommand};
+use clap::Args;
 use lambda_emulate::bitnet::BitNetModel;
 use lambda_emulate::huggingface::bitnet::{self, BitNetTensors};
 use lambda_emulate::huggingface::tokenizer::read_tokenizer_file;
@@ -28,64 +28,80 @@ use crate::failure::{Failure, refused};
 use crate::files;
 use crate::values;
 
-/// What a model writes after each prompt of a file, from its plain pass
-/// alone
+/// What the integer pass of a llama2.c model at stories260K's widths
+/// writes after each prompt of a file
 ///
-/// Each kind runs the pass its term runs run, rolled and drawn as the runs
-/// that show their text roll and draw, so that each text is the one the
-/// lambda-calculus run of the same prompt writes; no term is made. The
+/// The pass `llama2c staged` runs, its prompt framed as llama2.c frames
+/// it, rolled and drawn as the runs that show their text roll and draw,
+/// so that each text is the one its run as terms writes; no term is made.
+/// The prompts are the parts of the file between lines that are only
+/// `---`. Prints every prompt with the count of its tokens and every
+/// continuation's text, a line each, its line ends written `\n`; then the
+/// seconds the passes took.
+#[derive(Args, Debug)]
+#[command(
+    after_help = "Needs: models/stories260K/stories260K.bin and models/stories260K/tok512.bin (docs/models.md), and a file of prompts.\n\
+                        Example: lambda-emulate llama2c continuations models/stories260K/stories260K.bin \
+                        models/stories260K/tok512.bin prompts.txt --greedy --seeds 1-6"
+)]
+pub struct Llama2c {
+    /// The model's checkpoint, llama2.c's legacy `f32` format
+    checkpoint: String,
+    /// The model's tokenizer, llama2.c's format
+    tokenizer: String,
+    /// The file of prompts
+    prompts: String,
+    #[command(flatten)]
+    settings: Settings,
+}
+
+/// What the integer pass of `SmolLM2`-135M at its widths writes after each
+/// prompt of a file
+///
+/// The pass `llama token` runs,
+/// rolled and drawn as the runs that show their text roll and draw, so
+/// that each text is the one its run as terms writes; no term is made. The
 /// prompts are the parts of the file between lines that are only `---`.
 /// Prints every prompt with the count of its tokens and every
 /// continuation's text, a line each, its line ends written `\n`; then the
 /// seconds the passes took.
-#[derive(Subcommand, Debug)]
-pub enum Command {
-    /// The integer pass of a llama2.c model at stories260K's widths, as
-    /// `llama2c staged` runs it, its prompt framed as llama2.c frames it
-    #[command(
-        after_help = "Needs: models/stories260K/stories260K.bin and models/stories260K/tok512.bin (docs/models.md), and a file of prompts.\n\
-                            Example: lambda-emulate continuations llama2c models/stories260K/stories260K.bin \
-                            models/stories260K/tok512.bin prompts.txt --greedy --seeds 1-6"
-    )]
-    Llama2c {
-        /// The model's checkpoint, llama2.c's legacy `f32` format
-        checkpoint: String,
-        /// The model's tokenizer, llama2.c's format
-        tokenizer: String,
-        /// The file of prompts
-        prompts: String,
-        #[command(flatten)]
-        settings: Settings,
-    },
-    /// The integer pass of `SmolLM2`-135M at its widths, as `llama token`
-    /// runs it
-    #[command(
-        after_help = "Needs: a Llama's directory with one model.safetensors (docs/models.md), and a file of prompts.\n\
-                            Example: lambda-emulate continuations llama models/SmolLM2-135M prompts.txt \
-                            --greedy --seeds 1-6 --threads 8"
-    )]
-    Llama {
-        /// The model's directory
-        directory: String,
-        /// The file of prompts
-        prompts: String,
-        #[command(flatten)]
-        settings: Settings,
-    },
-    /// The binary64 pass of a `BitNet`, as `bitnet window` runs it
-    #[command(
-        after_help = "Needs: a BitNet's directory with one model.safetensors (docs/models.md), and a file of prompts.\n\
-                            Example: lambda-emulate continuations bitnet models/bitnet-b1.58-2B-4T prompts.txt \
-                            --greedy --seeds 1-6 --threads 8"
-    )]
-    Bitnet {
-        /// The model's directory
-        directory: String,
-        /// The file of prompts
-        prompts: String,
-        #[command(flatten)]
-        settings: Settings,
-    },
+#[derive(Args, Debug)]
+#[command(
+    after_help = "Needs: a Llama's directory with one model.safetensors (docs/models.md), and a file of prompts.\n\
+                        Example: lambda-emulate llama continuations models/SmolLM2-135M prompts.txt \
+                        --greedy --seeds 1-6 --threads 8"
+)]
+pub struct Llama {
+    /// The model's directory
+    directory: String,
+    /// The file of prompts
+    prompts: String,
+    #[command(flatten)]
+    settings: Settings,
+}
+
+/// What the binary64 pass of a `BitNet` writes after each prompt of a file
+///
+/// The pass `bitnet window` runs,
+/// rolled and drawn as the runs that show their text roll and draw, so
+/// that each text is the one its run as terms writes; no term is made. The
+/// prompts are the parts of the file between lines that are only `---`.
+/// Prints every prompt with the count of its tokens and every
+/// continuation's text, a line each, its line ends written `\n`; then the
+/// seconds the passes took.
+#[derive(Args, Debug)]
+#[command(
+    after_help = "Needs: a BitNet's directory with one model.safetensors (docs/models.md), and a file of prompts.\n\
+                        Example: lambda-emulate bitnet continuations models/bitnet-b1.58-2B-4T prompts.txt \
+                        --greedy --seeds 1-6 --threads 8"
+)]
+pub struct Bitnet {
+    /// The model's directory
+    directory: String,
+    /// The file of prompts
+    prompts: String,
+    #[command(flatten)]
+    settings: Settings,
 }
 
 /// How every prompt is continued.
@@ -122,20 +138,24 @@ fn seeds(text: &str) -> Result<(u64, u64), String> {
     Ok((count(first)?, count(last)?))
 }
 
-impl Command {
+impl Llama2c {
     /// Writes every continuation.
     pub fn run(&self) -> Result<(), Failure> {
-        match self {
-            Self::Llama2c { checkpoint, tokenizer, prompts, settings } => {
-                stories(checkpoint, tokenizer, &request(prompts, settings)?)
-            }
-            Self::Llama { directory, prompts, settings } => {
-                smollm2(directory, &request(prompts, settings)?)
-            }
-            Self::Bitnet { directory, prompts, settings } => {
-                bitnet(directory, &request(prompts, settings)?)
-            }
-        }
+        stories(&self.checkpoint, &self.tokenizer, &request(&self.prompts, &self.settings)?)
+    }
+}
+
+impl Llama {
+    /// Writes every continuation.
+    pub fn run(&self) -> Result<(), Failure> {
+        smollm2(&self.directory, &request(&self.prompts, &self.settings)?)
+    }
+}
+
+impl Bitnet {
+    /// Writes every continuation.
+    pub fn run(&self) -> Result<(), Failure> {
+        bitnet(&self.directory, &request(&self.prompts, &self.settings)?)
     }
 }
 

@@ -19,6 +19,7 @@ pub enum Command {
     Compare(compare::Compare),
     Sweep(sweep::Sweep),
     Staged(Box<staged::Staged>),
+    Continuations(crate::continuations::Llama2c),
 }
 
 impl Command {
@@ -30,6 +31,7 @@ impl Command {
             Self::Compare(command) => command.run(),
             Self::Sweep(command) => command.run(),
             Self::Staged(command) => command.run(),
+            Self::Continuations(command) => command.run(),
         }
     }
 }

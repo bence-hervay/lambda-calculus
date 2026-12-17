@@ -27,6 +27,7 @@ pub enum Command {
     Project(project::Project),
     Forms(Box<forms::Request>),
     Token(Box<token::Token>),
+    Continuations(crate::continuations::Llama),
 }
 
 impl Command {
@@ -41,6 +42,7 @@ impl Command {
             Self::Project(command) => command.run(),
             Self::Forms(command) => command.run(),
             Self::Token(command) => command.run(),
+            Self::Continuations(command) => command.run(),
         }
     }
 }
