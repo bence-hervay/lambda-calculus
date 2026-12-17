@@ -18,7 +18,7 @@ lambda-corpus = { path = "crates/corpus" }
 lambda-reduce = { path = "crates/reduce" }
 lambda-diagram = { path = "crates/diagram" }
 lambda-library = { path = "crates/library" }
-lambda-emulate = { path = "crates/emulate" }
+lambda-emulate = { path = "crates/emulate", default-features = false }
 lambda-film = { path = "crates/film" }
 lambda-cli = { path = "crates/cli" }
 

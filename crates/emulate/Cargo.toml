@@ -8,8 +8,21 @@ publish.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[[bin]]
+name = "lambda-emulate"
+required-features = ["cli"]
+
+[[test]]
+name = "binary"
+required-features = ["cli"]
+
+[features]
+default = ["cli"]
+# The lambda-emulate program; the library needs no command line.
+cli = ["dep:clap"]
+
 [dependencies]
-clap.workspace = true
+clap = { workspace = true, optional = true }
 lambda-diagram.workspace = true
 lambda-library.workspace = true
 lambda-reduce.workspace = true
